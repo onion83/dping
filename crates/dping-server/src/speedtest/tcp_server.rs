@@ -8,9 +8,24 @@ const MAX_CONNECTIONS: usize = 100;
 const CHUNK_SIZE: usize = 65536; // 64KB
 
 pub async fn run_tcp_speedtest(config: Arc<SpeedtestServerConfig>, port: u16) -> anyhow::Result<()> {
-    let addr = format!("0.0.0.0:{}", port);
-    let listener = TcpListener::bind(&addr).await?;
-    tracing::info!("TCP speedtest server listening on {}", addr);
+    let addr: std::net::SocketAddr = format!("0.0.0.0:{}", port).parse()?;
+
+    // Use socket2 for SO_REUSEPORT/SO_REUSEADDR support
+    let listener = if config.tweak.tcp_reuseport == Some(true) {
+        let socket = socket2::Socket::new(
+            socket2::Domain::IPV4,
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )?;
+        socket.set_reuse_address(true)?;
+        socket.set_nonblocking(true)?;
+        socket.bind(&addr.into())?;
+        socket.listen(1024)?;
+        TcpListener::from_std(socket.into())?
+    } else {
+        TcpListener::bind(&addr).await?
+    };
+    tracing::info!("TCP speedtest server listening on {} (reuseport={})", addr, config.tweak.tcp_reuseport.unwrap_or(false));
 
     let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let use_random = config.data == "random";

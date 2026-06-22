@@ -40,5 +40,22 @@
 - [ ] Docker container (Alpine)
 - [ ] README + usage docs
 - [ ] NAT test placeholder (stub only)
-- [ ] Speedtest port reuse issue (bind error on restart)
 - [ ] Environment check stderr output separation
+
+## Phase 7: Code Review Fixes ✅
+- [x] P0: SSL 证书解析假数据 → x509-parser
+- [x] P0: DNS CNAME 未提取 → generic RecordType lookup
+- [x] P1: 多 IP/接口绑定 + 源进源出 (dual-stack)
+- [x] P1: TUI 横向表格 (ratatui)
+- [x] P1: localdns 参数支持
+- [x] P1: 客户端配置文件加载 (-c flag)
+- [x] P1: httping 首字节时间 (send().await = TTFB)
+- [x] P1: API server IPv6 双栈绑定
+- [x] P1: sslinfo inet 参数过滤
+- [x] P2: speedtest 客户端并发连接 (dl/ul_concurrency)
+- [x] P2: DNS qtype 通用解析 (parse_record_type)
+- [x] P2: UDP speedtest upload 修复
+- [x] P2: Config YAML 结构修复 (serde rename)
+- [x] P2: tcp_reuseport 实现 (SO_REUSEADDR)
+- [x] P2: httpcheck inet 参数支持 (IPv4/IPv6)
+- [x] P2: sslinfo 端口默认 443

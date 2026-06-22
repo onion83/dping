@@ -8,10 +8,22 @@ const HTTPCHECK_BODY_MAX_BYTES: usize = 128;
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
     let url = params.url.as_deref().unwrap_or(&params.host);
 
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_millis(params.timeout_ms))
-        .user_agent(get_ua(&params.http_ua))
-        .build()?;
+        .user_agent(get_ua(&params.http_ua));
+
+    // Apply inet filter: bind to specific IP family
+    match params.inet.as_deref() {
+        Some("ipv4") => {
+            builder = builder.local_address("0.0.0.0".parse::<std::net::IpAddr>().unwrap());
+        }
+        Some("ipv6") => {
+            builder = builder.local_address("::".parse::<std::net::IpAddr>().unwrap());
+        }
+        _ => {} // auto: no restriction
+    }
+
+    let client = builder.build()?;
 
     let response = client.get(url).send().await?;
 
