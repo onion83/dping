@@ -2,6 +2,8 @@ use super::ProbeParams;
 use dping::proto::{DnsContent, ProbeContent};
 use hickory_resolver::config::{NameServerConfigGroup, ResolverConfig};
 use hickory_resolver::name_server::TokioConnectionProvider;
+use hickory_resolver::proto::rr::rdata::*;
+use hickory_resolver::proto::rr::{RData, RecordType};
 use hickory_resolver::TokioResolver;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
@@ -18,86 +20,102 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
         TokioResolver::builder_tokio()?.build()
     };
 
-    let qtype = params.qtype.to_uppercase();
+    let qtype_str = params.qtype.to_uppercase();
+    let qtype = parse_record_type(&qtype_str);
 
-    match qtype.as_str() {
-        "A" => {
-            let lookup = resolver.ipv4_lookup(domain).await?;
-            let answer: Vec<String> = lookup.iter().map(|ip| ip.to_string()).collect();
-            let ttl = lookup.as_lookup().record_iter().next().map(|r| r.ttl()).unwrap_or(0);
-            Ok(ProbeContent::Dns(DnsContent {
-                qtype,
-                server_ip,
-                ttl,
-                cname: String::new(),
-                answer: answer.join("\n"),
-            }))
+    let lookup = resolver.lookup(domain, qtype).await?;
+
+    // Collect CNAME records and final answer records separately
+    let mut cnames: Vec<String> = Vec::new();
+    let mut answers: Vec<String> = Vec::new();
+    let mut ttl: u32 = 0;
+
+    for record in lookup.record_iter() {
+        ttl = record.ttl();
+        let rtype = record.record_type();
+        let data = record.data();
+
+        match rtype {
+            RecordType::CNAME => {
+                if let RData::CNAME(CNAME(cname)) = data {
+                    cnames.push(cname.to_string());
+                }
+            }
+            _ => {
+                let formatted = format_rdata(data);
+                if !formatted.is_empty() {
+                    answers.push(formatted);
+                }
+            }
         }
-        "AAAA" => {
-            let lookup = resolver.ipv6_lookup(domain).await?;
-            let answer: Vec<String> = lookup.iter().map(|ip| ip.to_string()).collect();
-            let ttl = lookup.as_lookup().record_iter().next().map(|r| r.ttl()).unwrap_or(0);
-            Ok(ProbeContent::Dns(DnsContent {
-                qtype,
-                server_ip,
-                ttl,
-                cname: String::new(),
-                answer: answer.join("\n"),
-            }))
-        }
-        "MX" => {
-            let lookup = resolver.mx_lookup(domain).await?;
-            let answer: Vec<String> = lookup
-                .iter()
-                .map(|mx| format!("{} {}", mx.preference(), mx.exchange()))
-                .collect();
-            let ttl = lookup.as_lookup().record_iter().next().map(|r| r.ttl()).unwrap_or(0);
-            Ok(ProbeContent::Dns(DnsContent {
-                qtype,
-                server_ip,
-                ttl,
-                cname: String::new(),
-                answer: answer.join("\n"),
-            }))
-        }
-        "TXT" => {
-            let lookup = resolver.txt_lookup(domain).await?;
-            let answer: Vec<String> = lookup
-                .iter()
-                .map(|txt| {
-                    txt.txt_data()
-                        .iter()
-                        .map(|b| String::from_utf8_lossy(b))
-                        .collect::<Vec<_>>()
-                        .join("")
-                })
-                .collect();
-            let ttl = lookup.as_lookup().record_iter().next().map(|r| r.ttl()).unwrap_or(0);
-            Ok(ProbeContent::Dns(DnsContent {
-                qtype,
-                server_ip,
-                ttl,
-                cname: String::new(),
-                answer: answer.join("\n"),
-            }))
-        }
-        _ => {
-            let lookup = resolver.lookup(
-                domain,
-                hickory_resolver::proto::rr::RecordType::A,
-            ).await?;
-            let answer: Vec<String> = lookup
-                .record_iter()
-                .map(|r| format!("{:?}", r))
-                .collect();
-            let ttl = lookup.record_iter().next().map(|r| r.ttl()).unwrap_or(0);
-            Ok(ProbeContent::Dns(DnsContent {
-                qtype,
-                server_ip,
-                ttl,
-                cname: String::new(),
-                answer: answer.join("\n"),
-            }))
-        }
+    }
+
+    // If the query type itself is CNAME, move cnames into answers
+    if qtype == RecordType::CNAME && answers.is_empty() && !cnames.is_empty() {
+        answers = cnames.clone();
+        cnames.clear();
+    }
+
+    Ok(ProbeContent::Dns(DnsContent {
+        qtype: qtype_str,
+        server_ip,
+        ttl,
+        cname: cnames.join("\n"),
+        answer: answers.join("\n"),
+    }))
+}
+
+fn parse_record_type(qtype: &str) -> RecordType {
+    match qtype.to_uppercase().as_str() {
+        "A" => RecordType::A,
+        "AAAA" => RecordType::AAAA,
+        "CNAME" => RecordType::CNAME,
+        "MX" => RecordType::MX,
+        "TXT" => RecordType::TXT,
+        "NS" => RecordType::NS,
+        "SOA" => RecordType::SOA,
+        "SRV" => RecordType::SRV,
+        "PTR" => RecordType::PTR,
+        "CAA" => RecordType::CAA,
+        "HTTPS" => RecordType::HTTPS,
+        "SVCB" => RecordType::SVCB,
+        "ANY" => RecordType::ANY,
+        _ => RecordType::A,
+    }
+}
+
+fn format_rdata(data: &RData) -> String {
+    match data {
+        RData::A(a) => a.0.to_string(),
+        RData::AAAA(aaaa) => aaaa.0.to_string(),
+        RData::MX(mx) => format!("{} {}", mx.preference(), mx.exchange()),
+        RData::TXT(txt) => txt
+            .txt_data()
+            .iter()
+            .map(|b| String::from_utf8_lossy(b).to_string())
+            .collect::<Vec<_>>()
+            .join(""),
+        RData::NS(ns) => ns.0.to_string(),
+        RData::SOA(soa) => format!(
+            "{} {} {} {} {} {} {}",
+            soa.mname(),
+            soa.rname(),
+            soa.serial(),
+            soa.refresh(),
+            soa.retry(),
+            soa.expire(),
+            soa.minimum()
+        ),
+        RData::SRV(srv) => format!(
+            "{} {} {} {}",
+            srv.priority(),
+            srv.weight(),
+            srv.port(),
+            srv.target()
+        ),
+        RData::PTR(ptr) => ptr.0.to_string(),
+        RData::CAA(caa) => format!("{} {}", caa.tag(), String::from_utf8_lossy(caa.raw_value())),
+        RData::CNAME(cname) => cname.0.to_string(),
+        _ => format!("{:?}", data),
     }
 }

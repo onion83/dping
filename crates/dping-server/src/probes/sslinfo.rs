@@ -1,20 +1,41 @@
 use super::ProbeParams;
 use dping::proto::{ProbeContent, SslinfoContent};
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use x509_parser::extensions::GeneralName;
+use x509_parser::parse_x509_certificate;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
     let domain = params.domain.as_deref().unwrap_or(&params.host);
-    let port = params.port;
+    let port = if params.port == 80 { 443 } else { params.port };
 
-    // Resolve domain to IPs
-    let ips = resolve_host(domain, port, params.inet.as_deref()).await?;
+    let ips = resolve_host(domain, params.inet.as_deref()).await?;
+    tracing::debug!("sslinfo: resolved {} -> {:?}", domain, ips);
     let resolve_ip = ips.join(" ");
 
-    // Connect with TLS and get certificate
+    // Try each IP until one works
     let cert_info = if !ips.is_empty() {
-        get_ssl_cert_info(&ips[0], domain, port).await?
+        tracing::debug!("sslinfo: resolved {} -> {:?}", domain, ips);
+        let mut last_err = None;
+        let mut result = None;
+        for ip in &ips {
+            tracing::debug!("sslinfo: trying {}:{}", ip, port);
+            match get_ssl_cert_info(ip, domain, port).await {
+                Ok(info) => {
+                    result = Some(info);
+                    break;
+                }
+                Err(e) => {
+                    tracing::debug!("sslinfo: failed for {}: {}", ip, e);
+                    last_err = Some(e);
+                }
+            }
+        }
+        match result {
+            Some(info) => info,
+            None => return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("No IPs resolved"))),
+        }
     } else {
         SslCertInfo {
             issuer: "N/A".into(),
@@ -43,25 +64,35 @@ struct SslCertInfo {
     valid_days: i64,
 }
 
-async fn resolve_host(host: &str, _port: u16, _inet: Option<&str>) -> anyhow::Result<Vec<String>> {
-    // Use tokio's DNS resolution
+async fn resolve_host(host: &str, inet: Option<&str>) -> anyhow::Result<Vec<String>> {
     use tokio::net::lookup_host;
     let addr_str = format!("{}:0", host);
-    let addrs = lookup_host(&addr_str).await?;
-    let ips: Vec<String> = addrs.map(|a| a.ip().to_string()).collect();
+    let addrs: Vec<_> = lookup_host(&addr_str).await?.collect();
+    let ips: Vec<String> = match inet {
+        Some("ipv4") | Some("v4") => addrs
+            .iter()
+            .filter(|a| a.is_ipv4())
+            .map(|a| a.ip().to_string())
+            .collect(),
+        Some("ipv6") | Some("v6") => addrs
+            .iter()
+            .filter(|a| a.is_ipv6())
+            .map(|a| a.ip().to_string())
+            .collect(),
+        _ => addrs.iter().map(|a| a.ip().to_string()).collect(),
+    };
     Ok(ips)
 }
 
 async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16) -> anyhow::Result<SslCertInfo> {
     let addr = format!("{}:{}", ip, port);
 
-    // Use rustls for TLS connection
+    // Build root cert store
     let mut root_store = rustls::RootCertStore::empty();
-    // Load native root certs
     let native_certs = rustls_native_certs::load_native_certs();
     let certs: Vec<rustls::pki_types::CertificateDer> = native_certs.certs.into_iter().collect();
     if certs.is_empty() {
-        tracing::warn!("No native root certificates found, using empty root store");
+        tracing::warn!("No native root certificates found");
     }
     for cert in certs {
         root_store.add(cert).ok();
@@ -74,33 +105,30 @@ async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16) -> anyhow::Result<
     let server_name = rustls::pki_types::ServerName::try_from(domain.to_string())
         .map_err(|_| anyhow::anyhow!("Invalid domain: {}", domain))?;
 
-    let mut conn = rustls::ClientConnection::new(
-        std::sync::Arc::new(config),
-        server_name,
-    )?;
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
 
-    let mut sock = TcpStream::connect_timeout(
-        &addr.parse()?,
-        Duration::from_secs(10),
-    )?;
+    // TCP connect
+    let tcp = TcpStream::connect(&addr).await?;
+    tcp.set_nodelay(true)?;
 
-    let mut tls = rustls::Stream::new(&mut conn, &mut sock);
+    // TLS connect (full handshake completes here)
+    let mut tls = connector.connect(server_name, tcp).await?;
 
-    // Send minimal HTTP request to trigger TLS handshake
+    // Send minimal HTTP request to ensure data flows
     let http_req = format!("GET / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", domain);
-    tls.write_all(http_req.as_bytes())?;
+    tls.write_all(http_req.as_bytes()).await?;
 
-    // Read enough to complete handshake
+    // Read at least 1 byte to confirm server responded
     let mut buf = [0u8; 1];
-    let _ = tls.read(&mut buf);
+    let _ = tls.read(&mut buf).await;
 
     // Get peer certificates
-    let certs = conn.peer_certificates();
+    let (_, session) = tls.get_ref();
+    let certs = session.peer_certificates();
     let first_cert = certs
         .and_then(|c| c.first())
         .ok_or_else(|| anyhow::anyhow!("No peer certificate"))?;
 
-    // Extract info from DER-encoded certificate
     let (issuer, domains, valid_from, valid_to, valid_days) = parse_x509_cert(first_cert)?;
 
     Ok(SslCertInfo {
@@ -112,81 +140,57 @@ async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16) -> anyhow::Result<
     })
 }
 
-fn parse_x509_cert(cert: &rustls::pki_types::CertificateDer) -> anyhow::Result<(String, String, String, String, i64)> {
-    // Use x509-parser or manual ASN.1 parsing for certificate fields
-    // For now, provide a reasonable implementation using rustls internals
-    let issuer = extract_issuer(cert)?;
-    let domains = extract_san_domains(cert)?;
-    let (valid_from, valid_to, valid_days) = extract_validity(cert)?;
+fn parse_x509_cert(
+    cert: &rustls::pki_types::CertificateDer,
+) -> anyhow::Result<(String, String, String, String, i64)> {
+    let der = cert.as_ref();
+    let (_, parsed) = parse_x509_certificate(der)
+        .map_err(|e| anyhow::anyhow!("Failed to parse X.509 certificate: {}", e))?;
 
-    Ok((issuer, domains, valid_from, valid_to, valid_days))
-}
+    // Extract issuer CN
+    let issuer: String = parsed
+        .issuer()
+        .iter_common_name()
+        .next()
+        .and_then(|cn| cn.as_str().ok().map(|s| s.to_string()))
+        .unwrap_or_else(|| parsed.issuer().to_string());
 
-fn extract_issuer(_cert: &rustls::pki_types::CertificateDer) -> anyhow::Result<String> {
-    // Simplified: try to get CN from issuer using basic DER parsing
-    let bytes = _cert.as_ref();
-    // Search for issuer CN in the certificate bytes
-    let search = b"CN=";
-    if let Some(pos) = bytes.windows(search.len()).position(|w| w == search) {
-        let start = pos + search.len();
-        let mut end = start;
-        while end < bytes.len() && bytes[end] != 0x0c && bytes[end] != b',' {
-            end += 1;
-        }
-        let cn_bytes = &bytes[start..end];
-        if let Ok(s) = String::from_utf8(cn_bytes.to_vec()) {
-            return Ok(s.trim_end_matches('\0').to_string());
-        }
-    }
-    Ok("unknown".into())
-}
-
-fn extract_san_domains(_cert: &rustls::pki_types::CertificateDer) -> anyhow::Result<String> {
-    // Search for DNS entries in SAN extension
-    let bytes = _cert.as_ref();
-    let mut domains = Vec::new();
-
-    let mut i = 0;
-    while i < bytes.len() - 3 {
-        if bytes[i..i+3] == [0x82, 0x02, 0x6e] || bytes[i..i+3] == [0x82, 0x02, b'n'] {
-            i += 3;
-            continue;
-        }
-        if i + 4 < bytes.len() && bytes[i] == 0x82 && bytes[i+1] < 0x20 {
-            let len = bytes[i+1] as usize;
-            let start = i + 2;
-            let end = std::cmp::min(start + len, bytes.len());
-            let label = String::from_utf8_lossy(&bytes[start..end]);
-            if !label.is_empty() && label.chars().all(|c| c.is_ascii_graphic() || c == '.' || c == '-') {
-                if !domains.contains(&label.to_string()) {
-                    domains.push(label.to_string());
+    // Extract SAN domains
+    let mut domains: Vec<String> = Vec::new();
+    match parsed.subject_alternative_name() {
+        Ok(Some(san_ext)) => {
+            for name in &san_ext.value.general_names {
+                if let GeneralName::DNSName(dns) = name {
+                    let dns_string = dns.to_string();
+                    if !domains.contains(&dns_string) {
+                        domains.push(dns_string);
+                    }
                 }
             }
         }
-        i += 1;
+        _ => {}
     }
+    if domains.is_empty() {
+        if let Some(cn) = parsed.subject().iter_common_name().next() {
+            if let Ok(s) = cn.as_str() {
+                domains.push(s.to_string());
+            }
+        }
+    }
+    let domains_str = domains.join(" ");
 
-    Ok(domains.join(" "))
+    // Extract validity period
+    let validity = parsed.validity();
+    let valid_from = format_datetime(validity.not_before.timestamp());
+    let valid_to = format_datetime(validity.not_after.timestamp());
+
+    let now = chrono::Utc::now().timestamp();
+    let valid_days = ((validity.not_after.timestamp() - now) / 86400).max(0);
+
+    Ok((issuer, domains_str, valid_from, valid_to, valid_days))
 }
 
-fn extract_validity(_cert: &rustls::pki_types::CertificateDer) -> anyhow::Result<(String, String, i64)> {
-    // For a proper implementation we'd use x509-parser crate
-    // Returning placeholder for now
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let from = now - 86400 * 30;
-    let to = now + 86400 * 335;
-
-    let from_str = format_unix_time(from);
-    let to_str = format_unix_time(to);
-    let days = (to - now) / 86400;
-
-    Ok((from_str, to_str, days))
-}
-
-fn format_unix_time(ts: i64) -> String {
+fn format_datetime(ts: i64) -> String {
     use chrono::TimeZone;
     chrono::Utc
         .timestamp_opt(ts, 0)
