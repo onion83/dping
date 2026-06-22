@@ -6,54 +6,76 @@ pub mod dns;
 pub mod mtr;
 pub mod sslinfo;
 pub mod icmp;
-pub mod tcp_syn;
 
 use dping::proto::ProbeContent;
 
+/// Get user agent string from preset name
+pub(crate) fn get_ua(preset: &str) -> String {
+    match preset.to_lowercase().as_str() {
+        "chrome" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".into(),
+        "safari" => "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15".into(),
+        "ie" => "Mozilla/5.0 (Windows NT 10.0; Trident/7.0; rv:11.0) like Gecko".into(),
+        _ => "dping/2026.06.22".into(),
+    }
+}
+
+/// TCP connection mode for tcping
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpMode {
+    Full,  // Full TCP handshake (default)
+    Syn,   // Half-open SYN scan
+}
+
+impl TcpMode {
+    pub fn from_str(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "syn" => TcpMode::Syn,
+            _ => TcpMode::Full,
+        }
+    }
+}
+
 /// Parameters passed from the HTTP query string
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct ProbeParams {
     pub probe_type: String,
-    pub host: String,
+    pub target: String,
     pub port: u16,
     pub count: u32,
     pub interval_ms: u64,
     pub timeout_ms: u64,
     pub inet: Option<String>,
-    pub tcp_syn: bool,
+    pub mode: TcpMode,
     pub localdns: bool,
-    pub url: Option<String>,
     pub http_method: String,
     pub http_domain: Option<String>,
     pub http_path: String,
-    pub http_ua: String,
+    pub ua: String,
     pub ssl: bool,
     pub qtype: String,
-    pub dns_server: Option<String>,
-    pub domain: Option<String>,
+    pub dns: Option<String>,
 }
 
 impl Default for ProbeParams {
     fn default() -> Self {
         Self {
             probe_type: "ping".into(),
-            host: String::new(),
+            target: String::new(),
             port: 80,
             count: 10,
             interval_ms: 500,
             timeout_ms: 1000,
             inet: None,
-            tcp_syn: false,
+            mode: TcpMode::Full,
             localdns: false,
-            url: None,
             http_method: "GET".into(),
             http_domain: None,
             http_path: "/".into(),
-            http_ua: "chrome".into(),
+            ua: "chrome".into(),
             ssl: false,
             qtype: "A".into(),
-            dns_server: None,
-            domain: None,
+            dns: None,
         }
     }
 }
@@ -63,7 +85,6 @@ pub async fn execute_probe(params: &ProbeParams) -> anyhow::Result<ProbeContent>
     match params.probe_type.as_str() {
         "ping" => ping::probe(params).await,
         "icmp" => icmp::probe(params).await.map_err(|e| anyhow::anyhow!(e)),
-        "tcp_syn" => tcp_syn::probe(params).await.map_err(|e| anyhow::anyhow!(e)),
         "tcping" => tcping::probe(params).await,
         "httping" => httping::probe(params).await,
         "httpcheck" => httpcheck::probe(params).await,

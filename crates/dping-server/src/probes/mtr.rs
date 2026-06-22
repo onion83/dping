@@ -3,7 +3,7 @@ use dping::proto::ProbeContent;
 use std::process::Command;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
-    let domain = params.domain.as_deref().unwrap_or(&params.host);
+    let domain = &params.target;
     let inet_arg = match params.inet.as_deref() {
         Some("ipv4") | Some("v4") => "-4",
         Some("ipv6") | Some("v6") => "-6",

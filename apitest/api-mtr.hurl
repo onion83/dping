@@ -1,10 +1,10 @@
 # MTR Probe API Tests
-# GET /?type=mtr&domain=...
+# GET /?type=mtr&target=...
 # Note: MTR requires root privileges (CAP_NET_RAW) on most systems
 # These tests will pass if server has mtr permissions, otherwise expect 500
 
 # Test 1: MTR to localhost
-GET http://localhost:6666/?type=mtr&domain=127.0.0.1&timeout=10000
+GET http://localhost:6666/?type=mtr&target=127.0.0.1&timeout=10000
 HTTP 200
 
 [Asserts]
@@ -12,14 +12,14 @@ HTTP 200
 jsonpath "$.data.type" == "mtr"
 
 # Test 2: MTR to external host
-GET http://localhost:6666/?type=mtr&domain=8.8.8.8&timeout=15000
+GET http://localhost:6666/?type=mtr&target=8.8.8.8&timeout=15000
 HTTP 200
 
 [Asserts]
 jsonpath "$.data.type" == "mtr"
 
 # Test 3: MTR with inet=ipv4
-GET http://localhost:6666/?type=mtr&domain=google.com&inet=ipv4&timeout=15000
+GET http://localhost:6666/?type=mtr&target=google.com&inet=ipv4&timeout=15000
 HTTP 200
 
 [Asserts]

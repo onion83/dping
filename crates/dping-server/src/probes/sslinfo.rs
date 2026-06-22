@@ -7,7 +7,7 @@ use x509_parser::extensions::GeneralName;
 use x509_parser::parse_x509_certificate;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
-    let domain = params.domain.as_deref().unwrap_or(&params.host);
+    let domain = &params.target;
     let port = if params.port == 80 { 443 } else { params.port };
 
     let ips = resolve_host(domain, params.inet.as_deref()).await?;

@@ -11,8 +11,6 @@ pub enum ProbeType {
     Dns,
     Mtr,
     Sslinfo,
-    Speedtest,
-    Nattest,
 }
 
 impl ProbeType {
@@ -25,8 +23,6 @@ impl ProbeType {
             ProbeType::Dns => "dns",
             ProbeType::Mtr => "mtr",
             ProbeType::Sslinfo => "sslinfo",
-            ProbeType::Speedtest => "speedtest",
-            ProbeType::Nattest => "nattest",
         }
     }
 }
@@ -49,7 +45,6 @@ pub struct PingContent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HttpcheckContent {
     pub status: u16,
-    #[serde(rename = "server-ip")]
     pub server_ip: String,
     pub headers: String,
     pub body: String,
@@ -60,7 +55,6 @@ pub struct HttpcheckContent {
 pub struct DnsContent {
     #[serde(rename = "type")]
     pub qtype: String,
-    #[serde(rename = "server-ip")]
     pub server_ip: String,
     pub ttl: u32,
     pub cname: String,
@@ -84,16 +78,6 @@ pub struct SslinfoContent {
     pub valid_days: i64,
 }
 
-/// Content for speedtest results
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SpeedtestContent {
-    pub download_mbps: f64,
-    pub upload_mbps: f64,
-    pub latency_ms: f64,
-    pub jitter_ms: f64,
-    pub connections: u32,
-}
-
 /// Enum wrapping all possible probe content types
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -103,7 +87,23 @@ pub enum ProbeContent {
     Dns(DnsContent),
     Mtr(MtrContent),
     Sslinfo(SslinfoContent),
-    Speedtest(SpeedtestContent),
+}
+
+/// Server information
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerInfo {
+    pub hostname: String,
+    pub wan_ipv4: String,
+    pub wan_ipv6: String,
+    pub lan_ipv4: String,
+    pub lan_ipv6: String,
+}
+
+/// Client information
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientInfo {
+    pub request: String,
+    pub version: String,
 }
 
 /// Standard API response format
@@ -111,15 +111,10 @@ pub enum ProbeContent {
 pub struct ApiResponse {
     pub status: u16,
     pub message: String,
-    pub server: String,
-    pub server_wan_ipv4: String,
-    pub server_wan_ipv6: String,
-    pub server_lan_ipv4: String,
-    pub server_lan_ipv6: String,
+    pub server: ServerInfo,
+    pub client: ClientInfo,
     pub version: u32,
     pub timestamp: i64,
-    pub client_request: String,
-    pub client_version: String,
     pub data: ApiData,
 }
 

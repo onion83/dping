@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 /// Configuration priority: CLI args > Config file > Defaults
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -9,8 +8,6 @@ pub struct ServerConfig {
     pub network: NetworkConfig,
     pub api_server: ApiServerConfig,
     pub speedtest_server: SpeedtestServerConfig,
-    #[serde(default)]
-    pub nattest_server: NattestServerConfig,
 }
 
 impl Default for ServerConfig {
@@ -21,7 +18,6 @@ impl Default for ServerConfig {
             network: NetworkConfig::default(),
             api_server: ApiServerConfig::default(),
             speedtest_server: SpeedtestServerConfig::default(),
-            nattest_server: NattestServerConfig::default(),
         }
     }
 }
@@ -47,8 +43,6 @@ impl Default for NetworkConfig {
 pub struct ApiServerConfig {
     #[serde(default = "default_api_ports")]
     pub port: Vec<u16>,
-    #[serde(default)]
-    pub encrypt: EncryptConfig,
 }
 
 fn default_api_ports() -> Vec<u16> {
@@ -59,31 +53,6 @@ impl Default for ApiServerConfig {
     fn default() -> Self {
         Self {
             port: default_api_ports(),
-            encrypt: EncryptConfig::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EncryptConfig {
-    #[serde(default = "default_always_enc")]
-    pub always_enc: String, // follow | yes | no
-    #[serde(default)]
-    pub algorithm: String,
-    #[serde(default)]
-    pub key: String,
-}
-
-fn default_always_enc() -> String {
-    "follow".into()
-}
-
-impl Default for EncryptConfig {
-    fn default() -> Self {
-        Self {
-            always_enc: default_always_enc(),
-            algorithm: String::new(),
-            key: String::new(),
         }
     }
 }
@@ -116,20 +85,6 @@ impl Default for SpeedtestServerConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NattestServerConfig {
-    #[serde(default)]
-    pub port: Vec<u16>,
-}
-
-impl Default for NattestServerConfig {
-    fn default() -> Self {
-        Self {
-            port: vec![7000, 7001],
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SocketTweak {
     pub tcp_recv_buffer: Option<u32>,
@@ -146,8 +101,6 @@ pub struct SocketTweak {
 pub struct ClientConfig {
     pub api: ApiClientConfig,
     pub speedtest: SpeedtestClientConfig,
-    #[serde(default)]
-    pub nattest: NattestClientConfig,
 }
 
 impl Default for ClientConfig {
@@ -155,7 +108,6 @@ impl Default for ClientConfig {
         Self {
             api: ApiClientConfig::default(),
             speedtest: SpeedtestClientConfig::default(),
-            nattest: NattestClientConfig::default(),
         }
     }
 }
@@ -238,12 +190,6 @@ impl Default for SpeedtestClientConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct NattestClientConfig {
-    #[serde(default)]
-    pub endpoint: Vec<String>,
-}
-
 /// Top-level config (either server or client, determined by context)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -257,11 +203,3 @@ pub enum Config {
         client: ClientConfig,
     },
 }
-
-/// Merge strategy: CLI args override config file, which overrides defaults
-pub fn merge_config<T: Clone>(cli_val: Option<T>, config_val: Option<T>, default_val: T) -> T {
-    cli_val.or(config_val).unwrap_or(default_val)
-}
-
-/// A generic key-value merge helper for CLI overrides
-pub type ConfigOverrides = HashMap<String, String>;

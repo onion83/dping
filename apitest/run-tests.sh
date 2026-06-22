@@ -47,7 +47,7 @@ fi
 # Build server if needed
 echo -e "${YELLOW}Building dping-server...${NC}"
 cd "$PROJECT_DIR"
-cargo build --bin dping-server 2>&1 | tail -5
+cargo build -p dping-server 2>&1 | tail -5
 
 # Start server
 echo -e "${YELLOW}Starting dping-server on port $PORT...${NC}"

@@ -44,19 +44,10 @@ fn detect_os() -> String {
 }
 
 fn detect_kernel_version() -> String {
-    if cfg!(target_os = "macos") {
-        let output = Command::new("uname").arg("-r").output();
-        match output {
-            Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-            Err(_) => "unknown".into(),
-        }
-    } else {
-        // Linux: try uname -r
-        let output = Command::new("uname").arg("-r").output();
-        match output {
-            Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-            Err(_) => "unknown".into(),
-        }
+    let output = Command::new("uname").arg("-r").output();
+    match output {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+        Err(_) => "unknown".into(),
     }
 }
 

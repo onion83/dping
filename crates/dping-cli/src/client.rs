@@ -5,7 +5,7 @@ use std::time::Duration;
 pub fn build_api_query(args: &crate::ApiArgs) -> String {
     let mut params = Vec::new();
     params.push(format!("type={}", args.r#type));
-    params.push(format!("host={}", args.host));
+    params.push(format!("target={}", args.target));
     params.push(format!("port={}", args.port));
     params.push(format!("count={}", args.count));
     params.push(format!("interval={}", args.interval));
@@ -14,31 +14,23 @@ pub fn build_api_query(args: &crate::ApiArgs) -> String {
     if let Some(ref inet) = args.inet {
         params.push(format!("inet={}", inet));
     }
-    if let Some(tcp_syn) = args.tcp_syn {
-        if tcp_syn {
-            params.push("tcp_syn=yes".into());
-        }
+    if args.mode != "full" {
+        params.push(format!("mode={}", args.mode));
     }
-    if let Some(ref url) = args.url {
-        params.push(format!("url={}", url));
-    }
-    params.push(format!("http_method={}", args.http_method));
+    params.push(format!("method={}", args.method));
     if let Some(ref http_domain) = args.http_domain {
         params.push(format!("http_domain={}", http_domain));
     }
-    params.push(format!("http_path={}", args.http_path));
-    params.push(format!("http_ua={}", args.http_ua));
+    params.push(format!("path={}", args.path));
+    params.push(format!("ua={}", args.ua));
     if let Some(ssl) = args.ssl {
         if ssl {
             params.push("ssl=yes".into());
         }
     }
     params.push(format!("qtype={}", args.qtype));
-    if let Some(ref server) = args.server {
-        params.push(format!("server={}", server));
-    }
-    if let Some(ref domain) = args.domain {
-        params.push(format!("domain={}", domain));
+    if let Some(ref dns) = args.dns {
+        params.push(format!("dns={}", dns));
     }
 
     params.join("&")
@@ -117,6 +109,7 @@ pub async fn probe_parallel(endpoints: &[String], query: &str) -> anyhow::Result
 
 /// Speedtest result
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct SpeedtestResult {
     pub download_mbps: f64,
     pub upload_mbps: f64,
@@ -153,7 +146,6 @@ async fn run_tcp_speedtest_single(
     addr: &str,
     args: &crate::SpeedtestArgs,
 ) -> anyhow::Result<SpeedtestResult> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use std::time::{Duration, Instant};
 

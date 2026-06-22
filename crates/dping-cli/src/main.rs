@@ -34,9 +34,9 @@ struct ApiArgs {
     #[arg(long, default_value = "ping")]
     r#type: String,
 
-    /// Target host (hostname or IP)
+    /// Target (hostname, IP, or URL)
     #[arg(long)]
-    host: String,
+    target: String,
 
     /// Port number (default: 80)
     #[arg(long, default_value = "80")]
@@ -62,17 +62,13 @@ struct ApiArgs {
     #[arg(long, default_value = "order")]
     sequence: String,
 
-    /// Use TCP SYN mode (tcping only)
-    #[arg(long)]
-    tcp_syn: Option<bool>,
-
-    /// URL (highest priority, overrides host/port/ssl/path)
-    #[arg(long)]
-    url: Option<String>,
+    /// TCP mode for tcping: syn or full (default: full)
+    #[arg(long, default_value = "full")]
+    mode: String,
 
     /// HTTP method (httping only): GET or POST
     #[arg(long, default_value = "GET")]
-    http_method: String,
+    method: String,
 
     /// HTTP domain for Host header (httping only)
     #[arg(long)]
@@ -80,11 +76,11 @@ struct ApiArgs {
 
     /// HTTP path (httping only)
     #[arg(long, default_value = "/")]
-    http_path: String,
+    path: String,
 
     /// User agent preset: chrome, safari, ie
     #[arg(long, default_value = "chrome")]
-    http_ua: String,
+    ua: String,
 
     /// Use SSL/TLS (httping only)
     #[arg(long)]
@@ -96,11 +92,7 @@ struct ApiArgs {
 
     /// DNS server address (dns only)
     #[arg(long)]
-    server: Option<String>,
-
-    /// Domain name (dns, mtr, ssl)
-    #[arg(long)]
-    domain: Option<String>,
+    dns: Option<String>,
 }
 
 #[derive(Parser, Debug)]
@@ -179,10 +171,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Commands::Api(args) => {
-            // Merge: CLI args override config file, which overrides defaults
             let cfg_endpoints = client_config.as_ref().map(|c| c.api.endpoint.clone()).unwrap_or_default();
-            let cfg_type = client_config.as_ref().map(|c| c.api.r#type.clone());
-            let _cfg_sequence = client_config.as_ref().map(|c| c.api.sequence.clone());
 
             let endpoints = if !args.endpoint.is_empty() {
                 args.endpoint.clone()
@@ -202,7 +191,7 @@ async fn main() -> anyhow::Result<()> {
                 client::probe_sequential(&endpoints, &query_params).await?
             };
 
-            tui::render_api_results(&probe_type, &args.host, &endpoints, &results)?;
+            tui::render_api_results(&probe_type, &args.target, &endpoints, &results)?;
         }
         Commands::Speedtest(args) => {
             let cfg_endpoints = client_config.as_ref().map(|c| c.speedtest.endpoint.clone()).unwrap_or_default();

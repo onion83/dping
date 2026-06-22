@@ -12,7 +12,7 @@ use clap::Parser;
 use dping::{
     config::ServerConfig,
     env_check::check_environment,
-    proto::{ApiData, ApiResponse},
+    proto::{ApiData, ApiResponse, ClientInfo, ServerInfo},
 };
 use probes::{execute_probe, ProbeParams};
 use std::collections::HashMap;
@@ -43,11 +43,7 @@ struct Cli {
 #[derive(Clone)]
 struct AppState {
     config: ServerConfig,
-    server_name: String,
-    server_wan_ipv4: String,
-    server_wan_ipv6: String,
-    server_lan_ipv4: String,
-    server_lan_ipv6: String,
+    server_info: ServerInfo,
 }
 
 #[tokio::main]
@@ -95,11 +91,13 @@ async fn main() -> anyhow::Result<()> {
 
     let state = AppState {
         config: config.clone(),
-        server_name: hostname,
-        server_wan_ipv4: wan_v4,
-        server_wan_ipv6: wan_v6,
-        server_lan_ipv4: lan_v4,
-        server_lan_ipv6: lan_v6,
+        server_info: ServerInfo {
+            hostname,
+            wan_ipv4: wan_v4,
+            wan_ipv6: wan_v6,
+            lan_ipv4: lan_v4,
+            lan_ipv6: lan_v6,
+        },
     };
 
     let app_state = Arc::new(state);
@@ -194,48 +192,43 @@ async fn handle_probe(
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
-    let _start = std::time::Instant::now();
-
     // Parse query parameters
     let probe_type = params.get("type").cloned().unwrap_or_else(|| "ping".into());
-    let host = params.get("host").cloned().unwrap_or_default();
+    let target = params.get("target").cloned().unwrap_or_default();
     let port: u16 = params.get("port").and_then(|p| p.parse().ok()).unwrap_or(80);
     let count: u32 = params.get("count").and_then(|c| c.parse().ok()).unwrap_or(10);
     let interval_ms: u64 = params.get("interval").and_then(|i| i.parse().ok()).unwrap_or(500);
     let timeout_ms: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(1000);
     let inet = params.get("inet").cloned();
-    let tcp_syn = params.get("tcp_syn").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let mode_str = params.get("mode").cloned().unwrap_or_else(|| "full".into());
+    let mode = probes::TcpMode::from_str(&mode_str);
     let localdns = params.get("localdns").map(|v| v == "yes" || v == "1").unwrap_or(false);
-    let url = params.get("url").cloned();
-    let http_method = params.get("http_method").cloned().unwrap_or_else(|| "GET".into());
+    let http_method = params.get("method").cloned().unwrap_or_else(|| "GET".into());
     let http_domain = params.get("http_domain").cloned();
-    let http_path = params.get("http_path").cloned().unwrap_or_else(|| "/".into());
-    let http_ua = params.get("http_ua").or(params.get("ua")).cloned().unwrap_or_else(|| "chrome".into());
+    let http_path = params.get("path").cloned().unwrap_or_else(|| "/".into());
+    let ua = params.get("ua").cloned().unwrap_or_else(|| "chrome".into());
     let ssl = params.get("ssl").map(|v| v == "yes" || v == "1").unwrap_or(false);
     let qtype = params.get("qtype").cloned().unwrap_or_else(|| "A".into());
-    let dns_server = params.get("server").cloned();
-    let domain = params.get("domain").cloned();
+    let dns = params.get("dns").cloned();
 
     // Build probe params
     let probe_params = ProbeParams {
         probe_type: probe_type.clone(),
-        host,
+        target,
         port,
         count,
         interval_ms,
         timeout_ms,
         inet,
-        tcp_syn,
+        mode,
         localdns,
-        url,
         http_method,
         http_domain,
         http_path,
-        http_ua,
+        ua,
         ssl,
         qtype,
-        dns_server,
-        domain,
+        dns,
     };
 
     // Reconstruct client request for response
@@ -259,15 +252,13 @@ async fn handle_probe(
     let response = ApiResponse {
         status,
         message,
-        server: state.server_name.clone(),
-        server_wan_ipv4: state.server_wan_ipv4.clone(),
-        server_wan_ipv6: state.server_wan_ipv6.clone(),
-        server_lan_ipv4: state.server_lan_ipv4.clone(),
-        server_lan_ipv6: state.server_lan_ipv6.clone(),
+        server: state.server_info.clone(),
+        client: ClientInfo {
+            request: format!("/?{}", client_request),
+            version: "dping-client/2026.06.22".into(),
+        },
         version: 1,
         timestamp: chrono::Utc::now().timestamp(),
-        client_request: format!("/?{}", client_request),
-        client_version: "dping-client/2026.06.22".into(),
         data: ApiData {
             probe_type,
             content,
@@ -286,7 +277,7 @@ async fn handle_probe(
 async fn handle_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     Json(serde_json::json!({
         "status": "ok",
-        "server": state.server_name,
+        "server": state.server_info.hostname,
         "version": state.config.version,
     }))
 }

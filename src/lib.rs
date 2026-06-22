@@ -5,4 +5,4 @@ pub mod stats;
 
 // Re-export commonly used types
 pub use proto::{ApiResponse, ProbeType, ProbeContent};
-pub use config::{Config, ServerConfig, ClientConfig, merge_config};
+pub use config::{Config, ServerConfig, ClientConfig};

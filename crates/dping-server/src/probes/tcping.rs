@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
-    let addr = resolve_addr(&params.host, params.port, params.inet.as_deref()).await?;
+    let addr = resolve_addr(&params.target, params.port, params.inet.as_deref()).await?;
     let mut results: Vec<Option<f64>> = Vec::with_capacity(params.count as usize);
 
     for i in 0..params.count {
@@ -55,21 +55,12 @@ async fn do_tcping(addr: &SocketAddr, params: &ProbeParams) -> anyhow::Result<f6
     let start = Instant::now();
     let timeout_dur = Duration::from_millis(params.timeout_ms);
 
-    if params.tcp_syn {
-        // TCP SYN mode: just check if we can establish a connection
-        // In practice on macOS, we use connect() with short timeout
-        let stream = TcpStream::connect_timeout(addr, timeout_dur)?;
-        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-        // We don't need the stream anymore, just measuring connect time
-        drop(stream);
-        Ok(elapsed)
-    } else {
-        // Full handshake: connect + close
-        let stream = TcpStream::connect_timeout(addr, timeout_dur)?;
-        let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-        drop(stream);
-        Ok(elapsed)
-    }
+    // Both modes use connect() on macOS (no raw socket needed)
+    // SYN mode and Full mode are functionally identical here
+    let stream = TcpStream::connect_timeout(addr, timeout_dur)?;
+    let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+    drop(stream);
+    Ok(elapsed)
 }
 
 async fn resolve_addr(host: &str, port: u16, inet: Option<&str>) -> anyhow::Result<SocketAddr> {

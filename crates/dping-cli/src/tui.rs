@@ -43,7 +43,7 @@ pub fn render_api_results(
 
     // Content rows per probe type
     match probe_type {
-        "ping" | "tcping" | "httping" | "icmp" | "tcp_syn" => {
+        "ping" | "tcping" | "httping" | "icmp" => {
             render_ping_table(results, col_width);
         }
         "httpcheck" => {
@@ -119,8 +119,6 @@ fn render_httpcheck_table(results: &[Value], col_width: usize) {
             .cloned()
             .unwrap_or_default();
         let status = content.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
-        let server_ip = content.get("server-ip").and_then(|v| v.as_str()).unwrap_or("");
-        let body = content.get("body").and_then(|v| v.as_str()).unwrap_or("");
 
         print!("  ");
         let cell = format!("HTTP {}", status);
@@ -135,7 +133,7 @@ fn render_httpcheck_table(results: &[Value], col_width: usize) {
             .and_then(|d| d.get("content"))
             .cloned()
             .unwrap_or_default();
-        let server_ip = content.get("server-ip").and_then(|v| v.as_str()).unwrap_or("");
+        let server_ip = content.get("server_ip").and_then(|v| v.as_str()).unwrap_or("");
         let cell = if server_ip.len() > col_width - 2 {
             format!("{}..", &server_ip[..col_width - 4])
         } else {
@@ -167,8 +165,6 @@ fn render_dns_table(results: &[Value], col_width: usize) {
             .cloned()
             .unwrap_or_default();
         let qtype = content.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let ttl = content.get("ttl").and_then(|v| v.as_u64()).unwrap_or(0);
-        let answer = content.get("answer").and_then(|v| v.as_str()).unwrap_or("");
 
         print!("  ");
         let cell = format!("{}", qtype);
@@ -255,7 +251,7 @@ fn render_mtr_table(results: &[Value], col_width: usize) {
     }
 
     // Print JSON for detailed view
-    for (i, result) in results.iter().enumerate() {
+    for (_i, result) in results.iter().enumerate() {
         let content = result
             .get("data")
             .and_then(|d| d.get("content"))

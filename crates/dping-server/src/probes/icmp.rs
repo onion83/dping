@@ -273,7 +273,7 @@ fn icmp6_ping(addr: Ipv6Addr, identifier: u16, seq: u16, timeout: Duration) -> R
 
 /// Execute ICMP probe (requires root / CAP_NET_RAW)
 pub async fn probe(params: &super::ProbeParams) -> Result<ProbeContent, String> {
-    let addr = resolve_host(&params.host, params.inet.as_deref()).await?;
+    let addr = resolve_host(&params.target, params.inet.as_deref()).await?;
     let identifier = std::process::id() as u16;
     let timeout = Duration::from_millis(params.timeout_ms);
 

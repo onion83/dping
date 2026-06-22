@@ -1,6 +1,6 @@
 # dping API Test Report
 
-Generated: 2026-06-22 10:09:05
+Generated: 2026-06-23 03:38:07
 
 ## Test Summary
 
@@ -78,13 +78,13 @@ Tests SSL certificate inspection:
 
 ### api-dns.hurl.stderr
 ```
-Success api-dns.hurl (9 request(s) in 19149 ms)
+Success api-dns.hurl (9 request(s) in 18 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 9 (0.5/s)
+Executed requests: 9 (500.0/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          19150 ms (0h:0m:19s:150ms)
+Duration:          18 ms (0h:0m:0s:18ms)
 
 ```
 
@@ -93,82 +93,82 @@ Duration:          19150 ms (0h:0m:19s:150ms)
 Success api-health.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 1 (1000.0/s)
+Executed requests: 1 (inf/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          1 ms (0h:0m:0s:1ms)
+Duration:          0 ms (0h:0m:0s:0ms)
 
 ```
 
 ### api-httpcheck.hurl.stderr
 ```
-Success api-httpcheck.hurl (4 request(s) in 1657 ms)
+Success api-httpcheck.hurl (4 request(s) in 1639 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
 Executed requests: 4 (2.4/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          1658 ms (0h:0m:1s:658ms)
+Duration:          1641 ms (0h:0m:1s:641ms)
 
 ```
 
 ### api-httping.hurl.stderr
 ```
-Success api-httping.hurl (5 request(s) in 16729 ms)
+Success api-httping.hurl (5 request(s) in 16115 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
 Executed requests: 5 (0.3/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          16730 ms (0h:0m:16s:730ms)
+Duration:          16116 ms (0h:0m:16s:116ms)
 
 ```
 
 ### api-mtr.hurl.stderr
 ```
-Success api-mtr.hurl (3 request(s) in 40 ms)
+Success api-mtr.hurl (3 request(s) in 37 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 3 (75.0/s)
+Executed requests: 3 (78.9/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          40 ms (0h:0m:0s:40ms)
+Duration:          38 ms (0h:0m:0s:38ms)
 
 ```
 
 ### api-ping.hurl.stderr
 ```
-Success api-ping.hurl (4 request(s) in 4112 ms)
+Success api-ping.hurl (4 request(s) in 4145 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
 Executed requests: 4 (1.0/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          4113 ms (0h:0m:4s:113ms)
+Duration:          4146 ms (0h:0m:4s:146ms)
 
 ```
 
 ### api-sslinfo.hurl.stderr
 ```
-Success api-sslinfo.hurl (3 request(s) in 1244 ms)
+Success api-sslinfo.hurl (3 request(s) in 1183 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 3 (2.4/s)
+Executed requests: 3 (2.5/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          1245 ms (0h:0m:1s:245ms)
+Duration:          1184 ms (0h:0m:1s:184ms)
 
 ```
 
 ### api-tcping.hurl.stderr
 ```
-Success api-tcping.hurl (4 request(s) in 3525 ms)
+Success api-tcping.hurl (4 request(s) in 3531 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
 Executed requests: 4 (1.1/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          3526 ms (0h:0m:3s:526ms)
+Duration:          3532 ms (0h:0m:3s:532ms)
 
 ```
 
@@ -179,4 +179,4 @@ Duration:          3526 ms (0h:0m:3s:526ms)
 - OS: Darwin arm64
 - Server: dping-server v2026.6.22
 - Hurl: hurl 8.0.1 (x86_64-apple-darwin26.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.69.0
-- Date: 2026-06-22 10:09:51
+- Date: 2026-06-23 03:38:34

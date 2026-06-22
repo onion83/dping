@@ -6,11 +6,16 @@ use std::time::Duration;
 const HTTPCHECK_BODY_MAX_BYTES: usize = 128;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
-    let url = params.url.as_deref().unwrap_or(&params.host);
+    // Target can be a full URL or just a hostname
+    let url = if params.target.contains("://") {
+        params.target.clone()
+    } else {
+        format!("http://{}", params.target)
+    };
 
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_millis(params.timeout_ms))
-        .user_agent(get_ua(&params.http_ua));
+        .user_agent(super::get_ua(&params.ua));
 
     // Apply inet filter: bind to specific IP family
     match params.inet.as_deref() {
@@ -52,11 +57,4 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
     }))
 }
 
-fn get_ua(preset: &str) -> String {
-    match preset.to_lowercase().as_str() {
-        "chrome" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".into(),
-        "safari" => "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15".into(),
-        "ie" => "Mozilla/5.0 (Windows NT 10.0; Trident/7.0; rv:11.0) like Gecko".into(),
-        _ => "dping/2026.06.22".into(),
-    }
-}
+

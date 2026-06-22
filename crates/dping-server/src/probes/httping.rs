@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
-    // URL takes highest priority — overrides host/port/http_domain/http_path/ssl
-    let (target_url, host_header) = if let Some(url) = &params.url {
-        let parsed = url::Url::parse(url)?;
+    // Target can be a full URL or just a hostname
+    let (target_url, host_header) = if params.target.contains("://") {
+        // Full URL provided
+        let parsed = url::Url::parse(&params.target)?;
         let host = parsed.host_str().unwrap_or("");
         let is_ssl = parsed.scheme() == "https";
         let url_str = if is_ssl || params.ssl {
@@ -17,20 +18,21 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
         };
         (url_str, host.to_string())
     } else {
+        // Hostname provided, build URL
         let scheme = if params.ssl { "https" } else { "http" };
-        let domain = params.http_domain.as_deref().unwrap_or(&params.host);
+        let domain = params.http_domain.as_deref().unwrap_or(&params.target);
         let port_str = if (params.ssl && params.port == 443) || (!params.ssl && params.port == 80) {
             String::new()
         } else {
             format!(":{}", params.port)
         };
-        let url = format!("{}://{}{}{}", scheme, &params.host, port_str, params.http_path);
+        let url = format!("{}://{}{}{}", scheme, &params.target, port_str, params.http_path);
         (url, domain.to_string())
     };
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(params.timeout_ms))
-        .user_agent(get_ua(&params.http_ua))
+        .user_agent(super::get_ua(&params.ua))
         .build()?;
 
     let mut results: Vec<Option<f64>> = Vec::with_capacity(params.count as usize);
@@ -97,11 +99,4 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
     }))
 }
 
-fn get_ua(preset: &str) -> String {
-    match preset.to_lowercase().as_str() {
-        "chrome" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".into(),
-        "safari" => "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15".into(),
-        "ie" => "Mozilla/5.0 (Windows NT 10.0; Trident/7.0; rv:11.0) like Gecko".into(),
-        _ => "dping/2026.06.22".into(),
-    }
-}
+

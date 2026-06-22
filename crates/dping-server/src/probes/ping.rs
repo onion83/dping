@@ -6,8 +6,8 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
-    // Resolve host to IP
-    let addr = resolve_host(&params.host, params.inet.as_deref()).await?;
+    // Resolve target to IP
+    let addr = resolve_host(&params.target, params.inet.as_deref()).await?;
 
     let mut results: Vec<Option<f64>> = Vec::with_capacity(params.count as usize);
 

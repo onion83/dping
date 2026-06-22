@@ -1,0 +1,366 @@
+# 项目名 dping - 分布式拨测 - 当前计划
+
+> 本文档为当前开发计划，记录最新想法和进展。
+> 历史版本见 `PLAN_0.md`（初始版本，不再修改）。
+
+---
+
+## 更新日志
+
+### 2026-06-23
+- API 响应结构重构：平铺 → 嵌套（server/client 对象）
+- 新建此文档，从 PLAN_0.md 分离
+
+---
+
+# 项目概述
+
+* 创世时间：2026-06-22
+* 项目名称：dping (分布式拨测)
+
+# 项目概述
+计划开发一个分布式的网络拨测服务，核心功能为提供某个运行环境下的网络调试服务，
+
+- icmp ping (type: ping)
+- tcp ping  (type: tcping)
+- http ping (type: httping)
+- http check  (type: httpcheck)
+- dns 结果解析 (type: dns)
+- mtr 路由查询 (type: mtr)
+- ssl ssl证书查询功能 (type: sslinfo)
+- speedtest 服务器/客户端之间基于 tcp/udp 测速功能 (type: speedtest)
+- nattest 客户端 nat 类型测试 (type: nattest)
+
+# 开发准备：
+- 开发环境为：macOS （arm64） + orbstack
+- 容器环境为：apline（最新版）
+- 开发语言：rust（最新稳定版）
+- 准备好相关环境并在容器内安装相关所需软件如：rust 编译器
+- `暂时在 macbook 上开发，先不考虑容器或者跨平台环境`
+
+# 核心架构：
+- `c/s 架构`，客户端发送请求，服务端返回结果、测速负载数据,客户端汇总展示结果
+- `api-server` 采用标准 http 协议进行通讯，可选简单加密
+- `speedtest-server` 采用普通的 tcp/udp 连接,支持多线程连接
+- `nattest-server` 客户端 nat 类型测试（`暂不实现`），可以先文件/类名占位
+- 服务端程序名：`dping-server`，客户端程序名: `dping-cli`，客户端和服务器端源代码都在同一个项目`dping`内
+
+## 服务器端：
+
+### 设计要点：
+* 需要同时支持 ipv4/v6, 支持绑定多个 IP、多个网络接口（--network-bind-ip 192.168.11.100 --network-bind-interface eth0,eth1），要求源进源出
+* 新建一个 http server (api-server)、默认端口为 `6666`  (--api-server-port 6666,16666)
+* 新建一个 tcp/udp server (speedtest-server) 监听 `6667` 管理端口 (--speedtest-server-port 6667,16667)
+* 其它关键实现需要参考 yaml 格式的 `服务器参数配置` 定义，配置文件为非必选，可以通过 (-c server.yaml) 的路径传入，
+* 服务器端、客户端均需要设计为`工厂模式`，核心参数可由配置文件、命令行参数所覆盖，优先级为: `命令行参数 > 配置文件 > 默认值`
+* 客户端请求为 GET，api-server 返回 json 格式，通用部分参考 json 格式的 `服务端 API 通用响应部分` 定义：
+
+```yaml
+### 服务器参数配置 ###
+dping-server:
+  name: dping-server  # 默认，服务器名称, 可在 api-server 的 Response Header `Server` 字段输出，例如 `Server: dping-server/2026.06.22`
+  version: 2026.06.22 # 默认，服务器版本，同上
+  network:            # 网络配置
+    bind-ip:          # 可选，绑定 ip  (可多个，源进源出，默认不设置）
+      - 192.168.11.100
+      - 192.168.11.101
+      - 2400:3200::1
+      - 0.0.0.0
+      - ::
+    bind-interface:   # 可选，绑定网络接口 (可多个，源进源出、默认不设置）
+      - eth1
+      - eth2
+  api-server:         # api-server
+     port:            # 可选，绑定端口 (可多个，默认 6666）
+      - 6666
+      - 16666
+      encrypt:         # 可选，加密配置
+        always_enc: follow   # 默认，follow: 跟随客户端参数 `?enc=1`，yes: 强制加密，no: 始终不加密  
+        algorithm: chacha20 # 加密算法, 占位，支持 chacha20
+        key: 2333666  # 加密密钥，和客户端必须一致
+  speedtest-server:   # speedtest-server
+      port:          # 测速服务器端口, 可选，绑定端口 (可多个，默认 6667）
+       - 6667           
+       - 16667
+      data: zero                 # 下行数据类型, 支持 "zero" 和 "random", 默认 "random"
+      tweak:                     # 可选，网络性能调整
+        tcp_recv_buffer: 2097152 # tcp 读缓冲，单位字节，默认不设置
+        tcp_send_buffer: 2097152 # tcp 写缓冲，单位字节，默认不设置
+        tcp_nodelay: yes         # TCP_NODELAY，默认不设置
+        tcp_reuseport: yes       # tcp_reuseport 默认不设置
+        udp_recv_buffer: 4194304 # udp 读缓冲，单位字节，默认不设置
+        tcp_send_buffer: 4194304 # udp 写缓冲，单位字节，默认不设置
+  nattest-server:         # nattest-server (暂时不实现）
+      port: 
+        - 7000
+        - 7001
+```
+
+```json
+### 服务端 API 通用响应部分 ###
+{
+    "status": 200, #状态码 
+    "message": "ok", #状态描述
+    "server": {
+        "hostname": "server-1",#服务器名称(主机名)
+        "wan_ipv4": "8.8.8.8",# 服务器 v4 IP
+        "wan_ipv6": "2001:4860:4860::8888",# 服务器 v6 IP
+        "lan_ipv4": "172.20.1.1",# 服务器 v4 局域网 IP
+        "lan_ipv6": "fe32:1::2" # 服务器 v6 局域网 IP
+    },
+    "client": {
+        "request": "/?type=ping&target=1.2.4.5&inet=ipv6....", #原始查询参数
+        "version": "dping-client/2026.06.22" #客户端版本
+    },
+    "version": 1, # server 版本暂定为 1
+    "timestamp": 1782061583, #响应时间戳
+    "data": {
+         "type": "ping|tcping|httping|httpcheck|dns|mtr|speedtest"
+         "content":{}
+    }
+}
+```
+
+### ping | tcping | httping - 检测项的 content 响应,类型、单位见备注()
+```json
+{
+    "content": {
+       "avg": 10 # (int) (ms), 平均响应时间
+       "min": 1 # (int) (ms), 最小响应时间
+       "max": 12 # (int) (ms), 最大响应时间
+       "p50": 1 # (int) (ms) 50% percentile
+       "p95": 1 # (int) (ms) 95% percentile
+       "p99": 1  # (int) (ms) 99% percentile
+       "stddev": 1 # (int) (ms), 标准方差
+       "jitter": 1 # (int) (ms), 抖动
+       "loss": 10 # (int) (%) ,丢包率百分比
+    } 
+}
+```
+设计要点：
+  * ping|tcping|httping 三种检测方式要求原生 rust 实现，尽量考虑使用成熟库不要重新造轮子
+  * tcping 如果使用了 tcp_syn 的方式，不使用完整 tcp 握手，拿到 act 的时候马上计算结果, 否则需要等待 tcp 握手完成
+  * httping 需要完整建连，计算获得首字节速度。ssl 为 1 时候要求使用 ssl 连接。http_domain 有值时，需要拼装 hostname，可以和 host 不一样
+
+### httpcheck - http 请求测试
+```json
+{
+    "content": {
+       "status": 200 # (int), 状态码
+       "server-ip": "8.8.8.8" # (string), 连接服务器 ip
+       "headers": "" # (string), 服务器响应头，将用 " \n 将头串起来"
+       "body": "" # (string), 服务器响应体, 取前 128 个字节（读取长度在程序中将常量抽离出来，不要写死）
+    } 
+}
+```
+设计要点：
+  * 和 httping 一样采用原生 http 类库 `seanmonstar/reqwest`，不要自己造轮子，ua 部分复用 httping 的 ua 定义
+
+### dns - 域名解析查询
+```json
+{
+    "content": {
+       "type": "A" # (sting), 响应要求支持 A、AAAA、MX、TXT等常见记录，见客户端定义
+       "server-ip" : "8.8.8.8" # (sting),dns 服务器地址, 如果客户端不传 server 默认取系统 dns 服务器
+       "ttl": 120 # (int), 解析结果的 ttl 值
+       "cname": "" # (string), 解析结果的 cname 记录（如果有，将用 " \n 将记录串起来"，注意最终递归结果)
+       "answer": "" # (string), 最终应答记录，如果有，多条记录，用 \n 将结果串起来
+    } 
+}
+```
+设计要点：
+  * 不要重复造轮子，直接使用 `hickory-dns` 库
+
+### mtr - 路由跟踪
+```json
+{
+  "content": {     # (string), json mtr 路由跟踪结果
+          "report": {
+              "mtr": {
+                  "src": "Onion-MBP-2185.local",
+                  "dst": "www.sina.com.cn",
+                  "tos": 0,
+                  "tests": 10,
+                  "psize": "64",
+                  "bitpattern": "0x00"
+              },
+              "hubs": [
+                  {
+                      "count": 1,
+                      "host": "192.168.11.1",
+                      "Loss%": 0.0,
+                      "Snt": 10,
+                      "Last": 1.263,
+                      "Avg": 0.985,
+                      "Best": 0.439,
+                      "Wrst": 1.31,
+                      "StDev": 0.265
+                  },
+                  ....
+              ]
+     }
+}
+```
+设计要点：
+  * 暂时考虑直接使用捕获外部命令的方式来实现 mtr [hostname] -j 捕获输出
+  * 需要考虑接受客户端的 inet 参数靠传递 v4/v6 来指定协议版本
+
+### sslinfo - SSL证书信息
+```json
+{
+  "content": {
+      "resolve_ip": "", # (string), 解析出的 ip 地址,多个用 “空格” 分开
+      "issuer": "", # (string), 证书颁发者
+      "domains": "", # (string), 证书支持的域名, 多个用 “空格” 分开
+      "valid_from": "", # (string), （YYYY-mm-dd HH:ii:ss）证书生效时间 
+      "valid_to": "" # (string), （YYYY-mm-dd HH:ii:ss）证书失效时间 
+      "valid_days": "" # int, 剩余天数， valid_to - valid_from 四舍五入
+  }
+}
+```
+设计要点：
+  * 尽量使用原生库来获取
+
+### speedtest - 服务器测速
+设计要点：
+  * 提供基于 tcp/udp 的测速服务,使用 `tokio-rs/tokio` 库来实现，socket 部分参数参考 `服务器参数配置`进行定义
+  * 客户端连接后，服务器往下吐随机/空白数据，客户端自行计算上传下载值
+  * 需要支持多个客户端，多个并发连接
+
+## 客户端：
+
+### 配置文件(可选)
+
+```yaml
+### 客户端参数配置 ###
+dping-cli:
+  api:       # 测试项 (默认值）
+    endpoint:  # 默认端点列表
+      - 127.0.0.1:6666
+      - 192.168.11.102
+      - fd83:11::101 
+      - ipv4.google.com
+      - ipv6.google.com
+    type: ping  #默认测试项
+    sequence: order    # order： 按列表中服务器顺序执行，parallel: 并发执行，默认：order  
+  speedtest:
+    endpoint:
+      - 127.0.0.1:6667
+      - fd83:11::101
+    port: 6667         # 默认端口
+    mode: tcp          # tcp、udp 默认：tcp
+    sequence: order    # order： 按列表中服务器顺序执行，parallel: 并发执行，默认：order  
+    data: zero         # 上行数据类型, 支持 "zero" 和 "random", 默认 "random"
+    bidir: dl          # dl: 下载, ul: 上传, both: 同时上传下载
+    dl-concurrency: 5  # 每服务器，下载并发数
+    ul-concurrency: 5  # 每服务器，上传并发数
+    dl-timeout: 10     # 每服务器，下载最大时长(秒)
+    ul-timeout: 10     # 每服务器，上传最大时长(秒)
+    
+    tweak:                     # 可选，网络性能调整
+      tcp_recv_buffer: 2097152 # tcp 读缓冲，单位字节，默认不设置
+      tcp_send_buffer: 2097152 # tcp 写缓冲，单位字节，默认不设置
+      tcp_nodelay: yes         # TCP_NODELAY，yes,no 默认不设置
+      udp_recv_buffer: 4194304 # udp 读缓冲，单位字节，默认不设置
+      tcp_send_buffer: 4194304 # udp 写缓冲，单位字节，默认不设置        
+  nattest:
+    endpoint:
+     - 127.0.0.1:6668
+````
+
+### 客户端命令行设计
+使用示例：
+```bash
+  dping-cli api --endpoint 127.0.0.1:6666 --type ping --host www.baidu.com --localdns 1 --inet ipv4 --timeout 100  --tcp_syn no ...
+  
+  dping-cli speedtest --endpoint 127.0.0.1 --mode tcp --sequence order --data random --bidir both --dl-concurrency 5 --ul-concurrency 5 --dl-timeout 10 --ul-timeout 10 --tweak-tcp_nodelay yes ...
+```
+### 客户端结果视图
+```txt
+-------------------------------------
+Action : dping   Type: ping
+--------------------------------------
+endpoint 1 | endpoint 2 | endpoint 3 
+--------------------------------------
+Result 1    |  Result 2   | Result 3
+根据服务器   |  根据服务器   | 根据服务器       
+返回的人类   |  返回的人类   | 返回的人类 
+可读数据 1   | 可读数据 2   | 可读数据 3
+-------------------------------------
+OK         | FAIL       | OK
+-------------------------------------
+Total Time: 10s
+-------------------------------------
+```
+设置要点：
+* 使用 TUI 画表格来显示，注意人类结果可读
+* 注意不同结果的渲染，避免撑坏表格
+
+### ping|tcping|httping
+请求参数：/?type=[ping|tcping|httping]&host=[host]&port=[80]&localdns=[no｜yes]&inet=[ipv4|ipv6]&timeout=[100]&count=[10]&interval=[1]&tcp_syn=[no｜yes]&url=[http://www.baidu.com]&http_method=[GET|POST]&http_domain=[host]&http_path=[path]&http_ua=[chrome]&ssl=[no|yes]
+
+参数含义：
+  - type 必须，测试类型
+  - host 必须，主机（可为主机名或者 IPv4/IPv6）地址
+  - port 可选，端口号，默认：80
+  - localdns 可选，是否采用本地地址 dns，yes 使用，no 不使用，否者采用远程 dns 服务器解析
+  - inet 可选，测试地址类型，v4 或 v6，默认：根据 host 自动判断。
+  - timeout 可选，整体超时时间，单位毫秒，默认：1000
+  - count 可选，测试次数，默认：10
+  - interval 可选，测试间隔，单位毫秒，默认：500
+  - tcp_syn 可选,仅 tcping 时候生效，是否采用 tcp syn 方式，yes 使用，no 不使用，默认：no
+  - url 可选，具有**参数解析的最优先级别**，当配置后自动覆盖: host、port、http_domain、http_path、ssl
+  - http_method 可选，仅 httping 时候生效，http 请求方法，GET 或 POST，默认：GET
+  - http_domain 可选，仅 httping 时候生效，http 请求域名，默认：host
+  - http_path 可选，仅 httping 时候生效，http 请求路径，默认：/
+  - http_ua 可选，仅 httping 时候生效，http 请求用户代理，默认：chrome 可选（safari、ie）-- 需要收集常见 ua (作为全局 常量可以和 httpeck 复用)
+  - ssl 可选，仅 httping 时候生效，是否采用 https 协议，yes 使用，no 不使用，默认：no
+
+### httpcheck
+请求参数：/?type=httpcheck&url=[http://www.baidu.com]&inet=[ipv4|ipv6]&ua=[chrome]&timeout=[1000]
+
+参数含义：
+  - type: 必须，httpcheck
+  - url: 必须，http 请求地址
+  - inet: 可选，http 请求地址类型，ipv4 或 ipv6
+  - ua: 可选，http 请求用户代理，默认：chrome 可选（safari、ie)
+  - timeout: 可选，http 请求超时时间，单位：毫秒，默认：1000
+
+### dns
+请求参数：/?type=dns&domain=[www.baidu.com]&qtype=[A|AAAA|MX|NS|CNAME|SOA|TXT|SRV|PTR|HTTPS...]&server=[8.8.8.8]
+
+参数含义：
+  - type: 必须，dns
+  - domain: 必须，域名
+  - qtype: 可选，dns 查询类型，默认：A，参数在 `hickory-dns` 所支持的 qtype 中定义
+  - server: 可选，默认使用服务器的 dns 服务器
+
+### MTR
+请求参数：/?type=mtr&domain=[www.baidu.com]&inet=[ipv4|ipv6]
+
+参数含义：
+  - type: 必须，mtr
+  - domain: 必须，域名
+  - inet: 可选，dns 查询地址类型，ipv4 或 ipv6
+
+### ssl
+请求参数：/?type=ssl&domain=[www.baidu.com]&inet=[ipv4|ipv6]
+
+参数含义：
+  - type: 必须，ssl
+  - domain: 必须，域名
+  - inet: 可选，dns 查询地址类型，ipv4 或 ipv6
+  - 
+### speedtest
+程序可独立运行如：`dping-cli speedtest --endpoit 192.168.11.101,192.168.11.101 -`
+
+参数含义：
+  - type: 必须，ssl
+  - domain: 必须，域名
+  - inet: 可选，dns 查询地址类型，ipv4 或 ipv6
+  - 
+# 程序目录：
+- 程序一开始打印操作系统（linux），内核版本，cpu 个数、内存大小、虚拟化环境（lxc、docker、bearmetal）
+- 程序一开始必须进行环境自检，例如系统是否安装了 mtr 等，软报错，给出错误提示，但是不中断程序
+
+# 开发约束
