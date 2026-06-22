@@ -1,0 +1,169 @@
+use clap::{Parser, Subcommand};
+use dping::env_check::check_environment;
+
+/// dping-cli - Distributed Network Probing Client
+#[derive(Parser, Debug)]
+#[command(name = "dping-cli", version = "2026.6.22", about = "Distributed network probing client")]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand, Debug)]
+enum Commands {
+    /// Run API probes (ping, tcping, httping, httpcheck, dns, mtr, ssl)
+    Api(ApiArgs),
+    /// Run speedtest
+    Speedtest(SpeedtestArgs),
+}
+
+#[derive(Parser, Debug)]
+struct ApiArgs {
+    /// API server endpoint(s) (comma separated)
+    #[arg(long, value_delimiter = ',')]
+    endpoint: Vec<String>,
+
+    /// Probe type: ping, tcping, httping, httpcheck, dns, mtr, sslinfo
+    #[arg(long, default_value = "ping")]
+    r#type: String,
+
+    /// Target host (hostname or IP)
+    #[arg(long)]
+    host: String,
+
+    /// Port number (default: 80)
+    #[arg(long, default_value = "80")]
+    port: u16,
+
+    /// IP version: ipv4, ipv6, or auto
+    #[arg(long)]
+    inet: Option<String>,
+
+    /// Timeout in milliseconds (default: 1000)
+    #[arg(long, default_value = "1000")]
+    timeout: u64,
+
+    /// Number of probes (default: 10)
+    #[arg(long, default_value = "10")]
+    count: u32,
+
+    /// Interval between probes in ms (default: 500)
+    #[arg(long, default_value = "500")]
+    interval: u64,
+
+    /// Execution order: order or parallel
+    #[arg(long, default_value = "order")]
+    sequence: String,
+
+    /// Use TCP SYN mode (tcping only)
+    #[arg(long)]
+    tcp_syn: Option<bool>,
+
+    /// URL (highest priority, overrides host/port/ssl/path)
+    #[arg(long)]
+    url: Option<String>,
+
+    /// HTTP method (httping only): GET or POST
+    #[arg(long, default_value = "GET")]
+    http_method: String,
+
+    /// HTTP domain for Host header (httping only)
+    #[arg(long)]
+    http_domain: Option<String>,
+
+    /// HTTP path (httping only)
+    #[arg(long, default_value = "/")]
+    http_path: String,
+
+    /// User agent preset: chrome, safari, ie
+    #[arg(long, default_value = "chrome")]
+    http_ua: String,
+
+    /// Use SSL/TLS (httping only)
+    #[arg(long)]
+    ssl: Option<bool>,
+
+    /// DNS query type (dns only)
+    #[arg(long, default_value = "A")]
+    qtype: String,
+
+    /// DNS server address (dns only)
+    #[arg(long)]
+    server: Option<String>,
+
+    /// Domain name (dns, mtr, ssl)
+    #[arg(long)]
+    domain: Option<String>,
+}
+
+#[derive(Parser, Debug)]
+struct SpeedtestArgs {
+    /// Speedtest server endpoint(s) (comma separated)
+    #[arg(long, value_delimiter = ',')]
+    endpoint: Vec<String>,
+
+    /// Test mode: tcp or udp
+    #[arg(long, default_value = "tcp")]
+    mode: String,
+
+    /// Direction: dl, ul, both
+    #[arg(long, default_value = "dl")]
+    bidir: String,
+
+    /// Download concurrency
+    #[arg(long, default_value = "5")]
+    dl_concurrency: u32,
+
+    /// Upload concurrency
+    #[arg(long, default_value = "5")]
+    ul_concurrency: u32,
+
+    /// Download timeout in seconds
+    #[arg(long, default_value = "10")]
+    dl_timeout: u64,
+
+    /// Upload timeout in seconds
+    #[arg(long, default_value = "10")]
+    ul_timeout: u64,
+
+    /// Execution order: order or parallel
+    #[arg(long, default_value = "order")]
+    sequence: String,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    // Initialize tracing
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "dping=info".into()),
+        )
+        .init();
+
+    // Environment self-check
+    let _env_info = check_environment();
+
+    let cli = Cli::parse();
+
+    match cli.command {
+        Commands::Api(args) => {
+            tracing::info!("Running API probe: type={}, host={}", args.r#type, args.host);
+            tracing::info!("Endpoints: {:?}", args.endpoint);
+            tracing::info!("Count: {}, Interval: {}ms, Timeout: {}ms",
+                args.count, args.interval, args.timeout);
+            // TODO: Execute probe and render TUI table
+            println!("\nAPI probe stub - full implementation in progress\n");
+        }
+        Commands::Speedtest(args) => {
+            tracing::info!("Running speedtest: mode={}, bidir={}", args.mode, args.bidir);
+            tracing::info!("Endpoints: {:?}", args.endpoint);
+            tracing::info!("DL concurrency: {}, UL concurrency: {}",
+                args.dl_concurrency, args.ul_concurrency);
+            // TODO: Execute speedtest and render TUI table
+            println!("\nSpeedtest stub - full implementation in progress\n");
+        }
+    }
+
+    Ok(())
+}
