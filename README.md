@@ -1,0 +1,139 @@
+# dping - Distributed Network Probing
+
+A high-performance distributed network probing tool written in Rust.
+
+## Architecture
+
+```
+┌──────────────┐     HTTP API (6666)     ┌──────────────────┐
+│  dping-cli   │ ◄──────────────────────► │  dping-server    │
+│  (TUI/CLI)   │                          │  ├─ api-server   │
+│              │     TCP/UDP (6667)       │  ├─ speedtest    │
+│              │ ◄──────────────────────► │  └─ nattest(占位) │
+└──────────────┘                          └──────────────────┘
+```
+
+## Features
+
+### Probe Types (8 total)
+| Type | Description | Implementation |
+|------|-------------|---------------|
+| ping | ICMP ping | System ping command |
+| tcping | TCP ping | Connect timing (SYN/full) |
+| httping | HTTP ping | reqwest first-byte timing |
+| httpcheck | HTTP check | Status, headers, body |
+| dns | DNS resolution | hickory-resolver |
+| mtr | Traceroute | System mtr -j |
+| sslinfo | SSL certificate | rustls TLS |
+| speedtest | TCP/UDP speed | tokio streaming |
+
+### Server (dping-server)
+- HTTP API on configurable ports (default: 6666)
+- TCP/UDP speedtest server (default: 6667)
+- IPv4/IPv6 dual-stack, multi-IP/interface binding
+- Factory pattern config: CLI args > YAML config > defaults
+- WAN/LAN IP auto-detection
+- Environment self-check on startup
+
+### Client (dping-cli)
+- Sequential or parallel multi-endpoint probing
+- Formatted text output with statistics
+- Speedtest client with Mbps calculation
+
+## Quick Start
+
+### Build
+```bash
+cargo build --release
+```
+
+### Start Server
+```bash
+# Default config (all defaults)
+./target/release/dping-server
+
+# With config file
+./target/release/dping-server -c server.yaml
+
+# Custom ports
+./target/release/dping-server --api-server-port 6666,16666
+```
+
+### Run Probes
+```bash
+# Ping
+./target/release/dping-cli api --endpoint 127.0.0.1:6666 --type ping --host 127.0.0.1 --count 3
+
+# DNS lookup
+./target/release/dping-cli api --endpoint 127.0.0.1:6666 --type dns --host google.com --domain google.com --qtype A
+
+# HTTP check
+./target/release/dping-cli api --endpoint 127.0.0.1:6666 --type httpcheck --host https://example.com --url https://example.com
+
+# Multi-endpoint parallel
+./target/release/dping-cli api --endpoint 192.168.1.1:6666,10.0.0.1:6666 --type ping --host 8.8.8.8 --sequence parallel
+
+# Speedtest
+./target/release/dping-cli speedtest --endpoint 127.0.0.1:6667 --mode tcp --bidir dl
+```
+
+## Config Files
+
+### Server (server.yaml)
+```yaml
+dping-server:
+  name: dping-server
+  version: "2026.06.22"
+  network:
+    bind-ip:
+      - 0.0.0.0
+      - "::"
+  api-server:
+    port:
+      - 6666
+      - 16666
+  speedtest-server:
+    port:
+      - 6667
+    data: random
+    tweak:
+      tcp_nodelay: yes
+```
+
+## Project Structure
+
+```
+dping/
+├── Cargo.toml          # Workspace root
+├── src/                # Shared library (dping)
+│   ├── lib.rs
+│   ├── config.rs       # Server/client config types
+│   ├── proto.rs        # API protocol types
+│   ├── stats.rs        # Statistics (percentile, jitter)
+│   └── env_check.rs    # Environment detection
+├── crates/
+│   ├── dping-server/   # Server binary
+│   │   └── src/
+│   │       ├── main.rs
+│   │       ├── probes/ # 7 probe implementations
+│   │       └── speedtest/
+│   └── dping-cli/      # Client binary
+│       └── src/
+│           ├── main.rs
+│           ├── client.rs
+│           └── tui.rs
+├── docs/
+│   └── PLAN.md         # Original design doc
+├── TODO.md
+└── README.md
+```
+
+## Requirements
+
+- Rust 1.80+ (stable)
+- `ping` command (for ping probe)
+- `mtr` command (optional, for mtr probe)
+
+## License
+
+MIT
