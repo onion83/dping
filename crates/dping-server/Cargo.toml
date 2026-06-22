@@ -26,3 +26,5 @@ rustls-native-certs.workspace = true
 ordered-float.workspace = true
 chrono.workspace = true
 num_cpus.workspace = true
+url.workspace = true
+hostname.workspace = true

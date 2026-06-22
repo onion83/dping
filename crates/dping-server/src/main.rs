@@ -1,34 +1,56 @@
+mod probes;
+
+use axum::{
+    extract::{Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Json},
+    routing::get,
+    Router,
+};
 use clap::Parser;
-use dping::{config::ServerConfig, env_check::check_environment};
+use dping::{
+    config::ServerConfig,
+    env_check::check_environment,
+    proto::{ApiData, ApiResponse},
+};
+use probes::{execute_probe, ProbeParams};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::net::TcpListener;
 
 /// dping-server - Distributed Network Probing Server
 #[derive(Parser, Debug)]
 #[command(name = "dping-server", version = "2026.6.22", about = "Distributed network probing server")]
 struct Cli {
-    /// Path to server config file (YAML)
     #[arg(short = 'c', long = "config")]
     config: Option<String>,
 
-    /// API server ports (comma separated)
     #[arg(long = "api-server-port", value_delimiter = ',')]
     api_server_port: Option<Vec<u16>>,
 
-    /// Speedtest server ports (comma separated)
     #[arg(long = "speedtest-server-port", value_delimiter = ',')]
     speedtest_server_port: Option<Vec<u16>>,
 
-    /// Bind IPs (comma separated)
     #[arg(long = "network-bind-ip", value_delimiter = ',')]
     network_bind_ip: Option<Vec<String>>,
 
-    /// Bind interfaces (comma separated)
     #[arg(long = "network-bind-interface", value_delimiter = ',')]
     network_bind_interface: Option<Vec<String>>,
 }
 
+#[derive(Clone)]
+struct AppState {
+    config: ServerConfig,
+    server_name: String,
+    server_wan_ipv4: String,
+    server_wan_ipv6: String,
+    server_lan_ipv4: String,
+    server_lan_ipv6: String,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Initialize tracing
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -36,13 +58,9 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    // Environment self-check
     let _env_info = check_environment();
-
-    // Parse CLI args
     let cli = Cli::parse();
 
-    // Load config
     let mut config = if let Some(path) = &cli.config {
         let content = std::fs::read_to_string(path)?;
         serde_yaml::from_str::<ServerConfig>(&content)?
@@ -50,7 +68,7 @@ async fn main() -> anyhow::Result<()> {
         ServerConfig::default()
     };
 
-    // CLI overrides (factory pattern: CLI > config > defaults)
+    // CLI overrides
     if let Some(ports) = cli.api_server_port {
         config.api_server.port = ports;
     }
@@ -64,16 +82,231 @@ async fn main() -> anyhow::Result<()> {
         config.network.bind_interface = ifaces;
     }
 
-    tracing::info!("dping-server starting...");
-    tracing::info!("  API server ports: {:?}", config.api_server.port);
-    tracing::info!("  Speedtest server ports: {:?}", config.speedtest_server.port);
-    tracing::info!("  Bind IPs: {:?}", config.network.bind_ip);
-    tracing::info!("  Bind interfaces: {:?}", config.network.bind_interface);
+    // Detect server network info
+    let hostname = hostname::get()
+        .map(|h| h.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "unknown".into());
 
-    // TODO: Start API server + speedtest server
-    tracing::info!("Server running (stub - implementation in progress)");
+    let (lan_v4, lan_v6, wan_v4, wan_v6) = detect_network_info().await;
+
+    let state = AppState {
+        config: config.clone(),
+        server_name: hostname,
+        server_wan_ipv4: wan_v4,
+        server_wan_ipv6: wan_v6,
+        server_lan_ipv4: lan_v4,
+        server_lan_ipv6: lan_v6,
+    };
+
+    let app_state = Arc::new(state);
+
+    let app = Router::new()
+        .route("/api", get(handle_probe))
+        .route("/", get(handle_probe))
+        .route("/health", get(handle_health))
+        .with_state(app_state);
+
+    // Bind to configured ports
+    let ports = if config.api_server.port.is_empty() {
+        vec![6666u16]
+    } else {
+        config.api_server.port.clone()
+    };
+
+    let mut handles = Vec::new();
+    for port in &ports {
+        let bind_addr = SocketAddr::from(([0, 0, 0, 0], *port));
+        let app = app.clone();
+
+        let handle = tokio::spawn(async move {
+            let listener = TcpListener::bind(bind_addr).await?;
+            tracing::info!("API server listening on {}", bind_addr);
+            axum::serve(listener, app).await?;
+            Ok::<_, anyhow::Error>(())
+        });
+        handles.push(handle);
+    }
+
+    tracing::info!("dping-server v{} started", config.version);
+    tracing::info!("API ports: {:?}", ports);
+
+    // Wait for shutdown signal
     tokio::signal::ctrl_c().await?;
-    tracing::info!("Server shutting down");
+    tracing::info!("Shutting down...");
 
     Ok(())
+}
+
+async fn handle_probe(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let _start = std::time::Instant::now();
+
+    // Parse query parameters
+    let probe_type = params.get("type").cloned().unwrap_or_else(|| "ping".into());
+    let host = params.get("host").cloned().unwrap_or_default();
+    let port: u16 = params.get("port").and_then(|p| p.parse().ok()).unwrap_or(80);
+    let count: u32 = params.get("count").and_then(|c| c.parse().ok()).unwrap_or(10);
+    let interval_ms: u64 = params.get("interval").and_then(|i| i.parse().ok()).unwrap_or(500);
+    let timeout_ms: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(1000);
+    let inet = params.get("inet").cloned();
+    let tcp_syn = params.get("tcp_syn").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let url = params.get("url").cloned();
+    let http_method = params.get("http_method").cloned().unwrap_or_else(|| "GET".into());
+    let http_domain = params.get("http_domain").cloned();
+    let http_path = params.get("http_path").cloned().unwrap_or_else(|| "/".into());
+    let http_ua = params.get("http_ua").or(params.get("ua")).cloned().unwrap_or_else(|| "chrome".into());
+    let ssl = params.get("ssl").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let qtype = params.get("qtype").cloned().unwrap_or_else(|| "A".into());
+    let dns_server = params.get("server").cloned();
+    let domain = params.get("domain").cloned();
+
+    // Build probe params
+    let probe_params = ProbeParams {
+        probe_type: probe_type.clone(),
+        host,
+        port,
+        count,
+        interval_ms,
+        timeout_ms,
+        inet,
+        tcp_syn,
+        url,
+        http_method,
+        http_domain,
+        http_path,
+        http_ua,
+        ssl,
+        qtype,
+        dns_server,
+        domain,
+    };
+
+    // Reconstruct client request for response
+    let client_request: String = params.iter()
+        .map(|(k, v)| format!("{}={}", k, v))
+        .collect::<Vec<_>>()
+        .join("&");
+
+    // Execute probe
+    let (status, message, content) = match execute_probe(&probe_params).await {
+        Ok(content) => (200u16, "ok".to_string(), content),
+        Err(e) => (500u16, format!("Error: {}", e), dping::proto::ProbeContent::Ping(
+            dping::proto::PingContent {
+                avg: 0.0, min: 0.0, max: 0.0,
+                p50: 0.0, p95: 0.0, p99: 0.0,
+                stddev: 0.0, jitter: 0.0, loss: 100.0,
+            }
+        )),
+    };
+
+    let response = ApiResponse {
+        status,
+        message,
+        server: state.server_name.clone(),
+        server_wan_ipv4: state.server_wan_ipv4.clone(),
+        server_wan_ipv6: state.server_wan_ipv6.clone(),
+        server_lan_ipv4: state.server_lan_ipv4.clone(),
+        server_lan_ipv6: state.server_lan_ipv6.clone(),
+        version: 1,
+        timestamp: chrono::Utc::now().timestamp(),
+        client_request: format!("/?{}", client_request),
+        client_version: "dping-client/2026.06.22".into(),
+        data: ApiData {
+            probe_type,
+            content,
+        },
+    };
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::SERVER,
+        format!("dping-server/{}", state.config.version).parse().unwrap(),
+    );
+
+    (StatusCode::OK, headers, Json(response))
+}
+
+async fn handle_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    Json(serde_json::json!({
+        "status": "ok",
+        "server": state.server_name,
+        "version": state.config.version,
+    }))
+}
+
+async fn detect_network_info() -> (String, String, String, String) {
+    let lan_v4 = get_local_ip_v4().unwrap_or_default();
+    let lan_v6 = get_local_ip_v6().unwrap_or_default();
+
+    // Try to detect WAN IP via external service
+    let (wan_v4, wan_v6) = tokio::join!(
+        detect_wan_ip_v4(),
+        detect_wan_ip_v6(),
+    );
+
+    (lan_v4, lan_v6, wan_v4, wan_v6)
+}
+
+fn get_local_ip_v4() -> Option<String> {
+    use std::net::UdpSocket;
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    socket.local_addr().ok().map(|a| a.ip().to_string())
+}
+
+fn get_local_ip_v6() -> Option<String> {
+    use std::net::UdpSocket;
+    let socket = UdpSocket::bind("[::]:0").ok()?;
+    socket.connect("[2001:4860:4860::8888]:80").ok()?;
+    socket.local_addr().ok().map(|a| a.ip().to_string())
+}
+
+async fn detect_wan_ip_v4() -> String {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .ok();
+
+    if let Some(client) = client {
+        for url in &[
+            "https://api.ipify.org",
+            "https://ifconfig.me/ip",
+            "https://icanhazip.com",
+        ] {
+            if let Ok(resp) = client.get(*url).send().await {
+                if let Ok(ip) = resp.text().await {
+                    return ip.trim().to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+async fn detect_wan_ip_v6() -> String {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .ok();
+
+    if let Some(client) = client {
+        for url in &[
+            "https://api6.ipify.org",
+        ] {
+            if let Ok(resp) = client.get(*url)
+                .header("Accept", "text/plain")
+                .send().await
+            {
+                if let Ok(ip) = resp.text().await {
+                    let ip = ip.trim().to_string();
+                    if ip.contains(':') {
+                        return ip;
+                    }
+                }
+            }
+        }
+    }
+    String::new()
 }

@@ -423,6 +423,7 @@ dependencies = [
  "chrono",
  "clap",
  "hickory-resolver",
+ "hostname",
  "num_cpus",
  "ordered-float",
  "reqwest",
@@ -435,6 +436,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
@@ -468,6 +470,7 @@ dependencies = [
  "clap",
  "dping",
  "hickory-resolver",
+ "hostname",
  "num_cpus",
  "ordered-float",
  "reqwest",
@@ -480,6 +483,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
@@ -687,6 +691,17 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "hostname"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617aaa3557aef3810a6369d0a99fac8a080891b68bd9f9812a1eeda0c0730cbd"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "windows-link",
 ]
 
 [[package]]
