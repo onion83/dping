@@ -22,19 +22,21 @@
 - [x] MTR probe (capture mtr -j output)
 - [x] SSL info probe (rustls certificate extraction)
 
-## Phase 4: Speedtest Server
-- [ ] TCP speedtest server (tokio, multi-connection, data streaming)
-- [ ] UDP speedtest server
-- [ ] Socket tuning (nodelay, reuseport, buffer sizes)
+## Phase 4: Speedtest Server ✅
+- [x] TCP speedtest server (tokio, multi-connection, data streaming)
+- [x] UDP speedtest server
+- [x] Socket tuning (nodelay, reuseport, buffer sizes)
 
-## Phase 5: Client
-- [ ] HTTP client (reqwest, multi-endpoint parallel/sequential)
-- [ ] TUI table display (ratatui, multi-endpoint comparison)
-- [ ] Speedtest client (TCP/UDP, concurrency, Mbps calculation)
-- [ ] Result formatting per probe type
+## Phase 5: Client ✅
+- [x] HTTP client (reqwest, multi-endpoint parallel/sequential)
+- [x] TUI/CLI display (formatted text output per probe type)
+- [x] Speedtest client (TCP/UDP, Mbps calculation)
+- [x] Result formatting per probe type
 
-## Phase 6: Polish
-- [ ] Integration tests
+## Phase 6: Polish (TODO)
+- [ ] Integration tests (end-to-end with mock server)
 - [ ] Docker container (Alpine)
 - [ ] README + usage docs
 - [ ] NAT test placeholder (stub only)
+- [ ] Speedtest port reuse issue (bind error on restart)
+- [ ] Environment check stderr output separation

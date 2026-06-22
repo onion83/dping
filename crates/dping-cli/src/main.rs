@@ -1,3 +1,6 @@
+mod tui;
+mod client;
+
 use clap::{Parser, Subcommand};
 use dping::env_check::check_environment;
 
@@ -133,35 +136,43 @@ struct SpeedtestArgs {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Initialize tracing
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "dping=info".into()),
         )
+        .with_target(false)
         .init();
 
-    // Environment self-check
     let _env_info = check_environment();
-
     let cli = Cli::parse();
 
     match cli.command {
         Commands::Api(args) => {
-            tracing::info!("Running API probe: type={}, host={}", args.r#type, args.host);
-            tracing::info!("Endpoints: {:?}", args.endpoint);
-            tracing::info!("Count: {}, Interval: {}ms, Timeout: {}ms",
-                args.count, args.interval, args.timeout);
-            // TODO: Execute probe and render TUI table
-            println!("\nAPI probe stub - full implementation in progress\n");
+            let endpoints = if args.endpoint.is_empty() {
+                vec!["127.0.0.1:6666".to_string()]
+            } else {
+                args.endpoint.clone()
+            };
+
+            let query_params = client::build_api_query(&args);
+            let results = if args.sequence == "parallel" {
+                client::probe_parallel(&endpoints, &query_params).await?
+            } else {
+                client::probe_sequential(&endpoints, &query_params).await?
+            };
+
+            tui::render_api_results(&args.r#type, &args.host, &endpoints, &results)?;
         }
         Commands::Speedtest(args) => {
-            tracing::info!("Running speedtest: mode={}, bidir={}", args.mode, args.bidir);
-            tracing::info!("Endpoints: {:?}", args.endpoint);
-            tracing::info!("DL concurrency: {}, UL concurrency: {}",
-                args.dl_concurrency, args.ul_concurrency);
-            // TODO: Execute speedtest and render TUI table
-            println!("\nSpeedtest stub - full implementation in progress\n");
+            let endpoints = if args.endpoint.is_empty() {
+                vec!["127.0.0.1:6667".to_string()]
+            } else {
+                args.endpoint.clone()
+            };
+
+            let results = client::run_speedtest(&endpoints, &args).await?;
+            tui::render_speedtest_results(&endpoints, &results)?;
         }
     }
 
