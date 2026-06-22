@@ -1,4 +1,5 @@
 mod probes;
+mod speedtest;
 
 use axum::{
     extract::{Query, State},
@@ -129,6 +130,14 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!("dping-server v{} started", config.version);
     tracing::info!("API ports: {:?}", ports);
+
+    // Start speedtest servers
+    let speedtest_config = Arc::new(config.speedtest_server.clone());
+    tokio::spawn(async move {
+        if let Err(e) = speedtest::start_speedtest_servers(speedtest_config).await {
+            tracing::error!("Speedtest server error: {}", e);
+        }
+    });
 
     // Wait for shutdown signal
     tokio::signal::ctrl_c().await?;

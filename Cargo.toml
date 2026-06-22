@@ -54,6 +54,10 @@ num_cpus = "1"
 url = "2"
 # Hostname detection
 hostname = "0.4"
+# Socket utilities
+socket2 = "0.5"
+# Fast random
+fastrand = "2"
 
 [dependencies]
 serde.workspace = true
@@ -75,3 +79,5 @@ chrono.workspace = true
 num_cpus.workspace = true
 url.workspace = true
 hostname.workspace = true
+socket2.workspace = true
+fastrand.workspace = true

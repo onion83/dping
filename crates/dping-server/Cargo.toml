@@ -28,3 +28,5 @@ chrono.workspace = true
 num_cpus.workspace = true
 url.workspace = true
 hostname.workspace = true
+socket2.workspace = true
+fastrand.workspace = true
