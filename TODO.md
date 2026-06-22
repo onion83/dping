@@ -14,8 +14,10 @@
 - [x] Request router (/api?type=ping&host=...)
 
 ## Phase 3: Probe Implementations (Server-side) ✅
-- [x] ICMP ping probe (uses system ping command, portable)
-- [x] TCP ping probe (SYN mode + full handshake mode)
+- [x] ICMP ping probe — raw socket (libc), IPv4/IPv6, requires root/CAP_NET_RAW
+- [x] ICMP ping probe — system ping command fallback (portable, no root)
+- [x] TCP ping probe — SYN mode (non-blocking connect + poll, measures SYN→SYN-ACK)
+- [x] TCP ping probe — full handshake mode (TcpStream::connect_timeout)
 - [x] HTTP ping probe (reqwest, first-byte timing, URL priority)
 - [x] HTTP check probe (status code, headers, body snippet)
 - [x] DNS probe (hickory-resolver, A/AAAA/MX/TXT)

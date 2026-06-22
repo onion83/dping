@@ -58,6 +58,10 @@ hostname = "0.4"
 socket2 = "0.5"
 # Fast random
 fastrand = "2"
+# Raw packet networking
+pnet = "0.35"
+# Low-level libc bindings
+libc = "0.2"
 
 [dependencies]
 serde.workspace = true
@@ -81,3 +85,5 @@ url.workspace = true
 hostname.workspace = true
 socket2.workspace = true
 fastrand.workspace = true
+pnet.workspace = true
+libc.workspace = true

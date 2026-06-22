@@ -5,6 +5,8 @@ pub mod httpcheck;
 pub mod dns;
 pub mod mtr;
 pub mod sslinfo;
+pub mod icmp;
+pub mod tcp_syn;
 
 use dping::proto::ProbeContent;
 
@@ -58,6 +60,8 @@ impl Default for ProbeParams {
 pub async fn execute_probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
     match params.probe_type.as_str() {
         "ping" => ping::probe(params).await,
+        "icmp" => icmp::probe(params).await.map_err(|e| anyhow::anyhow!(e)),
+        "tcp_syn" => tcp_syn::probe(params).await.map_err(|e| anyhow::anyhow!(e)),
         "tcping" => tcping::probe(params).await,
         "httping" => httping::probe(params).await,
         "httpcheck" => httpcheck::probe(params).await,
