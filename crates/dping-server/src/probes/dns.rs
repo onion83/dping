@@ -11,12 +11,17 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
     let server_ip = params.dns_server.clone().unwrap_or_default();
 
     let resolver: TokioResolver = if !server_ip.is_empty() {
+        // Explicit DNS server specified
         let ip: std::net::IpAddr = server_ip.parse()
             .map_err(|e| anyhow::anyhow!("Invalid DNS server IP '{}': {}", server_ip, e))?;
         let ns_group = NameServerConfigGroup::from_ips_clear(&[ip], 53, true);
         let config = ResolverConfig::from_parts(None, vec![], ns_group);
         TokioResolver::builder_with_config(config, TokioConnectionProvider::default()).build()
+    } else if params.localdns {
+        // localdns=yes: use system resolver (reads /etc/resolv.conf)
+        TokioResolver::builder_tokio()?.build()
     } else {
+        // Default: use system resolver
         TokioResolver::builder_tokio()?.build()
     };
 

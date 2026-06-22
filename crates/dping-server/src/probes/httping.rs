@@ -5,19 +5,17 @@ use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
-    // URL takes highest priority
+    // URL takes highest priority — overrides host/port/http_domain/http_path/ssl
     let (target_url, host_header) = if let Some(url) = &params.url {
-        // Parse URL to extract components
         let parsed = url::Url::parse(url)?;
         let host = parsed.host_str().unwrap_or("");
         let is_ssl = parsed.scheme() == "https";
         let url_str = if is_ssl || params.ssl {
-            format!("https://{}", parsed.authority())
+            format!("https://{}{}", parsed.authority(), parsed.path())
         } else {
-            format!("http://{}", parsed.authority())
+            format!("http://{}{}", parsed.authority(), parsed.path())
         };
-        let full_url = format!("{}{}", url_str, parsed.path());
-        (full_url, host.to_string())
+        (url_str, host.to_string())
     } else {
         let scheme = if params.ssl { "https" } else { "http" };
         let domain = params.http_domain.as_deref().unwrap_or(&params.host);
@@ -41,19 +39,25 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
         let url_clone = target_url.clone();
         let host_clone = host_header.clone();
         let client_clone = client.clone();
+        let method_str = params.http_method.clone();
 
         let result = timeout(
             Duration::from_millis(params.timeout_ms),
             async move {
                 let start = Instant::now();
-                let method = reqwest::Method::from_bytes(params.http_method.as_bytes())?;
+                let method = reqwest::Method::from_bytes(method_str.as_bytes())?;
                 let request = client_clone
                     .request(method, &url_clone)
                     .header("Host", &host_clone);
-                let _response = request.send().await?;
-                // Measure time to first byte (headers received)
-                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-                Ok::<f64, anyhow::Error>(elapsed)
+
+                // send() completes when response headers are received (TTFB)
+                let response = request.send().await?;
+                let ttfb = start.elapsed().as_secs_f64() * 1000.0;
+
+                // Consume the response body to complete the request
+                let _ = response.bytes().await;
+
+                Ok::<f64, anyhow::Error>(ttfb)
             },
         )
         .await;

@@ -8,6 +8,10 @@ use dping::env_check::check_environment;
 #[derive(Parser, Debug)]
 #[command(name = "dping-cli", version = "2026.6.22", about = "Distributed network probing client")]
 struct Cli {
+    /// Configuration file (YAML)
+    #[arg(short = 'c', long = "config")]
+    config: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -147,28 +151,67 @@ async fn main() -> anyhow::Result<()> {
     let _env_info = check_environment();
     let cli = Cli::parse();
 
+    // Load client config file if specified
+    let client_config: Option<dping::config::ClientConfig> = if let Some(path) = &cli.config {
+        match std::fs::read_to_string(path) {
+            Ok(content) => {
+                // Try parsing as full config wrapper, then as direct ClientConfig
+                match serde_yaml::from_str::<dping::config::Config>(&content) {
+                    Ok(dping::config::Config::Client { client }) => Some(client),
+                    Ok(dping::config::Config::Server { .. }) => {
+                        eprintln!("Warning: config file appears to be a server config, ignoring");
+                        None
+                    }
+                    Err(_) => {
+                        // Try direct client config
+                        serde_yaml::from_str::<dping::config::ClientConfig>(&content).ok()
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("Warning: failed to read config '{}': {}", path, e);
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     match cli.command {
         Commands::Api(args) => {
-            let endpoints = if args.endpoint.is_empty() {
-                vec!["127.0.0.1:6666".to_string()]
-            } else {
+            // Merge: CLI args override config file, which overrides defaults
+            let cfg_endpoints = client_config.as_ref().map(|c| c.api.endpoint.clone()).unwrap_or_default();
+            let cfg_type = client_config.as_ref().map(|c| c.api.r#type.clone());
+            let _cfg_sequence = client_config.as_ref().map(|c| c.api.sequence.clone());
+
+            let endpoints = if !args.endpoint.is_empty() {
                 args.endpoint.clone()
+            } else if !cfg_endpoints.is_empty() {
+                cfg_endpoints
+            } else {
+                vec!["127.0.0.1:6666".to_string()]
             };
 
+            let probe_type = args.r#type.clone();
+            let sequence = args.sequence.clone();
+
             let query_params = client::build_api_query(&args);
-            let results = if args.sequence == "parallel" {
+            let results = if sequence == "parallel" {
                 client::probe_parallel(&endpoints, &query_params).await?
             } else {
                 client::probe_sequential(&endpoints, &query_params).await?
             };
 
-            tui::render_api_results(&args.r#type, &args.host, &endpoints, &results)?;
+            tui::render_api_results(&probe_type, &args.host, &endpoints, &results)?;
         }
         Commands::Speedtest(args) => {
-            let endpoints = if args.endpoint.is_empty() {
-                vec!["127.0.0.1:6667".to_string()]
-            } else {
+            let cfg_endpoints = client_config.as_ref().map(|c| c.speedtest.endpoint.clone()).unwrap_or_default();
+            let endpoints = if !args.endpoint.is_empty() {
                 args.endpoint.clone()
+            } else if !cfg_endpoints.is_empty() {
+                cfg_endpoints
+            } else {
+                vec!["127.0.0.1:6667".to_string()]
             };
 
             let results = client::run_speedtest(&endpoints, &args).await?;

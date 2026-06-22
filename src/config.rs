@@ -248,8 +248,14 @@ pub struct NattestClientConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Config {
-    Server { server: ServerConfig },
-    Client { client: ClientConfig },
+    Server {
+        #[serde(rename = "dping-server")]
+        server: ServerConfig,
+    },
+    Client {
+        #[serde(rename = "dping-cli")]
+        client: ClientConfig,
+    },
 }
 
 /// Merge strategy: CLI args override config file, which overrides defaults

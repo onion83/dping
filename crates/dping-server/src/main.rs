@@ -110,20 +110,61 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(handle_health))
         .with_state(app_state);
 
-    // Bind to configured ports
+    // Bind to configured ports and IPs
     let ports = if config.api_server.port.is_empty() {
         vec![6666u16]
     } else {
         config.api_server.port.clone()
     };
 
+    // Build bind addresses: if bind_ip is empty, use 0.0.0.0 and [::] for dual-stack
+    let bind_addrs: Vec<SocketAddr> = if config.network.bind_ip.is_empty() {
+        // Default: dual-stack — bind both 0.0.0.0 and [::]
+        let mut addrs = Vec::new();
+        for port in &ports {
+            addrs.push(SocketAddr::from(([0, 0, 0, 0], *port)));
+            addrs.push(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], *port)));
+        }
+        addrs
+    } else {
+        // Bind to specified IPs
+        let mut addrs = Vec::new();
+        for ip_str in &config.network.bind_ip {
+            let ip: std::net::IpAddr = ip_str.parse()
+                .map_err(|e| anyhow::anyhow!("Invalid bind IP '{}': {}", ip_str, e))?;
+            for port in &ports {
+                addrs.push(SocketAddr::new(ip, *port));
+            }
+        }
+        addrs
+    };
+
     let mut handles = Vec::new();
-    for port in &ports {
-        let bind_addr = SocketAddr::from(([0, 0, 0, 0], *port));
+    for bind_addr in &bind_addrs {
+        let bind_addr = *bind_addr;
         let app = app.clone();
 
         let handle = tokio::spawn(async move {
-            let listener = TcpListener::bind(bind_addr).await?;
+            // For IPv6, set IPV6_V6ONLY=false to allow dual-stack on a single socket
+            let socket = if bind_addr.is_ipv6() {
+                let s = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None)?;
+                // Allow dual-stack (accept both IPv4 and IPv6)
+                let _ = s.set_only_v6(false);
+                s.set_reuse_address(true)?;
+                s.bind(&socket2::SockAddr::from(bind_addr))?;
+                s.listen(1024)?;
+                s
+            } else {
+                let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)?;
+                s.set_reuse_address(true)?;
+                s.bind(&socket2::SockAddr::from(bind_addr))?;
+                s.listen(1024)?;
+                s
+            };
+            // Convert socket2::Socket to std TcpListener then tokio TcpListener
+            let std_listener: std::net::TcpListener = socket.into();
+            std_listener.set_nonblocking(true)?;
+            let listener = TcpListener::from_std(std_listener)?;
             tracing::info!("API server listening on {}", bind_addr);
             axum::serve(listener, app).await?;
             Ok::<_, anyhow::Error>(())
@@ -164,6 +205,7 @@ async fn handle_probe(
     let timeout_ms: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(1000);
     let inet = params.get("inet").cloned();
     let tcp_syn = params.get("tcp_syn").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let localdns = params.get("localdns").map(|v| v == "yes" || v == "1").unwrap_or(false);
     let url = params.get("url").cloned();
     let http_method = params.get("http_method").cloned().unwrap_or_else(|| "GET".into());
     let http_domain = params.get("http_domain").cloned();
@@ -184,6 +226,7 @@ async fn handle_probe(
         timeout_ms,
         inet,
         tcp_syn,
+        localdns,
         url,
         http_method,
         http_domain,
