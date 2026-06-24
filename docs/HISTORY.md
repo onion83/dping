@@ -198,5 +198,54 @@ GET /?type=sslinfo&target=example.com&dns=8.8.8.8
 - `apitest/api-sslinfo.hurl`：添加 DNS 字段断言和自定义 DNS 测试
 - `docs/api.md`：更新所有探测类型文档
 
+### 修复 httping HTTPS SNI 问题
+
+**变更内容**：
+- 修复 httping 探测 HTTPS 连接失败（loss 100%）的问题
+- 当使用域名+端口或完整 URL 进行 HTTPS 测试时，TLS 握手因 SNI 错误而失败
+- 根本原因：reqwest 使用 IP 地址直接连接，导致 TLS SNI 为 IP 而非域名
+
+**修复方案**：
+1. URL 构建使用原始域名（而非 IP）确保正确的 TLS SNI
+2. 使用 `reqwest::ClientBuilder::resolve()` 方法将域名映射到解析的 IP
+3. 当 target 是完整 URL 时，从 URL 中提取端口
+4. 映射所有解析的 IP（IPv4/IPv6）而不仅是第一个
+
+**使用示例**：
+```
+GET /?type=httping&target=www.baidu.com&port=443&ssl=yes  # 之前失败，现在正常
+GET /?type=httping&target=https://www.qq.com              # 之前失败，现在正常
+```
+
+**修改文件**：
+- `crates/dping-server/src/probes/httping.rs`：重构 URL 构建和 DNS 解析逻辑
+
+### 修复 Makefile VERSION 提取
+
+**变更内容**：
+- 修复 `make` 命令失败的问题
+- 当 Cargo.toml 使用 `version.workspace = true` 时，VERSION 变量被错误设置为 "true"
+- 根本原因：`grep '^version'` 匹配到 `version.workspace = true` 而非 `version = "2026.6.25"`
+
+**修复方案**：
+- 改为 `grep '^version = "'` 只匹配带引号的版本字符串
+
+**修改文件**：
+- `Makefile`：修改 VERSION 变量提取命令
+
+### API 响应结构重构（元数据字段移至 data 级别）
+
+**变更内容**：
+- 将元数据字段（dns_server, resolve_ip, target_ip, ping_mode, tcping_mode）从 `data.content` 移至 `data` 级别
+- API 版本从 1 升级到 2
+- 移除 content 中的重复元数据字段
+
+**修改文件**：
+- `src/proto.rs`：重构 ApiData 结构体，添加 API_VERSION = 2
+- `crates/dping-server/src/probes/mod.rs`：ProbeResult 包含元数据字段
+- 所有探针文件（ping.rs, tcping.rs, httping.rs, httpcheck.rs, sslinfo.rs）：更新响应构建逻辑
+- 所有 apitest/*.hurl：更新断言以匹配新的 data 结构
+- `docs/api.md`：更新文档
+
 ---
 

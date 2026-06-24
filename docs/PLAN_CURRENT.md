@@ -7,6 +7,13 @@
 
 ## 更新日志
 
+### 2026-06-25 (续)
+- 修复 httping HTTPS SNI 问题：使用 reqwest resolve() 确保 TLS 握手使用域名而非 IP
+- 修复 Makefile VERSION 提取：当 version.workspace = true 存在时，grep 匹配错误
+- API 响应结构重构：元数据字段（dns_server, resolve_ip, target_ip, ping_mode, tcping_mode）移至 data 级别
+- API 版本从 1 升级到 2
+- 更新所有 Hurl 测试文件以匹配新的 data 结构
+
 ### 2026-06-25
 - 添加根目录 Makefile，支持多平台交叉编译
 - 编译输出命名格式：`dping-server-{os}-{arch}-{version}`
