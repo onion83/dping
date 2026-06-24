@@ -7,6 +7,18 @@
 
 ## 更新日志
 
+### 2026-06-25
+- 添加根目录 Makefile，支持多平台交叉编译
+- 编译输出命名格式：`dping-server-{os}-{arch}-{version}`
+- ping 探测支持原生 ICMP（`ping_mode=native`），延迟更低
+- 修复 macOS 上 ping 命令不支持 `-4`/`-6` 标志的问题
+- 统计指标保留 3 位小数
+- client.version 改为读取请求 User-Agent
+- tcping mode 参数重命名为 `tcping_mode=syn|full` 避免歧义
+- ping 探测支持 `ping_mode=os|native` 切换系统命令和原生 ICMP
+- 所有探测类型（ping/tcping/httping/httpcheck/sslinfo）支持 `dns` 参数指定自定义 DNS 服务器
+- 所有响应 content 新增 `dns_server`/`resolve_ip`/`target_ip` 字段
+
 ### 2026-06-23
 - API 响应结构重构：平铺 → 嵌套（server/client 对象）
 - 新建此文档，从 PLAN_0.md 分离
@@ -134,6 +146,11 @@ dping-server:
        "stddev": 1 # (int) (ms), 标准方差
        "jitter": 1 # (int) (ms), 抖动
        "loss": 10 # (int) (%) ,丢包率百分比
+       "dns_server": "system" # (string), DNS 服务器 ("system" 或自定义 IP)
+       "resolve_ip": "1.1.1.1" # (string), 解析的 IP (多个用空格分隔)
+       "target_ip": "1.1.1.1" # (string), 实际连接的目标 IP
+       "ping_mode": "native" # (string), ping 模式 (仅 ping 类型)
+       "tcping_mode": "full" # (string), tcping 模式 (仅 tcping 类型)
     } 
 }
 ```
@@ -147,9 +164,12 @@ dping-server:
 {
     "content": {
        "status": 200 # (int), 状态码
-       "server-ip": "8.8.8.8" # (string), 连接服务器 ip
+       "server_ip": "8.8.8.8" # (string), 连接服务器 ip
        "headers": "" # (string), 服务器响应头，将用 " \n 将头串起来"
        "body": "" # (string), 服务器响应体, 取前 128 个字节（读取长度在程序中将常量抽离出来，不要写死）
+       "dns_server": "system" # (string), DNS 服务器 ("system" 或自定义 IP)
+       "resolve_ip": "8.8.8.8" # (string), 解析的 IP (多个用空格分隔)
+       "target_ip": "8.8.8.8" # (string), 实际连接的目标 IP
     } 
 }
 ```
@@ -209,12 +229,14 @@ dping-server:
 ```json
 {
   "content": {
-      "resolve_ip": "", # (string), 解析出的 ip 地址,多个用 “空格” 分开
+      "resolve_ip": "", # (string), 解析出的 ip 地址,多个用 "空格" 分开
       "issuer": "", # (string), 证书颁发者
-      "domains": "", # (string), 证书支持的域名, 多个用 “空格” 分开
+      "domains": "", # (string), 证书支持的域名, 多个用 "空格" 分开
       "valid_from": "", # (string), （YYYY-mm-dd HH:ii:ss）证书生效时间 
       "valid_to": "" # (string), （YYYY-mm-dd HH:ii:ss）证书失效时间 
       "valid_days": "" # int, 剩余天数， valid_to - valid_from 四舍五入
+      "dns_server": "system" # (string), DNS 服务器 ("system" 或自定义 IP)
+      "target_ip": "" # (string), 实际连接的目标 IP
   }
 }
 ```

@@ -1,4 +1,4 @@
-use super::ProbeParams;
+use super::{ProbeParams, ProbeResult};
 use dping::proto::{DnsContent, ProbeContent};
 use hickory_resolver::config::{NameServerConfig, ResolverConfig};
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
@@ -6,14 +6,18 @@ use hickory_resolver::proto::rr::rdata::*;
 use hickory_resolver::proto::rr::{RData, RecordType};
 use hickory_resolver::TokioResolver;
 
-pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
+pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let domain = &params.target;
-    let server_ip = params.dns.clone().unwrap_or_default();
+    let dns_server = if let Some(ref dns) = params.dns {
+        dns.clone()
+    } else {
+        "system".to_string()
+    };
 
-    let resolver: TokioResolver = if !server_ip.is_empty() {
+    let resolver: TokioResolver = if dns_server != "system" {
         // Explicit DNS server specified
-        let ip: std::net::IpAddr = server_ip.parse()
-            .map_err(|e| anyhow::anyhow!("Invalid DNS server IP '{}': {}", server_ip, e))?;
+        let ip: std::net::IpAddr = dns_server.parse()
+            .map_err(|e| anyhow::anyhow!("Invalid DNS server IP '{}': {}", dns_server, e))?;
         let config = ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp_and_tcp(ip)]);
         TokioResolver::builder_with_config(config, TokioRuntimeProvider::default()).build()?
     } else {
@@ -57,13 +61,19 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
         cnames.clear();
     }
 
-    Ok(ProbeContent::Dns(DnsContent {
-        qtype: qtype_str,
-        server_ip,
-        ttl,
-        cname: cnames.join("\n"),
-        answer: answers.join("\n"),
-    }))
+    Ok(ProbeResult {
+        content: ProbeContent::Dns(DnsContent {
+            qtype: qtype_str,
+            ttl,
+            cname: cnames.join("\n"),
+            answer: answers.join("\n"),
+        }),
+        dns_server,
+        resolve_ip: String::new(),  // DNS probe doesn't have a single target IP
+        target_ip: domain.clone(),  // For DNS, target_ip is the domain name
+        ping_mode: None,
+        tcping_mode: None,
+    })
 }
 
 fn parse_record_type(qtype: &str) -> RecordType {

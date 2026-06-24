@@ -14,8 +14,8 @@ pub fn build_api_query(args: &crate::ApiArgs) -> String {
     if let Some(ref inet) = args.inet {
         params.push(format!("inet={}", inet));
     }
-    if args.mode != "full" {
-        params.push(format!("mode={}", args.mode));
+    if args.tcping_mode != "full" {
+        params.push(format!("tcping_mode={}", args.tcping_mode));
     }
     params.push(format!("method={}", args.method));
     if let Some(ref http_domain) = args.http_domain {

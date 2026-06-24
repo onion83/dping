@@ -1,3 +1,4 @@
+use super::ProbeResult;
 use dping::proto::{PingContent, ProbeContent};
 use dping::stats::calculate_ping_stats;
 use std::mem::MaybeUninit;
@@ -272,7 +273,7 @@ fn icmp6_ping(addr: Ipv6Addr, identifier: u16, seq: u16, timeout: Duration) -> R
 }
 
 /// Execute ICMP probe (requires root / CAP_NET_RAW)
-pub async fn probe(params: &super::ProbeParams) -> Result<ProbeContent, String> {
+pub async fn probe(params: &super::ProbeParams) -> Result<ProbeResult, String> {
     let addr = resolve_host(&params.target, params.inet.as_deref()).await?;
     let identifier = std::process::id() as u16;
     let timeout = Duration::from_millis(params.timeout_ms);
@@ -303,17 +304,24 @@ pub async fn probe(params: &super::ProbeParams) -> Result<ProbeContent, String> 
 
     let stats = calculate_ping_stats(&results, params.count as usize);
 
-    Ok(ProbeContent::Ping(PingContent {
-        avg: stats.avg,
-        min: stats.min,
-        max: stats.max,
-        p50: stats.p50,
-        p95: stats.p95,
-        p99: stats.p99,
-        stddev: stats.stddev,
-        jitter: stats.jitter,
-        loss: stats.loss,
-    }))
+    Ok(ProbeResult {
+        content: ProbeContent::Ping(PingContent {
+            avg: stats.avg,
+            min: stats.min,
+            max: stats.max,
+            p50: stats.p50,
+            p95: stats.p95,
+            p99: stats.p99,
+            stddev: stats.stddev,
+            jitter: stats.jitter,
+            loss: stats.loss,
+        }),
+        dns_server: "system".to_string(),
+        resolve_ip: addr.to_string(),
+        target_ip: addr.to_string(),
+        ping_mode: Some("native".to_string()),
+        tcping_mode: None,
+    })
 }
 
 #[cfg(test)]

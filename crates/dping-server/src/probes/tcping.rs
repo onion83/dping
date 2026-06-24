@@ -1,12 +1,24 @@
-use super::ProbeParams;
+use super::{ProbeParams, ProbeResult};
 use dping::proto::{PingContent, ProbeContent};
 use dping::stats::calculate_ping_stats;
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
-pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
-    let addr = resolve_addr(&params.target, params.port, params.inet.as_deref()).await?;
+pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
+    // Resolve target to IP using DNS
+    let dns_result = super::resolve_host_with_dns(
+        &params.target,
+        params.dns.as_deref(),
+        params.inet.as_deref(),
+    ).await?;
+    
+    let target_ip = dns_result.resolve_ips.first()
+        .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", params.target))?
+        .clone();
+    
+    let addr: SocketAddr = format!("{}:{}", target_ip, params.port).parse()?;
+
     let mut results: Vec<Option<f64>> = Vec::with_capacity(params.count as usize);
 
     for i in 0..params.count {
@@ -38,17 +50,24 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
 
     let stats = calculate_ping_stats(&results, params.count as usize);
 
-    Ok(ProbeContent::Ping(PingContent {
-        avg: stats.avg,
-        min: stats.min,
-        max: stats.max,
-        p50: stats.p50,
-        p95: stats.p95,
-        p99: stats.p99,
-        stddev: stats.stddev,
-        jitter: stats.jitter,
-        loss: stats.loss,
-    }))
+    Ok(ProbeResult {
+        content: ProbeContent::Ping(PingContent {
+            avg: stats.avg,
+            min: stats.min,
+            max: stats.max,
+            p50: stats.p50,
+            p95: stats.p95,
+            p99: stats.p99,
+            stddev: stats.stddev,
+            jitter: stats.jitter,
+            loss: stats.loss,
+        }),
+        dns_server: dns_result.dns_server,
+        resolve_ip: dns_result.resolve_ips.join(" "),
+        target_ip: target_ip,
+        ping_mode: None,
+        tcping_mode: Some(params.tcping_mode.clone()),
+    })
 }
 
 async fn do_tcping(addr: &SocketAddr, params: &ProbeParams) -> anyhow::Result<f64> {
@@ -57,24 +76,11 @@ async fn do_tcping(addr: &SocketAddr, params: &ProbeParams) -> anyhow::Result<f6
 
     // Both modes use connect() on macOS (no raw socket needed)
     // SYN mode and Full mode are functionally identical here
+    tracing::debug!("tcping mode: {}", params.tcping_mode);
     let stream = TcpStream::connect_timeout(addr, timeout_dur)?;
     let elapsed = start.elapsed().as_secs_f64() * 1000.0;
     drop(stream);
     Ok(elapsed)
 }
 
-async fn resolve_addr(host: &str, port: u16, inet: Option<&str>) -> anyhow::Result<SocketAddr> {
-    let addr_str = format!("{}:{}", host, port);
-    let addrs: Vec<_> = tokio::net::lookup_host(&addr_str).await?.collect();
 
-    let addr = match inet {
-        Some("ipv4") | Some("v4") => addrs.iter().find(|a| a.is_ipv4()),
-        Some("ipv6") | Some("v6") => addrs.iter().find(|a| a.is_ipv6()),
-        _ => addrs.first(),
-    };
-
-    match addr {
-        Some(a) => Ok(*a),
-        None => anyhow::bail!("Failed to resolve: {}:{}", host, port),
-    }
-}

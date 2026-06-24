@@ -64,7 +64,7 @@ struct ApiArgs {
 
     /// TCP mode for tcping: syn or full (default: full)
     #[arg(long, default_value = "full")]
-    mode: String,
+    tcping_mode: String,
 
     /// HTTP method (httping only): GET or POST
     #[arg(long, default_value = "GET")]

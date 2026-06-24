@@ -8,6 +8,21 @@ pub mod sslinfo;
 pub mod icmp;
 
 use dping::proto::ProbeContent;
+use hickory_resolver::config::{NameServerConfig, ResolverConfig};
+use hickory_resolver::net::runtime::TokioRuntimeProvider;
+use hickory_resolver::proto::rr::{RData, RecordType};
+use hickory_resolver::TokioResolver;
+
+/// Probe result with metadata separated from content
+#[derive(Debug, Clone)]
+pub struct ProbeResult {
+    pub content: ProbeContent,
+    pub dns_server: String,
+    pub resolve_ip: String,
+    pub target_ip: String,
+    pub ping_mode: Option<String>,
+    pub tcping_mode: Option<String>,
+}
 
 /// Get user agent string from preset name
 pub(crate) fn get_ua(preset: &str) -> String {
@@ -16,22 +31,6 @@ pub(crate) fn get_ua(preset: &str) -> String {
         "safari" => "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15".into(),
         "ie" => "Mozilla/5.0 (Windows NT 10.0; Trident/7.0; rv:11.0) like Gecko".into(),
         _ => "dping/2026.06.22".into(),
-    }
-}
-
-/// TCP connection mode for tcping
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TcpMode {
-    Full,  // Full TCP handshake (default)
-    Syn,   // Half-open SYN scan
-}
-
-impl TcpMode {
-    pub fn from_str(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
-            "syn" => TcpMode::Syn,
-            _ => TcpMode::Full,
-        }
     }
 }
 
@@ -46,7 +45,7 @@ pub struct ProbeParams {
     pub interval_ms: u64,
     pub timeout_ms: u64,
     pub inet: Option<String>,
-    pub mode: TcpMode,
+    pub tcping_mode: String,  // "syn" or "full", default "full"
     pub localdns: bool,
     pub http_method: String,
     pub http_domain: Option<String>,
@@ -55,6 +54,7 @@ pub struct ProbeParams {
     pub ssl: bool,
     pub qtype: String,
     pub dns: Option<String>,
+    pub ping_mode: String,  // "os" or "native", default "native"
 }
 
 impl Default for ProbeParams {
@@ -67,7 +67,7 @@ impl Default for ProbeParams {
             interval_ms: 500,
             timeout_ms: 1000,
             inet: None,
-            mode: TcpMode::Full,
+            tcping_mode: "full".into(),
             localdns: false,
             http_method: "GET".into(),
             http_domain: None,
@@ -76,12 +76,13 @@ impl Default for ProbeParams {
             ssl: false,
             qtype: "A".into(),
             dns: None,
+            ping_mode: "native".into(),
         }
     }
 }
 
 /// Dispatch to the correct probe handler
-pub async fn execute_probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
+pub async fn execute_probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     match params.probe_type.as_str() {
         "ping" => ping::probe(params).await,
         "icmp" => icmp::probe(params).await.map_err(|e| anyhow::anyhow!(e)),
@@ -92,5 +93,85 @@ pub async fn execute_probe(params: &ProbeParams) -> anyhow::Result<ProbeContent>
         "mtr" => mtr::probe(params).await,
         "sslinfo" => sslinfo::probe(params).await,
         _ => anyhow::bail!("Unknown probe type: {}", params.probe_type),
+    }
+}
+
+/// DNS resolution result
+#[derive(Debug, Clone)]
+pub struct DnsResolveResult {
+    pub dns_server: String,
+    pub resolve_ips: Vec<String>,
+}
+
+/// Resolve host using custom DNS server or system DNS
+/// Returns DnsResolveResult with DNS server info and resolved IPs
+pub async fn resolve_host_with_dns(
+    host: &str,
+    dns_server: Option<&str>,
+    inet: Option<&str>,
+) -> anyhow::Result<DnsResolveResult> {
+    if let Some(dns) = dns_server {
+        // Use custom DNS server
+        let ip: std::net::IpAddr = dns.parse()
+            .map_err(|e| anyhow::anyhow!("Invalid DNS server IP '{}': {}", dns, e))?;
+        let config = ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp_and_tcp(ip)]);
+        let resolver = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default()).build()?;
+        
+        // Determine query type based on inet parameter
+        let qtype = match inet {
+            Some("ipv6") => RecordType::AAAA,
+            _ => RecordType::A,
+        };
+        
+        let lookup = resolver.lookup(host, qtype).await?;
+        
+        let mut ips = Vec::new();
+        for record in lookup.answers() {
+            match &record.data {
+                RData::A(a) => {
+                    ips.push(a.0.to_string());
+                }
+                RData::AAAA(aaaa) => {
+                    ips.push(aaaa.0.to_string());
+                }
+                _ => {}
+            }
+        }
+        
+        if ips.is_empty() {
+            return Err(anyhow::anyhow!("DNS resolution returned no results for '{}'", host));
+        }
+        
+        Ok(DnsResolveResult {
+            dns_server: dns.to_string(),
+            resolve_ips: ips,
+        })
+    } else {
+        // Use system DNS
+        let addr_str = format!("{}:0", host);
+        let addrs: Vec<_> = tokio::net::lookup_host(&addr_str).await?.collect();
+        
+        let ips: Vec<String> = match inet {
+            Some("ipv4") | Some("v4") => addrs
+                .iter()
+                .filter(|a| a.is_ipv4())
+                .map(|a| a.ip().to_string())
+                .collect(),
+            Some("ipv6") | Some("v6") => addrs
+                .iter()
+                .filter(|a| a.is_ipv6())
+                .map(|a| a.ip().to_string())
+                .collect(),
+            _ => addrs.iter().map(|a| a.ip().to_string()).collect(),
+        };
+        
+        if ips.is_empty() {
+            return Err(anyhow::anyhow!("Failed to resolve host: {}", host));
+        }
+        
+        Ok(DnsResolveResult {
+            dns_server: "system".to_string(),
+            resolve_ips: ips,
+        })
     }
 }

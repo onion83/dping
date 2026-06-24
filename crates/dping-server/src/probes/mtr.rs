@@ -1,8 +1,8 @@
-use super::ProbeParams;
+use super::{ProbeParams, ProbeResult};
 use dping::proto::ProbeContent;
 use std::process::Command;
 
-pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
+pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let domain = &params.target;
     let inet_arg = match params.inet.as_deref() {
         Some("ipv4") | Some("v4") => "-4",
@@ -26,5 +26,12 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let report: serde_json::Value = serde_json::from_str(&stdout)?;
 
-    Ok(ProbeContent::Mtr(dping::proto::MtrContent { report }))
+    Ok(ProbeResult {
+        content: ProbeContent::Mtr(dping::proto::MtrContent { report }),
+        dns_server: "system".to_string(),  // MTR doesn't use custom DNS
+        resolve_ip: String::new(),  // MTR resolves internally
+        target_ip: domain.clone(),
+        ping_mode: None,
+        tcping_mode: None,
+    })
 }

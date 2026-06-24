@@ -1,4 +1,4 @@
-use super::ProbeParams;
+use super::{ProbeParams, ProbeResult};
 use dping::proto::{ProbeContent, SslinfoContent};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -6,11 +6,22 @@ use tokio::net::TcpStream;
 use x509_parser::extensions::GeneralName;
 use x509_parser::parse_x509_certificate;
 
-pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
+pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let domain = &params.target;
     let port = if params.port == 80 { 443 } else { params.port };
 
-    let ips = resolve_host(domain, params.inet.as_deref()).await?;
+    // Resolve host using DNS
+    let dns_result = super::resolve_host_with_dns(
+        domain,
+        params.dns.as_deref(),
+        params.inet.as_deref(),
+    ).await?;
+    
+    let ips = dns_result.resolve_ips.clone();
+    let target_ip = ips.first()
+        .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", domain))?
+        .clone();
+
     tracing::debug!("sslinfo: resolved {} -> {:?}", domain, ips);
     let resolve_ip = ips.join(" ");
 
@@ -46,14 +57,20 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeContent> {
         }
     };
 
-    Ok(ProbeContent::Sslinfo(SslinfoContent {
+    Ok(ProbeResult {
+        content: ProbeContent::Sslinfo(SslinfoContent {
+            issuer: cert_info.issuer,
+            domains: cert_info.domains,
+            valid_from: cert_info.valid_from,
+            valid_to: cert_info.valid_to,
+            valid_days: cert_info.valid_days,
+        }),
+        dns_server: dns_result.dns_server,
         resolve_ip,
-        issuer: cert_info.issuer,
-        domains: cert_info.domains,
-        valid_from: cert_info.valid_from,
-        valid_to: cert_info.valid_to,
-        valid_days: cert_info.valid_days,
-    }))
+        target_ip,
+        ping_mode: None,
+        tcping_mode: None,
+    })
 }
 
 struct SslCertInfo {
@@ -62,26 +79,6 @@ struct SslCertInfo {
     valid_from: String,
     valid_to: String,
     valid_days: i64,
-}
-
-async fn resolve_host(host: &str, inet: Option<&str>) -> anyhow::Result<Vec<String>> {
-    use tokio::net::lookup_host;
-    let addr_str = format!("{}:0", host);
-    let addrs: Vec<_> = lookup_host(&addr_str).await?.collect();
-    let ips: Vec<String> = match inet {
-        Some("ipv4") | Some("v4") => addrs
-            .iter()
-            .filter(|a| a.is_ipv4())
-            .map(|a| a.ip().to_string())
-            .collect(),
-        Some("ipv6") | Some("v6") => addrs
-            .iter()
-            .filter(|a| a.is_ipv6())
-            .map(|a| a.ip().to_string())
-            .collect(),
-        _ => addrs.iter().map(|a| a.ip().to_string()).collect(),
-    };
-    Ok(ips)
 }
 
 async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16) -> anyhow::Result<SslCertInfo> {

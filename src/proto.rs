@@ -55,7 +55,6 @@ pub struct HttpcheckContent {
 pub struct DnsContent {
     #[serde(rename = "type")]
     pub qtype: String,
-    pub server_ip: String,
     pub ttl: u32,
     pub cname: String,
     pub answer: String,
@@ -70,7 +69,6 @@ pub struct MtrContent {
 /// Content for SSL info results
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SslinfoContent {
-    pub resolve_ip: String,
     pub issuer: String,
     pub domains: String,
     pub valid_from: String,
@@ -106,6 +104,9 @@ pub struct ClientInfo {
     pub version: String,
 }
 
+/// API version constant
+pub const API_VERSION: u32 = 2;
+
 /// Standard API response format
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiResponse {
@@ -122,5 +123,12 @@ pub struct ApiResponse {
 pub struct ApiData {
     #[serde(rename = "type")]
     pub probe_type: String,
+    pub dns_server: String,
+    pub resolve_ip: String,
+    pub target_ip: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ping_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcping_mode: Option<String>,
     pub content: ProbeContent,
 }

@@ -1,9 +1,9 @@
 [package]
 name = "dping"
-version = "2026.6.22"
-edition = "2021"
-license = "MIT"
-repository = "https://github.com/onion/dping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [workspace]
 resolver = "2"
@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2026.6.22"
+version = "2026.6.25"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/onion/dping"

@@ -1,6 +1,6 @@
 # dping API 文档
 
-> 最后更新：2026-06-23  
+> 最后更新：2026-06-25  
 > 版本：2.0.0（API 重构版）
 
 ## 目录
@@ -71,13 +71,14 @@ GET /?type=httpcheck&target=https://example.com
 | `interval` | 间隔（ms） | ping, tcping, httping |
 | `timeout` | 超时（ms） | 所有 |
 | `inet` | IP 版本 | 所有 |
+| `dns` | 自定义 DNS 服务器（IP） | 所有（域名目标时生效） |
 | `ua` | User-Agent | httping, httpcheck |
 | `method` | HTTP 方法 | httping |
 | `path` | HTTP 路径 | httping |
 | `ssl` | 使用 HTTPS | httping |
 | `qtype` | DNS 查询类型 | dns |
-| `dns` | DNS 服务器 | dns |
-| `mode` | TCP 模式 | tcping |
+| `tcping_mode` | TCP 模式 | tcping |
+| `ping_mode` | Ping 模式 | ping |
 
 ### 3. 向后兼容
 
@@ -114,10 +115,14 @@ GET /?type=httpcheck&target=https://example.com
         "request": "/?type=ping&target=1.2.4.5&inet=ipv6...",
         "version": "dping-client/2026.06.22"
     },
-    "version": 1,
+    "version": 2,
     "timestamp": 1782061583,
     "data": {
         "type": "ping",
+        "dns_server": "system",
+        "resolve_ip": "8.8.8.8",
+        "target_ip": "8.8.8.8",
+        "ping_mode": "native",
         "content": {}
     }
 }
@@ -138,10 +143,15 @@ GET /?type=httpcheck&target=https://example.com
 | `client` | `Object` | 客户端信息 |
 | `client.request` | `String` | 客户端原始请求路径 |
 | `client.version` | `String` | 客户端版本标识 |
-| `version` | `u32` | API 版本（当前固定为 1） |
+| `version` | `u32` | API 版本（当前为 2） |
 | `timestamp` | `i64` | Unix 时间戳（秒） |
 | `data` | `Object` | 探测结果数据 |
 | `data.type` | `String` | 探测类型 |
+| `data.dns_server` | `String` | DNS 服务器（`"system"` 或自定义 IP） |
+| `data.resolve_ip` | `String` | 解析的 IP（多个用空格分隔） |
+| `data.target_ip` | `String` | 实际连接的目标 IP |
+| `data.ping_mode` | `String` | Ping 模式（仅 ping 类型） |
+| `data.tcping_mode` | `String` | TCP 模式（仅 tcping 类型） |
 | `data.content` | `Object` | 探测结果内容（结构因类型而异） |
 
 ### 错误处理
@@ -163,10 +173,13 @@ GET /?type=httpcheck&target=https://example.com
         "request": "/?type=ping&target=...",
         "version": "dping-client/2026.06.22"
     },
-    "version": 1,
+    "version": 2,
     "timestamp": 1782061583,
     "data": {
         "type": "ping",
+        "dns_server": "",
+        "resolve_ip": "",
+        "target_ip": "",
         "content": {
             "avg": 0.0,
             "min": 0.0,
@@ -226,6 +239,7 @@ GET /api?type=<probe_type>&target=<target>&...
 | `interval` | `u64` | 否 | `500` | 测试间隔（毫秒） |
 | `timeout` | `u64` | 否 | `1000` | 超时时间（毫秒） |
 | `inet` | `String` | 否 | 自动 | 地址类型：`ipv4` 或 `ipv6` |
+| `dns` | `String` | 否 | 系统 DNS | 自定义 DNS 服务器 IP |
 
 ---
 
@@ -253,7 +267,8 @@ dping-cli speedtest --endpoint 127.0.0.1 --mode tcp [OPTIONS]
 | `--interval` | 测试间隔（毫秒） | `500` |
 | `--timeout` | 超时时间（毫秒） | `1000` |
 | `--inet` | 地址类型 | 自动 |
-| `--mode` | TCP 模式（syn/full） | `full` |
+| `--tcping-mode` | TCP 模式（syn/full） | `full` |
+| `--ping-mode` | Ping 模式（os/native） | `native` |
 | `--sequence` | 执行顺序 | `order` |
 | `--method` | HTTP 方法 | `GET` |
 | `--path` | HTTP 路径 | `/` |
@@ -322,12 +337,12 @@ dping-cli:
 
 ### ping
 
-ICMP Ping 测试（使用系统 ping 命令）。
+ICMP Ping 测试（支持系统 ping 命令或原生 ICMP）。
 
 **请求示例**：
 
 ```
-GET /?type=ping&target=8.8.8.8&count=10&interval=500&timeout=5000&inet=ipv4
+GET /?type=ping&target=8.8.8.8&count=10&interval=500&timeout=5000&inet=ipv4&ping_mode=native
 ```
 
 **请求参数**：
@@ -340,22 +355,43 @@ GET /?type=ping&target=8.8.8.8&count=10&interval=500&timeout=5000&inet=ipv4
 | `interval` | `u64` | 否 | `500` | 间隔（毫秒） |
 | `timeout` | `u64` | 否 | `1000` | 超时（毫秒） |
 | `inet` | `String` | 否 | 自动 | `ipv4` 或 `ipv6` |
+| `dns` | `String` | 否 | 系统 DNS | 自定义 DNS 服务器 IP |
+| `ping_mode` | `String` | 否 | `"native"` | Ping 模式：`native`（原生 ICMP）或 `os`（系统命令） |
 
-**响应 content**：
+**响应 data**：
 
 ```json
 {
-    "avg": 10.5,
-    "min": 8.2,
-    "max": 15.3,
-    "p50": 10.0,
-    "p95": 14.5,
-    "p99": 15.0,
-    "stddev": 2.1,
-    "jitter": 3.5,
-    "loss": 0.0
+    "type": "ping",
+    "dns_server": "system",
+    "resolve_ip": "8.8.8.8",
+    "target_ip": "8.8.8.8",
+    "ping_mode": "native",
+    "content": {
+        "avg": 10.5,
+        "min": 8.2,
+        "max": 15.3,
+        "p50": 10.0,
+        "p95": 14.5,
+        "p99": 15.0,
+        "stddev": 2.1,
+        "jitter": 3.5,
+        "loss": 0.0
+    }
 }
 ```
+
+**data 字段**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `type` | `String` | 探测类型 |
+| `dns_server` | `String` | DNS 服务器（`"system"` 或自定义 IP） |
+| `resolve_ip` | `String` | 解析的 IP（多个用空格分隔） |
+| `target_ip` | `String` | 实际连接的目标 IP |
+| `ping_mode` | `String` | 使用的 ping 模式 |
+
+**content 字段**：
 
 | 字段 | 类型 | 单位 | 说明 |
 |------|------|------|------|
@@ -378,7 +414,7 @@ TCP 连接测试。
 **请求示例**：
 
 ```
-GET /?type=tcping&target=example.com&port=443&count=5&mode=syn
+GET /?type=tcping&target=example.com&port=443&count=5&tcping_mode=syn
 ```
 
 **请求参数**：
@@ -392,9 +428,10 @@ GET /?type=tcping&target=example.com&port=443&count=5&mode=syn
 | `interval` | `u64` | 否 | `500` | 间隔（毫秒） |
 | `timeout` | `u64` | 否 | `1000` | 超时（毫秒） |
 | `inet` | `String` | 否 | 自动 | `ipv4` 或 `ipv6` |
-| `mode` | `String` | 否 | `"full"` | TCP 模式：`syn`（半连接）或 `full`（完整握手） |
+| `dns` | `String` | 否 | 系统 DNS | 自定义 DNS 服务器 IP |
+| `tcping_mode` | `String` | 否 | `"full"` | TCP 模式：`syn`（半连接）或 `full`（完整握手） |
 
-**响应 content**：与 ping 相同（PingContent 结构）
+**响应 data**：与 ping 类似，但包含 `tcping_mode` 字段而非 `ping_mode`
 
 ---
 
@@ -424,6 +461,7 @@ GET /?type=httping&target=example.com&port=443&ssl=yes&path=/api&method=GET
 | `interval` | `u64` | 否 | `500` | 间隔（毫秒） |
 | `timeout` | `u64` | 否 | `1000` | 超时（毫秒） |
 | `inet` | `String` | 否 | 自动 | `ipv4` 或 `ipv6` |
+| `dns` | `String` | 否 | 系统 DNS | 自定义 DNS 服务器 IP |
 
 **target 参数说明**：
 - 如果 `target` 包含 `://`，视为完整 URL，自动解析 host、port、ssl
@@ -434,7 +472,7 @@ GET /?type=httping&target=example.com&port=443&ssl=yes&path=/api&method=GET
 - `safari` - Apple Safari
 - `ie` - Internet Explorer
 
-**响应 content**：与 ping 相同（PingContent 结构）
+**响应 data**：与 ping 类似（无 ping_mode/tcping_mode 字段）
 
 ---
 
@@ -457,17 +495,35 @@ GET /?type=httpcheck&target=https://example.com/api&ua=chrome&timeout=5000
 | `ua` | `String` | 否 | `"chrome"` | User-Agent |
 | `timeout` | `u64` | 否 | `1000` | 超时（毫秒） |
 | `inet` | `String` | 否 | 自动 | `ipv4` 或 `ipv6` |
+| `dns` | `String` | 否 | 系统 DNS | 自定义 DNS 服务器 IP |
 
-**响应 content**：
+**响应 data**：
 
 ```json
 {
-    "status": 200,
-    "server_ip": "93.184.216.34",
-    "headers": "content-type: text/html; charset=UTF-8\n...",
-    "body": "<!doctype html>..."
+    "type": "httpcheck",
+    "dns_server": "system",
+    "resolve_ip": "93.184.216.34",
+    "target_ip": "93.184.216.34",
+    "content": {
+        "status": 200,
+        "server_ip": "93.184.216.34",
+        "headers": "content-type: text/html; charset=UTF-8\n...",
+        "body": "<!doctype html>..."
+    }
 }
 ```
+
+**data 字段**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `type` | `String` | 探测类型 |
+| `dns_server` | `String` | DNS 服务器（`"system"` 或自定义 IP） |
+| `resolve_ip` | `String` | 解析的 IP（多个用空格分隔） |
+| `target_ip` | `String` | 实际连接的目标 IP |
+
+**content 字段**：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -517,22 +573,37 @@ GET /?type=dns&target=example.com&qtype=A&dns=8.8.8.8
 | `SVCB` | 服务绑定 |
 | `ANY` | 任意记录 |
 
-**响应 content**：
+**响应 data**：
 
 ```json
 {
-    "type": "A",
-    "server_ip": "8.8.8.8",
-    "ttl": 300,
-    "cname": "",
-    "answer": "93.184.216.34"
+    "type": "dns",
+    "dns_server": "8.8.8.8",
+    "resolve_ip": "",
+    "target_ip": "example.com",
+    "content": {
+        "type": "A",
+        "ttl": 300,
+        "cname": "",
+        "answer": "93.184.216.34"
+    }
 }
 ```
+
+**data 字段**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `type` | `String` | 探测类型 |
+| `dns_server` | `String` | DNS 服务器（`"system"` 或自定义 IP） |
+| `resolve_ip` | `String` | 解析的 IP（DNS 探测为空） |
+| `target_ip` | `String` | 查询的域名 |
+
+**content 字段**：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `type` | `String` | 查询类型 |
-| `server_ip` | `String` | DNS 服务器地址 |
 | `ttl` | `u32` | TTL 值（秒） |
 | `cname` | `String` | CNAME 记录（多条用 `\n` 分隔） |
 | `answer` | `String` | 最终应答（多条用 `\n` 分隔） |
@@ -609,23 +680,39 @@ GET /?type=sslinfo&target=example.com&port=443&inet=ipv4
 | `target` | `String` | 是 | - | 目标域名 |
 | `port` | `u16` | 否 | `443` | 目标端口 |
 | `inet` | `String` | 否 | 自动 | `ipv4` 或 `ipv6` |
+| `dns` | `String` | 否 | 系统 DNS | 自定义 DNS 服务器 IP |
 
-**响应 content**：
+**响应 data**：
 
 ```json
 {
+    "type": "sslinfo",
+    "dns_server": "system",
     "resolve_ip": "93.184.216.34",
-    "issuer": "DigiCert Global G2 TLS RSA SHA256 2020 CA1",
-    "domains": "example.com www.example.com",
-    "valid_from": "2024-01-15 00:00:00",
-    "valid_to": "2025-01-15 23:59:59",
-    "valid_days": 206
+    "target_ip": "93.184.216.34",
+    "content": {
+        "issuer": "DigiCert Global G2 TLS RSA SHA256 2020 CA1",
+        "domains": "example.com www.example.com",
+        "valid_from": "2024-01-15 00:00:00",
+        "valid_to": "2025-01-15 23:59:59",
+        "valid_days": 206
+    }
 }
 ```
 
+**data 字段**：
+
 | 字段 | 类型 | 说明 |
 |------|------|------|
+| `type` | `String` | 探测类型 |
+| `dns_server` | `String` | DNS 服务器（`"system"` 或自定义 IP） |
 | `resolve_ip` | `String` | 解析的 IP（空格分隔多个） |
+| `target_ip` | `String` | 实际连接的目标 IP |
+
+**content 字段**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
 | `issuer` | `String` | 证书颁发者 |
 | `domains` | `String` | 证书域名（空格分隔） |
 | `valid_from` | `String` | 生效时间（YYYY-MM-DD HH:MM:SS） |

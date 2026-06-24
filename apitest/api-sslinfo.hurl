@@ -9,7 +9,9 @@ HTTP 200
 jsonpath "$.status" == 200
 jsonpath "$.message" == "ok"
 jsonpath "$.data.type" == "sslinfo"
-jsonpath "$.data.content.resolve_ip" isString
+jsonpath "$.data.dns_server" isString
+jsonpath "$.data.resolve_ip" isString
+jsonpath "$.data.target_ip" isString
 jsonpath "$.data.content.issuer" isString
 jsonpath "$.data.content.domains" isString
 jsonpath "$.data.content.valid_from" isString
@@ -25,9 +27,10 @@ jsonpath "$.status" == 200
 jsonpath "$.data.type" == "sslinfo"
 jsonpath "$.data.content.issuer" isString
 jsonpath "$.data.content.valid_days" >= 0
+jsonpath "$.data.dns_server" isString
 
 # Test 3: SSL info with inet=ipv4
-GET http://localhost:6666/?type=sslinfo&target=baidu.com&inet=ipv4&timeout=10000
+GET http://localhost:6666/?type=sslinfo&target=www.cloudflare.com&inet=ipv4&timeout=10000
 HTTP 200
 
 [Asserts]
@@ -39,3 +42,13 @@ jsonpath "$.data.type" == "sslinfo"
 # HTTP 200
 # [Asserts]
 # jsonpath "$.status" == 500
+
+# Test 5: SSL info with custom DNS server
+GET http://localhost:6666/?type=sslinfo&target=google.com&dns=8.8.8.8&timeout=10000
+HTTP 200
+
+[Asserts]
+jsonpath "$.status" == 200
+jsonpath "$.data.type" == "sslinfo"
+jsonpath "$.data.dns_server" == "8.8.8.8"
+jsonpath "$.data.target_ip" isString

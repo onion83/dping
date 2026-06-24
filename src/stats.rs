@@ -11,6 +11,11 @@ pub struct PingStats {
     pub loss: f64,
 }
 
+/// Round to 3 decimal places
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
 /// Calculate comprehensive ping statistics
 /// - `results`: vector of RTTs in milliseconds (None = packet lost)
 /// - `total_sent`: total number of probes sent
@@ -33,7 +38,7 @@ pub fn calculate_ping_stats(results: &[Option<f64>], total_sent: usize) -> PingS
             p99: 0.0,
             stddev: 0.0,
             jitter: 0.0,
-            loss,
+            loss: round3(loss),
         };
     }
 
@@ -63,15 +68,15 @@ pub fn calculate_ping_stats(results: &[Option<f64>], total_sent: usize) -> PingS
     };
 
     PingStats {
-        avg,
-        min,
-        max,
-        p50,
-        p95,
-        p99,
-        stddev,
-        jitter,
-        loss,
+        avg: round3(avg),
+        min: round3(min),
+        max: round3(max),
+        p50: round3(p50),
+        p95: round3(p95),
+        p99: round3(p99),
+        stddev: round3(stddev),
+        jitter: round3(jitter),
+        loss: round3(loss),
     }
 }
 

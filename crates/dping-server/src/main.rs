@@ -190,6 +190,7 @@ async fn main() -> anyhow::Result<()> {
 
 async fn handle_probe(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
     // Parse query parameters
@@ -200,8 +201,7 @@ async fn handle_probe(
     let interval_ms: u64 = params.get("interval").and_then(|i| i.parse().ok()).unwrap_or(500);
     let timeout_ms: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(1000);
     let inet = params.get("inet").cloned();
-    let mode_str = params.get("mode").cloned().unwrap_or_else(|| "full".into());
-    let mode = probes::TcpMode::from_str(&mode_str);
+    let tcping_mode = params.get("tcping_mode").cloned().unwrap_or_else(|| "full".into());
     let localdns = params.get("localdns").map(|v| v == "yes" || v == "1").unwrap_or(false);
     let http_method = params.get("method").cloned().unwrap_or_else(|| "GET".into());
     let http_domain = params.get("http_domain").cloned();
@@ -210,6 +210,7 @@ async fn handle_probe(
     let ssl = params.get("ssl").map(|v| v == "yes" || v == "1").unwrap_or(false);
     let qtype = params.get("qtype").cloned().unwrap_or_else(|| "A".into());
     let dns = params.get("dns").cloned();
+    let ping_mode = params.get("ping_mode").cloned().unwrap_or_else(|| "native".into());
 
     // Build probe params
     let probe_params = ProbeParams {
@@ -220,7 +221,7 @@ async fn handle_probe(
         interval_ms,
         timeout_ms,
         inet,
-        mode,
+        tcping_mode,
         localdns,
         http_method,
         http_domain,
@@ -229,6 +230,7 @@ async fn handle_probe(
         ssl,
         qtype,
         dns,
+        ping_mode,
     };
 
     // Reconstruct client request for response
@@ -237,16 +239,30 @@ async fn handle_probe(
         .collect::<Vec<_>>()
         .join("&");
 
+    // Get User-Agent from request headers
+    let client_version = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("dping-client/unknown")
+        .to_string();
+
     // Execute probe
-    let (status, message, content) = match execute_probe(&probe_params).await {
-        Ok(content) => (200u16, "ok".to_string(), content),
-        Err(e) => (500u16, format!("Error: {}", e), dping::proto::ProbeContent::Ping(
-            dping::proto::PingContent {
-                avg: 0.0, min: 0.0, max: 0.0,
-                p50: 0.0, p95: 0.0, p99: 0.0,
-                stddev: 0.0, jitter: 0.0, loss: 100.0,
-            }
-        )),
+    let (status, message, probe_result) = match execute_probe(&probe_params).await {
+        Ok(result) => (200u16, "ok".to_string(), result),
+        Err(e) => (500u16, format!("Error: {}", e), probes::ProbeResult {
+            content: dping::proto::ProbeContent::Ping(
+                dping::proto::PingContent {
+                    avg: 0.0, min: 0.0, max: 0.0,
+                    p50: 0.0, p95: 0.0, p99: 0.0,
+                    stddev: 0.0, jitter: 0.0, loss: 100.0,
+                }
+            ),
+            dns_server: String::new(),
+            resolve_ip: String::new(),
+            target_ip: String::new(),
+            ping_mode: None,
+            tcping_mode: None,
+        }),
     };
 
     let response = ApiResponse {
@@ -255,13 +271,18 @@ async fn handle_probe(
         server: state.server_info.clone(),
         client: ClientInfo {
             request: format!("/?{}", client_request),
-            version: "dping-client/2026.06.22".into(),
+            version: client_version,
         },
-        version: 1,
+        version: dping::proto::API_VERSION,
         timestamp: chrono::Utc::now().timestamp(),
         data: ApiData {
             probe_type,
-            content,
+            dns_server: probe_result.dns_server,
+            resolve_ip: probe_result.resolve_ip,
+            target_ip: probe_result.target_ip,
+            ping_mode: probe_result.ping_mode,
+            tcping_mode: probe_result.tcping_mode,
+            content: probe_result.content,
         },
     };
 
