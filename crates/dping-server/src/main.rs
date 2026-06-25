@@ -59,11 +59,19 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let _env_info = check_environment();
+
+    // Check raw socket capability (required for native ICMP ping, mtr, etc.)
+    check_raw_socket_capability();
+
     let cli = Cli::parse();
 
     let mut config = if let Some(path) = &cli.config {
         let content = std::fs::read_to_string(path)?;
-        serde_yaml::from_str::<ServerConfig>(&content)?
+        if content.trim().is_empty() {
+            ServerConfig::default()
+        } else {
+            serde_yaml::from_str::<ServerConfig>(&content)?
+        }
     } else {
         ServerConfig::default()
     };
@@ -193,29 +201,45 @@ async fn handle_probe(
     headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> impl IntoResponse {
+    use dping::params::*;
+
     // Parse query parameters
-    let probe_type = params.get("type").cloned().unwrap_or_else(|| "ping".into());
-    let target = params.get("target").cloned().unwrap_or_default();
-    let port: u16 = params.get("port").and_then(|p| p.parse().ok()).unwrap_or(80);
-    let count: u32 = params.get("count").and_then(|c| c.parse().ok()).unwrap_or(10);
-    let interval_ms: u64 = params.get("interval").and_then(|i| i.parse().ok()).unwrap_or(500);
-    let timeout_ms: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(1000);
-    let inet = params.get("inet").cloned();
-    let tcping_mode = params.get("tcping_mode").cloned().unwrap_or_else(|| "full".into());
+    let probe_type = clamp_enum(params.get("type").map(|s| s.as_str()), PROBE_TYPES, "ping").to_string();
+    let target_raw = params.get("target").cloned().unwrap_or_default();
+    let port_param: u16 = params.get("port").and_then(|p| p.parse().ok()).unwrap_or(80).clamp(1, 65535);
+    let count: u32 = params.get("count").and_then(|c| c.parse().ok()).unwrap_or(10).clamp(1, 1000);
+    let interval_ms: u64 = params.get("interval").and_then(|i| i.parse().ok()).unwrap_or(500).clamp(10, 60000);
+    let timeout_ms: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(1000).clamp(100, 300000);
+    let inet = parse_inet(params.get("inet").map(|s| s.as_str()));
+    let tcping_mode = clamp_enum(params.get("tcping_mode").map(|s| s.as_str()), TCPING_MODES, "full").to_string();
     let localdns = params.get("localdns").map(|v| v == "yes" || v == "1").unwrap_or(false);
-    let http_method = params.get("method").cloned().unwrap_or_else(|| "GET".into());
+    let http_method = parse_method(params.get("method").map(|s| s.as_str()));
     let http_domain = params.get("http_domain").cloned();
-    let http_path = params.get("path").cloned().unwrap_or_else(|| "/".into());
-    let ua = params.get("ua").cloned().unwrap_or_else(|| "chrome".into());
-    let ssl = params.get("ssl").map(|v| v == "yes" || v == "1").unwrap_or(false);
-    let qtype = params.get("qtype").cloned().unwrap_or_else(|| "A".into());
-    let dns = params.get("dns").cloned();
-    let ping_mode = params.get("ping_mode").cloned().unwrap_or_else(|| "native".into());
+    let http_path_param = parse_path(params.get("path").map(|s| s.as_str()));
+    let ua = clamp_enum(params.get("ua").map(|s| s.as_str()), UA_PRESETS, "chrome").to_string();
+    let ssl_param = params.get("ssl").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let qtype = clamp_enum(params.get("qtype").map(|s| s.as_str()), DNS_QTYPES, "A").to_string();
+    let dns = parse_dns(params.get("dns").map(|s| s.as_str()));
+    let ping_mode = clamp_enum(params.get("ping_mode").map(|s| s.as_str()), PING_MODES, "native").to_string();
+
+    // Parse target: auto-detect URL, extract host/port/ssl/path
+    let parsed = dping::parse_target(&target_raw, &http_path_param);
+
+    // Use parsed values, falling back to explicit params
+    let target = parsed.host.clone();
+    let port = parsed.port.unwrap_or(port_param);
+    let ssl = parsed.ssl.unwrap_or(ssl_param);
+    let http_path = if parsed.http_path == "/" && http_path_param != "/" {
+        http_path_param.clone()
+    } else {
+        parsed.http_path.clone()
+    };
 
     // Build probe params
     let probe_params = ProbeParams {
         probe_type: probe_type.clone(),
         target,
+        target_raw: target_raw.clone(),
         port,
         count,
         interval_ms,
@@ -301,6 +325,17 @@ async fn handle_health(State(state): State<Arc<AppState>>) -> impl IntoResponse 
         "server": state.server_info.hostname,
         "version": state.config.version,
     }))
+}
+
+/// Check if the process has raw socket capability (root or CAP_NET_RAW).
+/// Prints a yellow warning if not, since native ICMP ping and mtr require it.
+fn check_raw_socket_capability() {
+    let has_cap = unsafe { libc::getuid() == 0 };
+    if !has_cap {
+        // Yellow ANSI escape: \x1b[33m ... \x1b[0m
+        eprintln!("\x1b[33mWARNING: Not running as root (uid=0). Native ICMP ping and mtr probe may not work.\x1b[0m");
+        eprintln!("\x1b[33m  Tip: Run with sudo or use ping_mode=os for system ping command.\x1b[0m");
+    }
 }
 
 async fn detect_network_info() -> (String, String, String, String) {

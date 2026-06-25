@@ -37,7 +37,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Error handling
 anyhow = "1"
-thiserror = "2"
 # TLS for sslinfo
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 rustls-native-certs = "0.8"
@@ -45,8 +44,6 @@ tokio-rustls = "0.26"
 # TUI
 ratatui = "0.30"
 crossterm = "0.29"
-# Stats
-ordered-float = "5"
 # Time
 chrono = { version = "0.4", features = ["serde"] }
 # System info
@@ -59,8 +56,6 @@ hostname = "0.4"
 socket2 = "0.6"
 # Fast random
 fastrand = "2"
-# Raw packet networking
-pnet = "0.35"
 # Low-level libc bindings
 libc = "0.2"
 # X.509 certificate parsing
@@ -69,24 +64,12 @@ x509-parser = "0.18"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml.workspace = true
-tokio.workspace = true
-axum.workspace = true
-reqwest.workspace = true
-clap.workspace = true
-hickory-resolver.workspace = true
-tracing.workspace = true
-tracing-subscriber.workspace = true
-anyhow.workspace = true
-thiserror.workspace = true
-rustls.workspace = true
-rustls-native-certs.workspace = true
-ordered-float.workspace = true
-chrono.workspace = true
 num_cpus.workspace = true
 url.workspace = true
-hostname.workspace = true
-socket2.workspace = true
-fastrand.workspace = true
-pnet.workspace = true
-libc.workspace = true
+
+# [profile.release]
+# opt-level = "z"
+# lto = true
+# codegen-units = 1
+# panic = "abort"
+# strip = true

@@ -82,7 +82,12 @@ struct SslCertInfo {
 }
 
 async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16) -> anyhow::Result<SslCertInfo> {
-    let addr = format!("{}:{}", ip, port);
+    // IPv6 地址需要加方括号
+    let addr = if ip.contains(':') {
+        format!("[{}]:{}", ip, port)
+    } else {
+        format!("{}:{}", ip, port)
+    };
 
     // Build root cert store
     let mut root_store = rustls::RootCertStore::empty();

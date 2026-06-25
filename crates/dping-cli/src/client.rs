@@ -1,35 +1,68 @@
 use serde_json::Value;
 use std::time::Duration;
+use dping::params::*;
 
-/// Build query string from API args
-pub fn build_api_query(args: &crate::ApiArgs) -> String {
+/// Build query string from probe args with soft tolerance
+pub fn build_probe_query(args: &crate::ProbeArgs) -> String {
     let mut params = Vec::new();
-    params.push(format!("type={}", args.r#type));
-    params.push(format!("target={}", args.target));
-    params.push(format!("port={}", args.port));
-    params.push(format!("count={}", args.count));
-    params.push(format!("interval={}", args.interval));
-    params.push(format!("timeout={}", args.timeout));
 
-    if let Some(ref inet) = args.inet {
+    // 软容错：type 枚举校验
+    let probe_type = clamp_enum(Some(&args.r#type), PROBE_TYPES, "ping");
+    params.push(format!("type={}", probe_type));
+    params.push(format!("target={}", args.target));
+
+    // port: u16 already clamped by clap to 1-65535
+    params.push(format!("port={}", args.port));
+
+    // count: clamp to 1-1000
+    let count = args.count.clamp(1, 1000);
+    params.push(format!("count={}", count));
+
+    // interval: clamp to 10-60000
+    let interval = args.interval.clamp(10, 60000);
+    params.push(format!("interval={}", interval));
+
+    // timeout: clamp to 100-300000
+    let timeout = args.timeout.clamp(100, 300000);
+    params.push(format!("timeout={}", timeout));
+
+    // inet: 软容错，无效值不传（走自动检测）
+    if let Some(inet) = parse_inet(args.inet.as_deref()) {
         params.push(format!("inet={}", inet));
     }
-    if args.tcping_mode != "full" {
-        params.push(format!("tcping_mode={}", args.tcping_mode));
-    }
-    params.push(format!("method={}", args.method));
+
+    // tcping_mode: 软容错
+    let tcping_mode = clamp_enum(Some(&args.tcping_mode), TCPING_MODES, "full");
+    params.push(format!("tcping_mode={}", tcping_mode));
+
+    // method: 大小写不敏感 + 软容错
+    let method = parse_method(Some(&args.method));
+    params.push(format!("method={}", method));
+
     if let Some(ref http_domain) = args.http_domain {
         params.push(format!("http_domain={}", http_domain));
     }
-    params.push(format!("path={}", args.path));
-    params.push(format!("ua={}", args.ua));
+
+    // path: 自动补 /
+    let path = parse_path(Some(&args.path));
+    params.push(format!("path={}", path));
+
+    // ua: 软容错
+    let ua = clamp_enum(Some(&args.ua), UA_PRESETS, "chrome");
+    params.push(format!("ua={}", ua));
+
     if let Some(ssl) = args.ssl {
         if ssl {
             params.push("ssl=yes".into());
         }
     }
-    params.push(format!("qtype={}", args.qtype));
-    if let Some(ref dns) = args.dns {
+
+    // qtype: 软容错
+    let qtype = clamp_enum(Some(&args.qtype), DNS_QTYPES, "A");
+    params.push(format!("qtype={}", qtype));
+
+    // dns: 软容错，非合法 IP 不传（回退系统 DNS）
+    if let Some(dns) = parse_dns(args.dns.as_deref()) {
         params.push(format!("dns={}", dns));
     }
 

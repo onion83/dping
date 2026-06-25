@@ -45,7 +45,6 @@ pub struct PingContent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HttpcheckContent {
     pub status: u16,
-    pub server_ip: String,
     pub headers: String,
     pub body: String,
 }

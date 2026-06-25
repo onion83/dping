@@ -52,3 +52,20 @@ jsonpath "$.status" == 200
 jsonpath "$.data.type" == "sslinfo"
 jsonpath "$.data.dns_server" == "8.8.8.8"
 jsonpath "$.data.target_ip" isString
+
+# Test 6: SSL info with custom port (default is 443)
+GET http://localhost:6666/?type=sslinfo&target=google.com&port=443&timeout=10000
+HTTP 200
+
+[Asserts]
+jsonpath "$.status" == 200
+jsonpath "$.data.type" == "sslinfo"
+jsonpath "$.data.content.issuer" isString
+
+# Test 7: SSL info with inet=ipv6 (may fail if IPv6 not available)
+GET http://localhost:6666/?type=sslinfo&target=google.com&inet=ipv6&timeout=10000
+HTTP 200
+
+[Asserts]
+# IPv6 may not be available in all environments
+jsonpath "$.data.type" == "sslinfo"

@@ -7,6 +7,16 @@
 
 ## 更新日志
 
+### 2026-06-25 (续2)
+- dping-cli 重构：`api` 命令重命名为 `probe`
+- `build_api_query()` → `build_probe_query()`，CLI 端也应用软容错
+- `render_api_results()` → `render_probe_results()`
+- 统一 `parse_target` 提取到 `src/target.rs` 项目级别，dping-server/dping-cli 复用
+- 统一参数校验 `clamp_enum` 提取到 `src/params.rs` 项目级别
+- 修复 IPv6 SocketAddr 解析：tcping/sslinfo 中需要 `[brackets]`
+- 服务端参数软容错：16+ 参数全部支持无效值回退默认值
+- 文档更新：HISTORY.md/PLAN_CURRENT.md 最新日期在前
+
 ### 2026-06-25 (续)
 - 修复 httping HTTPS SNI 问题：使用 reqwest resolve() 确保 TLS 握手使用域名而非 IP
 - 修复 Makefile VERSION 提取：当 version.workspace = true 存在时，grep 匹配错误
@@ -171,7 +181,6 @@ dping-server:
 {
     "content": {
        "status": 200 # (int), 状态码
-       "server_ip": "8.8.8.8" # (string), 连接服务器 ip
        "headers": "" # (string), 服务器响应头，将用 " \n 将头串起来"
        "body": "" # (string), 服务器响应体, 取前 128 个字节（读取长度在程序中将常量抽离出来，不要写死）
        "dns_server": "system" # (string), DNS 服务器 ("system" 或自定义 IP)

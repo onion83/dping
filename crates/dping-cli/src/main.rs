@@ -2,11 +2,11 @@ mod tui;
 mod client;
 
 use clap::{Parser, Subcommand};
-use dping::env_check::check_environment;
+use dping::params::*;
 
 /// dping-cli - Distributed Network Probing Client
 #[derive(Parser, Debug)]
-#[command(name = "dping-cli", version = "2026.6.22", about = "Distributed network probing client")]
+#[command(name = "dping-cli", version = "2026.6.25", about = "Distributed network probing client")]
 struct Cli {
     /// Configuration file (YAML)
     #[arg(short = 'c', long = "config")]
@@ -18,14 +18,14 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Run API probes (ping, tcping, httping, httpcheck, dns, mtr, ssl)
-    Api(ApiArgs),
+    /// Run network probes (ping, tcping, httping, httpcheck, dns, mtr, sslinfo)
+    Probe(ProbeArgs),
     /// Run speedtest
     Speedtest(SpeedtestArgs),
 }
 
 #[derive(Parser, Debug)]
-struct ApiArgs {
+struct ProbeArgs {
     /// API server endpoint(s) (comma separated)
     #[arg(long, value_delimiter = ',')]
     endpoint: Vec<String>,
@@ -140,7 +140,6 @@ async fn main() -> anyhow::Result<()> {
         .with_target(false)
         .init();
 
-    let _env_info = check_environment();
     let cli = Cli::parse();
 
     // Load client config file if specified
@@ -170,7 +169,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     match cli.command {
-        Commands::Api(args) => {
+        Commands::Probe(args) => {
             let cfg_endpoints = client_config.as_ref().map(|c| c.api.endpoint.clone()).unwrap_or_default();
 
             let endpoints = if !args.endpoint.is_empty() {
@@ -181,17 +180,17 @@ async fn main() -> anyhow::Result<()> {
                 vec!["127.0.0.1:6666".to_string()]
             };
 
-            let probe_type = args.r#type.clone();
+            let probe_type = clamp_enum(Some(&args.r#type), PROBE_TYPES, "ping").to_string();
             let sequence = args.sequence.clone();
 
-            let query_params = client::build_api_query(&args);
+            let query_params = client::build_probe_query(&args);
             let results = if sequence == "parallel" {
                 client::probe_parallel(&endpoints, &query_params).await?
             } else {
                 client::probe_sequential(&endpoints, &query_params).await?
             };
 
-            tui::render_api_results(&probe_type, &args.target, &endpoints, &results)?;
+            tui::render_probe_results(&probe_type, &args.target, &endpoints, &results)?;
         }
         Commands::Speedtest(args) => {
             let cfg_endpoints = client_config.as_ref().map(|c| c.speedtest.endpoint.clone()).unwrap_or_default();

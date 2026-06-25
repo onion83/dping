@@ -16,8 +16,14 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let target_ip = dns_result.resolve_ips.first()
         .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", params.target))?
         .clone();
-    
-    let addr: SocketAddr = format!("{}:{}", target_ip, params.port).parse()?;
+
+    // IPv6 地址需要加方括号
+    let addr_str = if target_ip.contains(':') {
+        format!("[{}]:{}", target_ip, params.port)
+    } else {
+        format!("{}:{}", target_ip, params.port)
+    };
+    let addr: SocketAddr = addr_str.parse()?;
 
     let mut results: Vec<Option<f64>> = Vec::with_capacity(params.count as usize);
 

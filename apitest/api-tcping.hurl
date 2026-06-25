@@ -57,3 +57,27 @@ jsonpath "$.data.dns_server" == "8.8.8.8"
 jsonpath "$.data.resolve_ip" isString
 jsonpath "$.data.target_ip" isString
 jsonpath "$.data.tcping_mode" == "full"
+
+# Test 6: TCP ping with custom interval
+GET http://localhost:6666/?type=tcping&target=www.baidu.com&port=80&count=3&interval=1000&timeout=2000
+HTTP 200
+
+[Asserts]
+jsonpath "$.status" == 200
+jsonpath "$.data.type" == "tcping"
+
+# Test 7: TCP ping with inet=ipv4
+GET http://localhost:6666/?type=tcping&target=www.baidu.com&port=80&count=3&inet=ipv4&timeout=2000
+HTTP 200
+
+[Asserts]
+jsonpath "$.status" == 200
+jsonpath "$.data.type" == "tcping"
+
+# Test 8: TCP ping with inet=ipv6 (may fail if IPv6 not available)
+GET http://localhost:6666/?type=tcping&target=www.baidu.com&port=80&count=3&inet=ipv6&timeout=2000
+HTTP 200
+
+[Asserts]
+# IPv6 may not be available in all environments
+jsonpath "$.data.type" == "tcping"

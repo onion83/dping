@@ -1,5 +1,6 @@
 # 项目名称
 NAME = dping-server
+CLI_NAME = dping-cli
 # 编译输出目录
 DIST_DIR = dist
 
@@ -27,11 +28,11 @@ RESET = \033[0m
 
 .PHONY: all help clean setup set-version build-all \
 	windows-x64 windows-arm64 \
-	macos-x64 macos-arm64 \
+	macos-x64 macos-arm64 server-macos-arm64 \
 	linux-x64 linux-arm64 \
 	check-version
 
-all: help
+all: server-macos-arm64
 
 # 显示当前版本
 check-version:
@@ -49,19 +50,23 @@ help:
 	@echo "========================"
 	@echo "当前版本: $(VERSION)"
 	@echo ""
+	@echo "默认命令:"
+	@echo "  $(GREEN)make$(RESET)                  - 编译 macOS ARM64 服务器端 (快速开发)"
+	@echo ""
 	@echo "可用命令:"
 	@echo "  $(GREEN)make setup$(RESET)            - 安装所需的 Rust target"
 	@echo "  $(GREEN)make set-version$(RESET)      - 更新版本号为当前时间"
-	@echo "  $(GREEN)make build-all$(RESET)        - 编译所有平台版本"
+	@echo "  $(GREEN)make build-all$(RESET)        - 编译所有平台版本 (server + cli)"
 	@echo "  $(GREEN)make build-linux$(RESET)      - 编译 Linux 版本 (amd64 + arm64)"
 	@echo "  $(GREEN)make build-macos$(RESET)      - 编译 macOS 版本 (amd64 + arm64)"
 	@echo "  $(GREEN)make build-windows$(RESET)    - 编译 Windows 版本 (amd64)"
 	@echo ""
-	@echo "单平台编译:"
+	@echo "单平台编译 (同时编译 dping-server 和 dping-cli):"
 	@echo "  $(GREEN)make linux-x64$(RESET)        - Linux x64 (musl)"
 	@echo "  $(GREEN)make linux-arm64$(RESET)      - Linux ARM64 (musl)"
 	@echo "  $(GREEN)make macos-x64$(RESET)        - macOS x64"
-	@echo "  $(GREEN)make macos-arm64$(RESET)      - macOS ARM64"
+	@echo "  $(GREEN)make macos-arm64$(RESET)      - macOS ARM64 (server + cli)"
+	@echo "  $(GREEN)make server-macos-arm64$(RESET) - macOS ARM64 仅服务器端"
 	@echo "  $(GREEN)make windows-x64$(RESET)      - Windows x64"
 	@echo ""
 	@echo "其他:"
@@ -85,38 +90,50 @@ linux-x64: $(DIST_DIR)
 	@echo "$(BLUE)正在编译 Linux x64 (Static Musl)...$(RESET)"
 	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$(LINKER_LINUX_AMD64) \
 	AR=x86_64-linux-musl-ar \
-	cargo build --release --target $(TARGET_LINUX_AMD64) -p $(NAME)
+	cargo build --release --target $(TARGET_LINUX_AMD64) -p $(NAME) -p $(CLI_NAME)
 	cp target/$(TARGET_LINUX_AMD64)/release/$(NAME) $(DIST_DIR)/$(NAME)-linux-amd64-$(VERSION)
-	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-linux-amd64-$(VERSION)$(RESET)"
+	cp target/$(TARGET_LINUX_AMD64)/release/$(CLI_NAME) $(DIST_DIR)/$(CLI_NAME)-linux-amd64-$(VERSION)
+	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-linux-amd64-$(VERSION) 和 $(CLI_NAME)-linux-amd64-$(VERSION)$(RESET)"
 
 linux-arm64: $(DIST_DIR)
 	@echo "$(BLUE)正在编译 Linux ARM64 (Static Musl)...$(RESET)"
 	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(LINKER_LINUX_ARM64) \
 	AR=aarch64-linux-musl-ar \
-	cargo build --release --target $(TARGET_LINUX_ARM64) -p $(NAME)
+	cargo build --release --target $(TARGET_LINUX_ARM64) -p $(NAME) -p $(CLI_NAME)
 	cp target/$(TARGET_LINUX_ARM64)/release/$(NAME) $(DIST_DIR)/$(NAME)-linux-arm64-$(VERSION)
-	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-linux-arm64-$(VERSION)$(RESET)"
+	cp target/$(TARGET_LINUX_ARM64)/release/$(CLI_NAME) $(DIST_DIR)/$(CLI_NAME)-linux-arm64-$(VERSION)
+	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-linux-arm64-$(VERSION) 和 $(CLI_NAME)-linux-arm64-$(VERSION)$(RESET)"
 
 # macOS 编译
 macos-x64: $(DIST_DIR)
 	@echo "$(BLUE)正在编译 macOS x64...$(RESET)"
-	cargo build --release --target $(TARGET_MACOS_AMD64) -p $(NAME)
+	cargo build --release --target $(TARGET_MACOS_AMD64) -p $(NAME) -p $(CLI_NAME)
 	cp target/$(TARGET_MACOS_AMD64)/release/$(NAME) $(DIST_DIR)/$(NAME)-macos-amd64-$(VERSION)
-	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-macos-amd64-$(VERSION)$(RESET)"
+	cp target/$(TARGET_MACOS_AMD64)/release/$(CLI_NAME) $(DIST_DIR)/$(CLI_NAME)-macos-amd64-$(VERSION)
+	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-macos-amd64-$(VERSION) 和 $(CLI_NAME)-macos-amd64-$(VERSION)$(RESET)"
 
+# macOS ARM64 仅编译服务器端 (默认目标)
+server-macos-arm64:
+	@echo "$(BLUE)正在编译 macOS ARM64 服务器端...$(RESET)"
+	cargo build --release -p $(NAME)
+	@echo "$(GREEN)完成: target/release/$(NAME)$(RESET)"
+
+# macOS ARM64 编译 (server + cli)
 macos-arm64: $(DIST_DIR)
-	@echo "$(BLUE)正在编译 macOS ARM64...$(RESET)"
-	cargo build --release --target $(TARGET_MACOS_ARM64) -p $(NAME)
+	@echo "$(BLUE)正在编译 macOS ARM64 (server + cli)...$(RESET)"
+	cargo build --release --target $(TARGET_MACOS_ARM64) -p $(NAME) -p $(CLI_NAME)
 	cp target/$(TARGET_MACOS_ARM64)/release/$(NAME) $(DIST_DIR)/$(NAME)-macos-arm64-$(VERSION)
-	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-macos-arm64-$(VERSION)$(RESET)"
+	cp target/$(TARGET_MACOS_ARM64)/release/$(CLI_NAME) $(DIST_DIR)/$(CLI_NAME)-macos-arm64-$(VERSION)
+	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-macos-arm64-$(VERSION) 和 $(CLI_NAME)-macos-arm64-$(VERSION)$(RESET)"
 
 # Windows 编译
 windows-x64: $(DIST_DIR)
 	@echo "$(BLUE)正在编译 Windows x64...$(RESET)"
 	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(LINKER_WIN64) \
-	cargo build --release --target $(TARGET_WIN64) -p $(NAME)
+	cargo build --release --target $(TARGET_WIN64) -p $(NAME) -p $(CLI_NAME)
 	cp target/$(TARGET_WIN64)/release/$(NAME).exe $(DIST_DIR)/$(NAME)-windows-amd64-$(VERSION).exe
-	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-windows-amd64-$(VERSION).exe$(RESET)"
+	cp target/$(TARGET_WIN64)/release/$(CLI_NAME).exe $(DIST_DIR)/$(CLI_NAME)-windows-amd64-$(VERSION).exe
+	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-windows-amd64-$(VERSION).exe 和 $(CLI_NAME)-windows-amd64-$(VERSION).exe$(RESET)"
 
 # 组合编译
 build-linux: linux-x64 linux-arm64

@@ -63,7 +63,25 @@ jsonpath "$.data.resolve_ip" isString
 jsonpath "$.data.target_ip" isString
 jsonpath "$.data.ping_mode" == "native"
 
-# Test 4: Ping via /api route
+# Test 5: Ping with custom interval
+GET http://localhost:6666/?type=ping&target=8.8.8.8&count=3&interval=1000&timeout=3000
+HTTP 200
+
+[Asserts]
+jsonpath "$.status" == 200
+jsonpath "$.data.type" == "ping"
+jsonpath "$.data.ping_mode" == "native"
+
+# Test 6: Ping with ping_mode=os (system ping command)
+GET http://localhost:6666/?type=ping&target=8.8.8.8&count=3&ping_mode=os&timeout=5000
+HTTP 200
+
+[Asserts]
+jsonpath "$.status" == 200
+jsonpath "$.data.type" == "ping"
+jsonpath "$.data.ping_mode" == "os"
+
+# Test 7: Ping via /api route
 GET http://localhost:6666/api?type=ping&target=2400:3200::1&count=10&timeout=1000
 HTTP 200
 

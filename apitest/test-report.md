@@ -1,19 +1,19 @@
 # dping API Test Report
 
-Generated: 2026-06-25 04:11:12
+Generated: 2026-06-25 22:47:17
 
 ## Test Summary
 
 | Test File | Status | Details |
 |-----------|--------|---------|
-| api-dns.hurl | ✅ PASSED | 9 assertions |
+| api-dns.hurl | ✅ PASSED | 11 assertions |
 | api-health.hurl | ✅ PASSED | 1 assertions |
-| api-httpcheck.hurl | ❌ FAILED | 5 assertions |
-| api-httping.hurl | ✅ PASSED | 6 assertions |
+| api-httpcheck.hurl | ✅ PASSED | 10 assertions |
+| api-httping.hurl | ✅ PASSED | 13 assertions |
 | api-mtr.hurl | ❌ FAILED | 3 assertions |
-| api-ping.hurl | ✅ PASSED | 5 assertions |
-| api-sslinfo.hurl | ✅ PASSED | 4 assertions |
-| api-tcping.hurl | ✅ PASSED | 5 assertions |
+| api-ping.hurl | ✅ PASSED | 7 assertions |
+| api-sslinfo.hurl | ✅ PASSED | 6 assertions |
+| api-tcping.hurl | ✅ PASSED | 8 assertions |
 
 ## Detailed Results
 
@@ -78,19 +78,19 @@ Tests SSL certificate inspection:
 
 ### api-dns.hurl.stderr
 ```
-Success api-dns.hurl (9 request(s) in 137 ms)
+Success api-dns.hurl (11 request(s) in 173 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 9 (65.2/s)
+Executed requests: 11 (62.9/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          138 ms (0h:0m:0s:138ms)
+Duration:          175 ms (0h:0m:0s:175ms)
 
 ```
 
 ### api-health.hurl.stderr
 ```
-Success api-health.hurl (1 request(s) in 1 ms)
+Success api-health.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
 Executed requests: 1 (1000.0/s)
@@ -102,85 +102,25 @@ Duration:          1 ms (0h:0m:0s:1ms)
 
 ### api-httpcheck.hurl.stderr
 ```
-error: Assert failure
-  --> api-httpcheck.hurl:9:0
-   |
-   | GET http://localhost:6666/?type=httpcheck&target=https://www.baidu.com&timeout=5000
-   | ...
- 9 | jsonpath "$.status" == 200
-   |   actual:   integer <500>
-   |   expected: integer <200>
-   |
-
-error: Assert failure
-  --> api-httpcheck.hurl:10:0
-   |
-   | GET http://localhost:6666/?type=httpcheck&target=https://www.baidu.com&timeout=5000
-   | ...
-10 | jsonpath "$.message" == "ok"
-   |   actual:   string <Error: error sending request for url (https://157.148.69.186/)>
-   |   expected: string <ok>
-   |
-
-error: Assert failure
-  --> api-httpcheck.hurl:15:0
-   |
-   | GET http://localhost:6666/?type=httpcheck&target=https://www.baidu.com&timeout=5000
-   | ...
-15 | jsonpath "$.data.content.status" isInteger
-   |   actual:   none
-   |   expected: integer
-   |
-
-error: Assert failure
-  --> api-httpcheck.hurl:16:0
-   |
-   | GET http://localhost:6666/?type=httpcheck&target=https://www.baidu.com&timeout=5000
-   | ...
-16 | jsonpath "$.data.content.server_ip" isString
-   |   actual:   none
-   |   expected: string
-   |
-
-error: Assert failure
-  --> api-httpcheck.hurl:17:0
-   |
-   | GET http://localhost:6666/?type=httpcheck&target=https://www.baidu.com&timeout=5000
-   | ...
-17 | jsonpath "$.data.content.headers" isString
-   |   actual:   none
-   |   expected: string
-   |
-
-error: Assert failure
-  --> api-httpcheck.hurl:18:0
-   |
-   | GET http://localhost:6666/?type=httpcheck&target=https://www.baidu.com&timeout=5000
-   | ...
-18 | jsonpath "$.data.content.body" isString
-   |   actual:   none
-   |   expected: string
-   |
-
-Failure api-httpcheck.hurl (1 request(s) in 57 ms)
+Success api-httpcheck.hurl (10 request(s) in 1713 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 1 (17.2/s)
-Succeeded files:   0 (0.0%)
-Failed files:      1 (100.0%)
-Duration:          58 ms (0h:0m:0s:58ms)
+Executed requests: 10 (5.8/s)
+Succeeded files:   1 (100.0%)
+Failed files:      0 (0.0%)
+Duration:          1714 ms (0h:0m:1s:714ms)
 
 ```
 
 ### api-httping.hurl.stderr
 ```
-Success api-httping.hurl (6 request(s) in 16786 ms)
+Success api-httping.hurl (13 request(s) in 15816 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 6 (0.4/s)
+Executed requests: 13 (0.8/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          16786 ms (0h:0m:16s:786ms)
+Duration:          15819 ms (0h:0m:15s:819ms)
 
 ```
 
@@ -206,49 +146,49 @@ error: Assert failure
    |   expected: string
    |
 
-Failure api-mtr.hurl (1 request(s) in 20 ms)
+Failure api-mtr.hurl (1 request(s) in 30 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 1 (50.0/s)
+Executed requests: 1 (31.2/s)
 Succeeded files:   0 (0.0%)
 Failed files:      1 (100.0%)
-Duration:          20 ms (0h:0m:0s:20ms)
+Duration:          32 ms (0h:0m:0s:32ms)
 
 ```
 
 ### api-ping.hurl.stderr
 ```
-Success api-ping.hurl (5 request(s) in 9786 ms)
+Success api-ping.hurl (7 request(s) in 14534 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 5 (0.5/s)
+Executed requests: 7 (0.5/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          9789 ms (0h:0m:9s:789ms)
+Duration:          14536 ms (0h:0m:14s:536ms)
 
 ```
 
 ### api-sslinfo.hurl.stderr
 ```
-Success api-sslinfo.hurl (4 request(s) in 1718 ms)
+Success api-sslinfo.hurl (6 request(s) in 2388 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 4 (2.3/s)
+Executed requests: 6 (2.5/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          1719 ms (0h:0m:1s:719ms)
+Duration:          2389 ms (0h:0m:2s:389ms)
 
 ```
 
 ### api-tcping.hurl.stderr
 ```
-Success api-tcping.hurl (5 request(s) in 18966 ms)
+Success api-tcping.hurl (8 request(s) in 23085 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 5 (0.3/s)
+Executed requests: 8 (0.3/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          18968 ms (0h:0m:18s:968ms)
+Duration:          23086 ms (0h:0m:23s:86ms)
 
 ```
 
@@ -259,4 +199,4 @@ Duration:          18968 ms (0h:0m:18s:968ms)
 - OS: Darwin arm64
 - Server: dping-server v2026.6.22
 - Hurl: hurl 8.0.1 (x86_64-apple-darwin26.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.69.0
-- Date: 2026-06-25 04:12:00
+- Date: 2026-06-25 22:48:15

@@ -1,0 +1,56 @@
+/// 软容错：枚举参数校验，无效值回退默认
+pub fn clamp_enum<'a>(value: Option<&'a str>, allowed: &[&str], default: &'a str) -> &'a str {
+    match value {
+        Some(v) if allowed.contains(&v) => v,
+        _ => default,
+    }
+}
+
+/// 已知 probe 类型
+pub const PROBE_TYPES: &[&str] = &["ping","icmp","tcping","httping","httpcheck","dns","mtr","sslinfo"];
+
+/// tcping_mode 枚举
+pub const TCPING_MODES: &[&str] = &["syn","full"];
+
+/// ping_mode 枚举
+pub const PING_MODES: &[&str] = &["os","native"];
+
+/// HTTP 方法
+pub const HTTP_METHODS: &[&str] = &["GET","POST","PUT","DELETE","HEAD","OPTIONS","PATCH"];
+
+/// User-Agent 预设
+pub const UA_PRESETS: &[&str] = &["chrome","safari","ie"];
+
+/// DNS 记录类型
+pub const DNS_QTYPES: &[&str] = &["A","AAAA","CNAME","MX","TXT","NS","SOA","SRV","PTR","CAA","HTTPS","SVCB","ANY"];
+
+/// inet 参数解析，无效值返回 None（走自动检测）
+pub fn parse_inet(value: Option<&str>) -> Option<String> {
+    match value {
+        Some("ipv4" | "v4") => Some("ipv4".to_string()),
+        Some("ipv6" | "v6") => Some("ipv6".to_string()),
+        _ => None,
+    }
+}
+
+/// dns 参数解析，非合法 IP 返回 None（回退系统 DNS）
+pub fn parse_dns(value: Option<&str>) -> Option<String> {
+    value.and_then(|v| {
+        v.parse::<std::net::IpAddr>().ok().map(|_| v.to_string())
+    })
+}
+
+/// path 参数解析，不以 / 开头自动补全
+pub fn parse_path(value: Option<&str>) -> String {
+    match value {
+        Some(p) if p.starts_with('/') => p.to_string(),
+        Some(p) => format!("/{}", p),
+        None => "/".to_string(),
+    }
+}
+
+/// method 参数解析，大小写不敏感
+pub fn parse_method(value: Option<&str>) -> String {
+    let upper = value.map(|s| s.to_uppercase());
+    clamp_enum(upper.as_deref(), HTTP_METHODS, "GET").to_string()
+}

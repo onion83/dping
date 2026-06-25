@@ -92,3 +92,20 @@ HTTP 200
 # SRV query may fail
 jsonpath "$.status" == 500
 jsonpath "$.data.type" == "dns"
+
+# Test 10: DNS with localdns=yes (use local resolver)
+GET http://localhost:6666/?type=dns&target=www.baidu.com&qtype=A&localdns=yes&timeout=5000
+HTTP 200
+
+[Asserts]
+jsonpath "$.status" == 200
+jsonpath "$.data.type" == "dns"
+jsonpath "$.data.dns_server" == "system"
+
+# Test 11: DNS with localdns=1 (alternate format)
+GET http://localhost:6666/?type=dns&target=www.baidu.com&qtype=A&localdns=1&timeout=5000
+HTTP 200
+
+[Asserts]
+jsonpath "$.status" == 200
+jsonpath "$.data.type" == "dns"

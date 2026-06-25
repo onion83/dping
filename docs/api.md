@@ -1,7 +1,8 @@
 # dping API 文档
 
-> 最后更新：2026-06-25  
+> 最后更新：2026-06-25
 > 版本：2.0.0（API 重构版）
+> CLI 版本：dping-cli 2026.6.25（probe 子命令）
 
 ## 目录
 
@@ -248,14 +249,14 @@ GET /api?type=<probe_type>&target=<target>&...
 ### 命令行参数
 
 ```bash
-# 探测 API
-dping-cli api --endpoint 127.0.0.1:6666 --type ping --target www.baidu.com [OPTIONS]
+# 网络探测
+dping-cli probe --endpoint 127.0.0.1:6666 --type ping --target www.baidu.com [OPTIONS]
 
 # 测速
 dping-cli speedtest --endpoint 127.0.0.1 --mode tcp [OPTIONS]
 ```
 
-**API 探测参数**：
+**探测参数**（probe 子命令）：
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
@@ -507,7 +508,6 @@ GET /?type=httpcheck&target=https://example.com/api&ua=chrome&timeout=5000
     "target_ip": "93.184.216.34",
     "content": {
         "status": 200,
-        "server_ip": "93.184.216.34",
         "headers": "content-type: text/html; charset=UTF-8\n...",
         "body": "<!doctype html>..."
     }
@@ -528,7 +528,6 @@ GET /?type=httpcheck&target=https://example.com/api&ua=chrome&timeout=5000
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `status` | `u16` | HTTP 状态码 |
-| `server_ip` | `String` | 连接的服务器 IP |
 | `headers` | `String` | 响应头（`\n` 分隔） |
 | `body` | `String` | 响应体（前 128 字节） |
 
@@ -816,5 +815,5 @@ hurl api-ping.hurl
 
 ---
 
-> 文档生成时间：2026-06-23  
-> 基于源码版本：2026.06.22
+> 文档生成时间：2026-06-25
+> 基于源码版本：2026.06.25

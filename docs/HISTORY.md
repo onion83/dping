@@ -4,41 +4,68 @@
 
 ---
 
-## 2026-06-23
+## 2026-06-25 (续)
 
-### API 响应结构重构
-
-**变更内容**：
-- 将 ApiResponse 从平铺结构改为嵌套结构
-- 新增 `ServerInfo` 和 `ClientInfo` 子结构体
-- 顶层字段：`status`, `message`, `server`, `client`, `version`, `timestamp`, `data`
-
-**修改文件**：
-- `src/proto.rs`：结构体定义
-- `crates/dping-server/src/main.rs`：响应构建逻辑
-- `apitest/api-ping.hurl`：测试断言更新
-- `docs/api.md`：文档更新
-
-**原因**：
-- 提高可读性，将相关字段分组
-- 更好的扩展性，每个对象可独立扩展
-- 符合 REST API 设计惯例
-
-### 文档管理规范建立
+### dping-cli 重构：api → probe
 
 **变更内容**：
-- 建立文档管理规范：PLAN_0.md（初始版本）、PLAN_CURRENT.md（当前计划）、HISTORY.md（开发记录）
-- 删除 `docs/api-review.md`（所有审查问题已解决）
+- CLI 子命令 `dping-cli api` 重命名为 `dping-cli probe`
+- `Commands::Api(ApiArgs)` → `Commands::Probe(ProbeArgs)`
+- `build_api_query()` → `build_probe_query()`，内嵌软容错参数校验
+- `render_api_results()` → `render_probe_results()`
+- 引入 `dping::params::*` 共享参数校验模块
+
+**软容错规则**：
+- `type`：枚举校验 PROBE_TYPES，无效值回退 `ping`
+- `count`：clamp(1, 1000)
+- `interval`：clamp(10, 60000)
+- `timeout`：clamp(100, 300000)
+- `tcping_mode`：枚举校验 TCPING_MODES，无效值回退 `full`
+- `method`：大小写不敏感 + 枚举校验，无效值回退 `GET`
+- `ua`：枚举校验 UA_PRESETS，无效值回退 `chrome`
+- `qtype`：枚举校验 DNS_QTYPES，无效值回退 `A`
+- `inet`：仅接受 ipv4/v4/ipv6/v6，无效值不传（走自动检测）
+- `dns`：必须为合法 IP，无效值不传（回退系统 DNS）
+- `path`：不以 `/` 开头自动补全
 
 **修改文件**：
-- `docs/PLAN.md` → `docs/PLAN_0.md`：重命名，不再修改
-- `docs/PLAN_CURRENT.md`：新建，当前计划文档
-- `docs/HISTORY.md`：新建，开发记录
-- `docs/api-review.md`：删除
+- `crates/dping-cli/src/main.rs`：Api → Probe 重命名，引入 dping::params
+- `crates/dping-cli/src/client.rs`：build_api_query → build_probe_query，软容错
+- `crates/dping-cli/src/tui.rs`：render_api_results → render_probe_results
 
-**提交记录**：
-- `ae3e3a8` refactor: API 响应结构重构（平铺→嵌套）+ 文档管理规范
-- `d69a4b0` chore: 删除 docs/PLAN.md（已重命名为 PLAN_0.md）
+### 统一 parse_target 提取到项目级别
+
+**变更内容**：
+- `ParsedTarget` 和 `parse_target()` 从 dping-server probes 模块提取到 `src/target.rs`
+- dping-server 和 dping-cli 均可复用
+- 简化函数签名：`parse_target(target, default_path)` 两个参数
+
+### 统一参数校验提取到项目级别
+
+**变更内容**：
+- `clamp_enum()` 和辅助函数提取到 `src/params.rs`
+- dping-server 和 dping-cli 均可复用
+- 导出：PROBE_TYPES, TCPING_MODES, PING_MODES, HTTP_METHODS, UA_PRESETS, DNS_QTYPES
+- 导出：parse_inet, parse_dns, parse_path, parse_method
+
+### 修复 IPv6 SocketAddr 解析
+
+**变更内容**：
+- tcping 和 sslinfo 中 IPv6 地址拼接端口时需要方括号
+- `format!("{}:{}", ipv6, port)` → `if ip.contains(':') { format!("[{}]:{}", ...) }`
+
+**修改文件**：
+- `crates/dping-server/src/probes/tcping.rs`
+- `crates/dping-server/src/probes/sslinfo.rs`
+
+### 服务端参数软容错
+
+**变更内容**：
+- 所有 16+ 查询参数均支持软容错，无效值回退默认值
+- 空配置文件不再崩溃（`-c /dev/null`）
+
+**修改文件**：
+- `crates/dping-server/src/main.rs`
 
 ---
 
@@ -249,3 +276,40 @@ GET /?type=httping&target=https://www.qq.com              # 之前失败，现�
 
 ---
 
+## 2026-06-23
+
+### API 响应结构重构
+
+**变更内容**：
+- 将 ApiResponse 从平铺结构改为嵌套结构
+- 新增 `ServerInfo` 和 `ClientInfo` 子结构体
+- 顶层字段：`status`, `message`, `server`, `client`, `version`, `timestamp`, `data`
+
+**修改文件**：
+- `src/proto.rs`：结构体定义
+- `crates/dping-server/src/main.rs`：响应构建逻辑
+- `apitest/api-ping.hurl`：测试断言更新
+- `docs/api.md`：文档更新
+
+**原因**：
+- 提高可读性，将相关字段分组
+- 更好的扩展性，每个对象可独立扩展
+- 符合 REST API 设计惯例
+
+### 文档管理规范建立
+
+**变更内容**：
+- 建立文档管理规范：PLAN_0.md（初始版本）、PLAN_CURRENT.md（当前计划）、HISTORY.md（开发记录）
+- 删除 `docs/api-review.md`（所有审查问题已解决）
+
+**修改文件**：
+- `docs/PLAN.md` → `docs/PLAN_0.md`：重命名，不再修改
+- `docs/PLAN_CURRENT.md`：新建，当前计划文档
+- `docs/HISTORY.md`：新建，开发记录
+- `docs/api-review.md`：删除
+
+**提交记录**：
+- `ae3e3a8` refactor: API 响应结构重构（平铺→嵌套）+ 文档管理规范
+- `d69a4b0` chore: 删除 docs/PLAN.md（已重命名为 PLAN_0.md）
+
+---

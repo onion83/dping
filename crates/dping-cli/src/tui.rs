@@ -1,8 +1,8 @@
 use crate::client::SpeedtestResult;
 use serde_json::Value;
 
-/// Render API probe results as a horizontal comparison table
-pub fn render_api_results(
+/// Render probe results as a horizontal comparison table
+pub fn render_probe_results(
     probe_type: &str,
     host: &str,
     endpoints: &[String],
@@ -12,7 +12,7 @@ pub fn render_api_results(
 
     println!();
     println!("{}", "=".repeat(80));
-    println!("  Action: dping   Type: {}   Host: {}", probe_type, host);
+    println!("  Action: probe   Type: {}   Host: {}", probe_type, host);
     println!("{}", "=".repeat(80));
 
     // Determine status for each endpoint
@@ -128,20 +128,19 @@ fn render_httpcheck_table(results: &[Value], col_width: usize) {
 
     print!("  ");
     for result in results {
-        let content = result
+        let target_ip = result
             .get("data")
-            .and_then(|d| d.get("content"))
-            .cloned()
-            .unwrap_or_default();
-        let server_ip = content.get("server_ip").and_then(|v| v.as_str()).unwrap_or("");
-        let cell = if server_ip.len() > col_width - 2 {
-            format!("{}..", &server_ip[..col_width - 4])
+            .and_then(|d| d.get("target_ip"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let cell = if target_ip.len() > col_width - 2 {
+            format!("{}..", &target_ip[..col_width - 4])
         } else {
-            server_ip.to_string()
+            target_ip.to_string()
         };
         print!("{:<width$}|", cell, width = col_width);
     }
-    println!("  server-ip");
+    println!("  target-ip");
 
     print!("  ");
     for result in results {

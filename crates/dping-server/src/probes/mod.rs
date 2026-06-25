@@ -39,7 +39,8 @@ pub(crate) fn get_ua(preset: &str) -> String {
 #[allow(dead_code)]
 pub struct ProbeParams {
     pub probe_type: String,
-    pub target: String,
+    pub target: String,          // 解析后的纯主机名/IP
+    pub target_raw: String,      // 原始 target 字符串（可能是完整 URL）
     pub port: u16,
     pub count: u32,
     pub interval_ms: u64,
@@ -62,6 +63,7 @@ impl Default for ProbeParams {
         Self {
             probe_type: "ping".into(),
             target: String::new(),
+            target_raw: String::new(),
             port: 80,
             count: 10,
             interval_ms: 500,
