@@ -297,7 +297,7 @@ dping-cli speedtest --endpoint 127.0.0.1 --mode tcp [OPTIONS]
 
 ```yaml
 dping-cli:
-  api:
+  probe:
     endpoint:
       - 127.0.0.1:6666
       - 192.168.11.102

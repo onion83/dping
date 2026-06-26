@@ -373,9 +373,7 @@ async fn detect_wan_ip_v4() -> String {
 
     if let Some(client) = client {
         for url in &[
-            "https://api.ipify.org",
-            "https://ifconfig.me/ip",
-            "https://icanhazip.com",
+            "https://4.itdog.cn",
         ] {
             if let Ok(resp) = client.get(*url).send().await {
                 if let Ok(ip) = resp.text().await {
@@ -395,12 +393,9 @@ async fn detect_wan_ip_v6() -> String {
 
     if let Some(client) = client {
         for url in &[
-            "https://api6.ipify.org",
+            "https://6.itdog.cn",
         ] {
-            if let Ok(resp) = client.get(*url)
-                .header("Accept", "text/plain")
-                .send().await
-            {
+            if let Ok(resp) = client.get(*url).send().await {
                 if let Ok(ip) = resp.text().await {
                     let ip = ip.trim().to_string();
                     if ip.contains(':') {
