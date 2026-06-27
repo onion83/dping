@@ -64,7 +64,7 @@
 - **文件**：`crates/dping-server/src/probes/sslinfo.rs:46`
 - **问题**：`_inet` 带下划线丢弃，没按 IPv4/v6 过滤
 
-### P1-7. API server 只绑定 IPv4
+### P1-7. Probe server 只绑定 IPv4
 
 - **文件**：`crates/dping-server/src/main.rs:119`
 - **问题**：`0.0.0.0` 只监听 IPv4，PLAN 要求双栈
@@ -137,7 +137,7 @@
 | P1 | localdns 参数 | 1h |
 | P1 | 客户端配置文件加载 | 1h |
 | P1 | httping 真正首字节时间 | 1h |
-| P1 | API server IPv6 双栈绑定 | 0.5h |
+| P1 | Probe server IPv6 双栈绑定 | 0.5h |
 | P2 | speedtest 客户端并发连接 | 2h |
 | P2 | DNS qtype 通用解析 | 0.5h |
 | P2 | UDP speedtest UPLOAD 修复 | 1h |

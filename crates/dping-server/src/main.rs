@@ -2,6 +2,7 @@ mod probes;
 mod speedtest;
 
 use axum::{
+    body::Bytes,
     extract::{Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Json},
@@ -11,6 +12,7 @@ use axum::{
 use clap::Parser;
 use dping::{
     config::ServerConfig,
+    crypto,
     env_check::check_environment,
     proto::{ApiData, ApiResponse, ClientInfo, ServerInfo},
 };
@@ -27,10 +29,10 @@ struct Cli {
     #[arg(short = 'c', long = "config")]
     config: Option<String>,
 
-    #[arg(long = "api-server-port", value_delimiter = ',')]
-    api_server_port: Option<Vec<u16>>,
+    #[arg(long = "probe-port", value_delimiter = ',')]
+    probe_server_port: Option<Vec<u16>>,
 
-    #[arg(long = "speedtest-server-port", value_delimiter = ',')]
+    #[arg(long = "speedtest-port", value_delimiter = ',')]
     speedtest_server_port: Option<Vec<u16>>,
 
     #[arg(long = "network-bind-ip", value_delimiter = ',')]
@@ -65,20 +67,43 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
 
-    let mut config = if let Some(path) = &cli.config {
+    // Config file priority: CLI -c > env DPING_SERVER_CONF > defaults
+    let config_path = cli.config.clone().or_else(|| {
+        std::env::var("DPING_SERVER_CONF").ok().filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
+    });
+    if let Some(path) = &config_path {
+        tracing::info!("Loading config from: {}", path);
+    }
+
+    let mut config = if let Some(path) = &config_path {
         let content = std::fs::read_to_string(path)?;
         if content.trim().is_empty() {
             ServerConfig::default()
         } else {
-            serde_yaml::from_str::<ServerConfig>(&content)?
+            // Try parsing as Config enum first (handles dping-server: wrapper)
+            match serde_yaml::from_str::<dping::config::Config>(&content) {
+                Ok(dping::config::Config::Server { server }) => {
+                    tracing::debug!("Parsed config as dping-server wrapper");
+                    *server
+                },
+                Ok(_) => {
+                    eprintln!("Warning: config file is not a server config, using defaults");
+                    ServerConfig::default()
+                }
+                Err(e) => {
+                    tracing::debug!("Config enum parse failed: {}, trying direct ServerConfig", e);
+                    // Try direct ServerConfig parsing
+                    serde_yaml::from_str::<ServerConfig>(&content)?
+                }
+            }
         }
     } else {
         ServerConfig::default()
     };
 
     // CLI overrides
-    if let Some(ports) = cli.api_server_port {
-        config.api_server.port = ports;
+    if let Some(ports) = cli.probe_server_port {
+        config.probe_server.port = ports;
     }
     if let Some(ports) = cli.speedtest_server_port {
         config.speedtest_server.port = ports;
@@ -88,6 +113,17 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(ifaces) = cli.network_bind_interface {
         config.network.bind_interface = ifaces;
+    }
+
+    // Log encryption configuration
+    if let Some(ref key) = config.probe_server.encrypt.key {
+        tracing::info!("Encryption configured: algorithm={}, require_enc={:?}", 
+            config.probe_server.encrypt.algorithm, config.probe_server.encrypt.require_enc);
+        // Log first 8 chars of key for debugging (don't log full key)
+        let key_preview = if key.len() > 8 { &key[..8] } else { key };
+        tracing::info!("Encryption key: {}...", key_preview);
+    } else {
+        tracing::info!("Encryption not configured (no key set)");
     }
 
     // Detect server network info
@@ -111,25 +147,33 @@ async fn main() -> anyhow::Result<()> {
     let app_state = Arc::new(state);
 
     let app = Router::new()
-        .route("/api", get(handle_probe))
-        .route("/", get(handle_probe))
+        .route("/probe", get(handle_probe).post(handle_probe_encrypted))
         .route("/health", get(handle_health))
+        .fallback(|| async {
+            // Reject any unregistered path to avoid info leakage
+            (StatusCode::FORBIDDEN, "403 Forbidden")
+        })
         .with_state(app_state);
 
     // Bind to configured ports and IPs
-    let ports = if config.api_server.port.is_empty() {
+    let ports = if config.probe_server.port.is_empty() {
         vec![6666u16]
     } else {
-        config.api_server.port.clone()
+        config.probe_server.port.clone()
     };
 
-    // Build bind addresses: if bind_ip is empty, use 0.0.0.0 and [::] for dual-stack
+    // Build bind addresses: if bind_ip is empty, try [::] dual-stack first, fallback to 0.0.0.0
     let bind_addrs: Vec<SocketAddr> = if config.network.bind_ip.is_empty() {
-        // Default: dual-stack — bind both 0.0.0.0 and [::]
+        // Try IPv6 dual-stack first ([::] with IPV6_V6ONLY=false handles both v4 and v6).
+        // If IPv6 is unavailable, fall back to IPv4-only.
         let mut addrs = Vec::new();
         for port in &ports {
-            addrs.push(SocketAddr::from(([0, 0, 0, 0], *port)));
-            addrs.push(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], *port)));
+            if is_ipv6_supported() {
+                addrs.push(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], *port)));
+            } else {
+                tracing::warn!("IPv6 not available, falling back to IPv4-only for port {}", port);
+                addrs.push(SocketAddr::from(([0, 0, 0, 0], *port)));
+            }
         }
         addrs
     } else {
@@ -171,7 +215,7 @@ async fn main() -> anyhow::Result<()> {
             let std_listener: std::net::TcpListener = socket.into();
             std_listener.set_nonblocking(true)?;
             let listener = TcpListener::from_std(std_listener)?;
-            tracing::info!("API server listening on {}", bind_addr);
+            tracing::info!("Probe server listening on {}", bind_addr);
             axum::serve(listener, app).await?;
             Ok::<_, anyhow::Error>(())
         });
@@ -179,7 +223,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     tracing::info!("dping-server v{} started", config.version);
-    tracing::info!("API ports: {:?}", ports);
+    tracing::info!("Probe ports: {:?}", ports);
 
     // Start speedtest servers
     let speedtest_config = Arc::new(config.speedtest_server.clone());
@@ -319,6 +363,265 @@ async fn handle_probe(
     (StatusCode::OK, headers, Json(response))
 }
 
+/// Handle encrypted POST requests to /probe
+/// 
+/// Request format:
+/// - Content-Type: application/json
+/// - X-Enc: chacha20 (or omitted for unencrypted POST)
+/// - Body: {"data": "<base64-encoded-encrypted-json>"} (encrypted) or JSON params (unencrypted)
+async fn handle_probe_encrypted(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    use dping::config::EncryptMode;
+    use dping::params::*;
+
+    // Check if request is encrypted
+    let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or(""));
+    let is_encrypted = enc_header.map(|v| v == "chacha20").unwrap_or(false);
+    
+    // Validate encryption algorithm if X-Enc header is present
+    if let Some(algo) = enc_header {
+        if !algo.is_empty() && algo != "chacha20" {
+            return (
+                StatusCode::BAD_REQUEST,
+                HeaderMap::new(),
+                Json(serde_json::json!({"status": 400, "message": "Unsupported encryption algorithm"})),
+            );
+        }
+    }
+
+    // Validate encryption mode
+    match &state.config.probe_server.encrypt.require_enc {
+        EncryptMode::Yes => {
+            // Require encryption: reject unencrypted requests
+            if !is_encrypted {
+                return (
+                    StatusCode::FORBIDDEN,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 403, "message": "Encryption required"})),
+                );
+            }
+        }
+        EncryptMode::No => {
+            // No encryption: reject encrypted requests
+            if is_encrypted {
+                return (
+                    StatusCode::FORBIDDEN,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 403, "message": "Encryption not allowed"})),
+                );
+            }
+        }
+        EncryptMode::Follow => {
+            // Follow client: accept both
+        }
+    }
+
+    // Parse body based on encryption
+    let params: HashMap<String, String> = if is_encrypted {
+        // Encrypted request
+        let enc_key = match &state.config.probe_server.encrypt.key {
+            Some(key) => key.clone(),
+            None => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 500, "message": "Encryption key not configured"})),
+                );
+            }
+        };
+
+        // Parse body as JSON with "data" field
+        let body_str = match std::str::from_utf8(&body) {
+            Ok(s) => s,
+            Err(_) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 400, "message": "Invalid UTF-8 body"})),
+                );
+            }
+        };
+
+        let body_json: serde_json::Value = match serde_json::from_str(body_str) {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 400, "message": format!("Invalid JSON: {}", e)})),
+                );
+            }
+        };
+
+        let encoded = match body_json.get("data").and_then(|v| v.as_str()) {
+            Some(d) => d,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 400, "message": "Missing 'data' field"})),
+                );
+            }
+        };
+
+        // Decrypt
+        let decrypted = match crypto::decrypt_from_base64(&enc_key, encoded) {
+            Ok(d) => d,
+            Err(e) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 401, "message": format!("Decryption failed: {}", e)})),
+                );
+            }
+        };
+
+        // Parse decrypted JSON as HashMap
+        match serde_json::from_slice::<HashMap<String, String>>(&decrypted) {
+            Ok(p) => p,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 400, "message": format!("Invalid decrypted params: {}", e)})),
+                );
+            }
+        }
+    } else {
+        // Unencrypted POST - parse as JSON
+        match serde_json::from_slice::<HashMap<String, String>>(&body) {
+            Ok(p) => p,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    HeaderMap::new(),
+                    Json(serde_json::json!({"status": 400, "message": format!("Invalid JSON: {}", e)})),
+                );
+            }
+        }
+    };
+
+    // Parse query parameters (same as handle_probe)
+    let probe_type = clamp_enum(params.get("type").map(|s| s.as_str()), PROBE_TYPES, "ping").to_string();
+    let target_raw = params.get("target").cloned().unwrap_or_default();
+    let port_param: u16 = params.get("port").and_then(|p| p.parse().ok()).unwrap_or(80).clamp(1, 65535);
+    let count: u32 = params.get("count").and_then(|c| c.parse().ok()).unwrap_or(10).clamp(1, 1000);
+    let interval_ms: u64 = params.get("interval").and_then(|i| i.parse().ok()).unwrap_or(500).clamp(10, 60000);
+    let timeout_ms: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(1000).clamp(100, 300000);
+    let inet = parse_inet(params.get("inet").map(|s| s.as_str()));
+    let tcping_mode = clamp_enum(params.get("tcping_mode").map(|s| s.as_str()), TCPING_MODES, "full").to_string();
+    let localdns = params.get("localdns").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let http_method = parse_method(params.get("method").map(|s| s.as_str()));
+    let http_domain = params.get("http_domain").cloned();
+    let http_path_param = parse_path(params.get("path").map(|s| s.as_str()));
+    let ua = clamp_enum(params.get("ua").map(|s| s.as_str()), UA_PRESETS, "chrome").to_string();
+    let ssl_param = params.get("ssl").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let qtype = clamp_enum(params.get("qtype").map(|s| s.as_str()), DNS_QTYPES, "A").to_string();
+    let dns = parse_dns(params.get("dns").map(|s| s.as_str()));
+    let ping_mode = clamp_enum(params.get("ping_mode").map(|s| s.as_str()), PING_MODES, "native").to_string();
+
+    // Parse target
+    let parsed = dping::parse_target(&target_raw, &http_path_param);
+    let target = parsed.host.clone();
+    let port = parsed.port.unwrap_or(port_param);
+    let ssl = parsed.ssl.unwrap_or(ssl_param);
+    let http_path = if parsed.http_path == "/" && http_path_param != "/" {
+        http_path_param.clone()
+    } else {
+        parsed.http_path.clone()
+    };
+
+    // Build probe params
+    let probe_params = ProbeParams {
+        probe_type: probe_type.clone(),
+        target,
+        target_raw: target_raw.clone(),
+        port,
+        count,
+        interval_ms,
+        timeout_ms,
+        inet,
+        tcping_mode,
+        localdns,
+        http_method,
+        http_domain,
+        http_path,
+        ua,
+        ssl,
+        qtype,
+        dns,
+        ping_mode,
+    };
+
+    // Reconstruct client request for response
+    let client_request: String = params.iter()
+        .map(|(k, v)| format!("{}={}", k, v))
+        .collect::<Vec<_>>()
+        .join("&");
+
+    let client_version = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("dping-client/unknown")
+        .to_string();
+
+    // Execute probe
+    let (status, message, probe_result) = match execute_probe(&probe_params).await {
+        Ok(result) => (200u16, "ok".to_string(), result),
+        Err(e) => (500u16, format!("Error: {}", e), probes::ProbeResult {
+            content: dping::proto::ProbeContent::Ping(
+                dping::proto::PingContent {
+                    avg: 0.0, min: 0.0, max: 0.0,
+                    p50: 0.0, p95: 0.0, p99: 0.0,
+                    stddev: 0.0, jitter: 0.0, loss: 100.0,
+                }
+            ),
+            dns_server: String::new(),
+            resolve_ip: String::new(),
+            target_ip: String::new(),
+            ping_mode: None,
+            tcping_mode: None,
+        }),
+    };
+
+    let response = ApiResponse {
+        status,
+        message,
+        server: state.server_info.clone(),
+        client: ClientInfo {
+            request: format!("/?{}", client_request),
+            version: client_version,
+        },
+        version: dping::proto::API_VERSION,
+        timestamp: chrono::Utc::now().timestamp(),
+        data: ApiData {
+            probe_type,
+            dns_server: probe_result.dns_server,
+            resolve_ip: probe_result.resolve_ip,
+            target_ip: probe_result.target_ip,
+            ping_mode: probe_result.ping_mode,
+            tcping_mode: probe_result.tcping_mode,
+            content: probe_result.content,
+        },
+    };
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::SERVER,
+        format!("dping-server/{}", state.config.version).parse().unwrap(),
+    );
+
+    // Convert ApiResponse to serde_json::Value for consistent return type
+    let response_value = serde_json::to_value(response).unwrap_or_else(|_| {
+        serde_json::json!({"status": 500, "message": "Failed to serialize response"})
+    });
+
+    (StatusCode::OK, headers, Json(response_value))
+}
+
 async fn handle_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     Json(serde_json::json!({
         "status": "ok",
@@ -335,6 +638,20 @@ fn check_raw_socket_capability() {
         // Yellow ANSI escape: \x1b[33m ... \x1b[0m
         eprintln!("\x1b[33mWARNING: Not running as root (uid=0). Native ICMP ping and mtr probe may not work.\x1b[0m");
         eprintln!("\x1b[33m  Tip: Run with sudo or use ping_mode=os for system ping command.\x1b[0m");
+    }
+}
+
+/// Probe whether IPv6 TCP sockets are supported on this system.
+/// Attempts to bind a TCP socket on [::]:0; returns true if it succeeds.
+fn is_ipv6_supported() -> bool {
+    use socket2::{Domain, Socket, Type};
+    match Socket::new(Domain::IPV6, Type::STREAM, None) {
+        Ok(s) => {
+            let _ = s.set_only_v6(true);
+            let addr: std::net::SocketAddr = ([0u16; 8], 0u16).into();
+            s.bind(&addr.into()).is_ok()
+        }
+        Err(_) => false,
     }
 }
 

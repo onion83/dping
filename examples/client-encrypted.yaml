@@ -1,0 +1,21 @@
+dping-cli:
+  probe:
+    endpoint:
+    - "127.0.0.1:6666"
+    type: "ping"
+    sequence: "order"
+    encrypt:
+      key: "dping-secret-key-2026"
+      require-enc: follow #yes | no | follow (default)
+
+  speedtest:
+    endpoint: []
+    port: 6667
+    mode: "tcp"
+    sequence: "order"
+    data: "random"
+    bidir: "dl"
+    dl-concurrency: 5
+    ul-concurrency: 5
+    dl-timeout: 10
+    ul-timeout: 10

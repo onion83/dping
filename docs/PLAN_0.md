@@ -24,7 +24,7 @@
 
 # 核心架构：
 - `c/s 架构`，客户端发送请求，服务端返回结果、测速负载数据,客户端汇总展示结果
-- `api-server` 采用标准 http 协议进行通讯，可选简单加密
+- `probe-server` 采用标准 http 协议进行通讯，可选简单加密
 - `speedtest-server` 采用普通的 tcp/udp 连接,支持多线程连接
 - `nattest-server` 客户端 nat 类型测试（`暂不实现`），可以先文件/类名占位
 - 服务端程序名：`dping-server`，客户端程序名: `dping-cli`，客户端和服务器端源代码都在同一个项目`dping`内
@@ -33,16 +33,16 @@
 
 ### 设计要点：
 * 需要同时支持 ipv4/v6, 支持绑定多个 IP、多个网络接口（--network-bind-ip 192.168.11.100 --network-bind-interface eth0,eth1），要求源进源出
-* 新建一个 http server (api-server)、默认端口为 `6666`  (--api-server-port 6666,16666)
+* 新建一个 http server (probe-server)、默认端口为 `6666`  (--probe-server-port 6666,16666)
 * 新建一个 tcp/udp server (speedtest-server) 监听 `6667` 管理端口 (--speedtest-server-port 6667,16667)
 * 其它关键实现需要参考 yaml 格式的 `服务器参数配置` 定义，配置文件为非必选，可以通过 (-c server.yaml) 的路径传入，
 * 服务器端、客户端均需要设计为`工厂模式`，核心参数可由配置文件、命令行参数所覆盖，优先级为: `命令行参数 > 配置文件 > 默认值`
-* 客户端请求为 GET，api-server 返回 json 格式，通用部分参考 json 格式的 `服务端 API 通用响应部分` 定义：
+* 客户端请求为 GET，probe-server 返回 json 格式，通用部分参考 json 格式的 `服务端 API 通用响应部分` 定义：
 
 ```yaml
 ### 服务器参数配置 ###
 dping-server:
-  name: dping-server  # 默认，服务器名称, 可在 api-server 的 Response Header `Server` 字段输出，例如 `Server: dping-server/2026.06.22`
+  name: dping-server  # 默认，服务器名称, 可在 probe-server 的 Response Header `Server` 字段输出，例如 `Server: dping-server/2026.06.22`
   version: 2026.06.22 # 默认，服务器版本，同上
   network:            # 网络配置
     bind-ip:          # 可选，绑定 ip  (可多个，源进源出，默认不设置）
@@ -54,14 +54,10 @@ dping-server:
     bind-interface:   # 可选，绑定网络接口 (可多个，源进源出、默认不设置）
       - eth1
       - eth2
-  api-server:         # api-server
+  probe-server:       # probe-server
      port:            # 可选，绑定端口 (可多个，默认 6666）
       - 6666
       - 16666
-      encrypt:         # 可选，加密配置
-        always_enc: follow   # 默认，follow: 跟随客户端参数 `?enc=1`，yes: 强制加密，no: 始终不加密  
-        algorithm: chacha20 # 加密算法, 占位，支持 chacha20
-        key: 2333666  # 加密密钥，和客户端必须一致
   speedtest-server:   # speedtest-server
       port:          # 测速服务器端口, 可选，绑定端口 (可多个，默认 6667）
        - 6667           

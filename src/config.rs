@@ -3,26 +3,39 @@ use serde::{Deserialize, Serialize};
 /// Configuration priority: CLI args > Config file > Defaults
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerConfig {
+    #[serde(default = "default_server_name")]
     pub name: String,
+    #[serde(default = "default_server_version")]
     pub version: String,
+    #[serde(default)]
     pub network: NetworkConfig,
-    pub api_server: ApiServerConfig,
+    #[serde(default, rename = "probe")]
+    pub probe_server: ProbeServerConfig,
+    #[serde(default, rename = "speedtest")]
     pub speedtest_server: SpeedtestServerConfig,
+}
+
+fn default_server_name() -> String {
+    "dping-server".into()
+}
+
+fn default_server_version() -> String {
+    "2026.06.22".into()
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            name: "dping-server".into(),
-            version: "2026.06.22".into(),
+            name: default_server_name(),
+            version: default_server_version(),
             network: NetworkConfig::default(),
-            api_server: ApiServerConfig::default(),
+            probe_server: ProbeServerConfig::default(),
             speedtest_server: SpeedtestServerConfig::default(),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NetworkConfig {
     #[serde(default, rename = "bind-ip")]
     pub bind_ip: Vec<String>,
@@ -30,29 +43,23 @@ pub struct NetworkConfig {
     pub bind_interface: Vec<String>,
 }
 
-impl Default for NetworkConfig {
-    fn default() -> Self {
-        Self {
-            bind_ip: vec![],
-            bind_interface: vec![],
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ApiServerConfig {
-    #[serde(default = "default_api_ports")]
+pub struct ProbeServerConfig {
+    #[serde(default = "default_probe_ports")]
     pub port: Vec<u16>,
+    #[serde(default)]
+    pub encrypt: EncryptConfig,
 }
 
-fn default_api_ports() -> Vec<u16> {
+fn default_probe_ports() -> Vec<u16> {
     vec![6666]
 }
 
-impl Default for ApiServerConfig {
+impl Default for ProbeServerConfig {
     fn default() -> Self {
         Self {
-            port: default_api_ports(),
+            port: default_probe_ports(),
+            encrypt: EncryptConfig::default(),
         }
     }
 }
@@ -95,31 +102,112 @@ pub struct SocketTweak {
     pub udp_send_buffer: Option<u32>,
 }
 
-// --- Client Config ---
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ClientConfig {
-    pub api: ApiClientConfig,
-    pub speedtest: SpeedtestClientConfig,
+/// Encryption requirement mode
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum EncryptMode {
+    /// Require encryption: reject unencrypted requests
+    Yes,
+    /// No encryption: reject encrypted requests
+    No,
+    /// Follow client: accept both encrypted and unencrypted (default)
+    #[default]
+    Follow,
 }
 
-impl Default for ClientConfig {
+/// Encryption configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EncryptConfig {
+    /// Encryption algorithm (currently only "chacha20" supported)
+    #[serde(default = "default_encrypt_algorithm")]
+    pub algorithm: String,
+    /// Pre-shared key for encryption (required when accepting encrypted requests)
+    #[serde(default)]
+    pub key: Option<String>,
+    /// Encryption requirement mode (default: follow)
+    #[serde(default, rename = "require-enc")]
+    pub require_enc: EncryptMode,
+}
+
+fn default_encrypt_algorithm() -> String {
+    "chacha20".into()
+}
+
+impl Default for EncryptConfig {
     fn default() -> Self {
         Self {
-            api: ApiClientConfig::default(),
-            speedtest: SpeedtestClientConfig::default(),
+            algorithm: default_encrypt_algorithm(),
+            key: None,
+            require_enc: EncryptMode::default(),
         }
     }
 }
 
+// --- Client Config ---
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClientConfig {
+    #[serde(default)]
+    pub probe: ProbeClientConfig,
+    #[serde(default)]
+    pub speedtest: SpeedtestClientConfig,
+}
+
+/// Client-side encryption configuration
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClientEncryptConfig {
+    /// Pre-shared key for encryption (optional)
+    #[serde(default)]
+    pub key: Option<String>,
+    /// Encryption requirement mode
+    #[serde(default, rename = "require-enc")]
+    pub require_enc: EncryptMode,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ApiClientConfig {
+pub struct ProbeClientConfig {
     #[serde(default)]
     pub endpoint: Vec<String>,
+    #[serde(default)]
+    pub target: Option<String>,
     #[serde(default = "default_probe_type")]
     pub r#type: String,
     #[serde(default = "default_sequence")]
     pub sequence: String,
+    #[serde(default)]
+    pub count: Option<u32>,
+    #[serde(default)]
+    pub interval: Option<u64>,
+    #[serde(default)]
+    pub timeout: Option<u64>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub inet: Option<String>,
+    #[serde(default, rename = "tcping-mode")]
+    pub tcping_mode: Option<String>,
+    #[serde(default, rename = "ping-mode")]
+    pub ping_mode: Option<String>,
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default, rename = "http-domain")]
+    pub http_domain: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub ua: Option<String>,
+    #[serde(default)]
+    pub ssl: Option<bool>,
+    #[serde(default)]
+    pub qtype: Option<String>,
+    #[serde(default)]
+    pub dns: Option<String>,
+    #[serde(default, rename = "request-method")]
+    pub request_method: Option<String>,
+    #[serde(default)]
+    pub view: Option<String>,
+    #[serde(default)]
+    pub encrypt: ClientEncryptConfig,
 }
 
 fn default_probe_type() -> String {
@@ -130,12 +218,30 @@ fn default_sequence() -> String {
     "order".into()
 }
 
-impl Default for ApiClientConfig {
+impl Default for ProbeClientConfig {
     fn default() -> Self {
         Self {
             endpoint: vec!["127.0.0.1:6666".into()],
+            target: None,
             r#type: default_probe_type(),
             sequence: default_sequence(),
+            count: None,
+            interval: None,
+            timeout: None,
+            port: None,
+            inet: None,
+            tcping_mode: None,
+            ping_mode: None,
+            method: None,
+            http_domain: None,
+            path: None,
+            ua: None,
+            ssl: None,
+            qtype: None,
+            dns: None,
+            request_method: None,
+            view: None,
+            encrypt: ClientEncryptConfig::default(),
         }
     }
 }
@@ -196,10 +302,28 @@ impl Default for SpeedtestClientConfig {
 pub enum Config {
     Server {
         #[serde(rename = "dping-server")]
-        server: ServerConfig,
+        server: Box<ServerConfig>,
     },
     Client {
         #[serde(rename = "dping-cli")]
-        client: ClientConfig,
+        client: Box<ClientConfig>,
     },
+}
+
+/// Request method for probe API
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum RequestMethod {
+    #[default]
+    Get,
+    Post,
+}
+
+impl std::fmt::Display for RequestMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Get => write!(f, "GET"),
+            Self::Post => write!(f, "POST"),
+        }
+    }
 }

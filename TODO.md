@@ -8,10 +8,10 @@
 - [x] Environment self-check (OS, kernel, CPU, memory, virtualization, mtr detection)
 - [x] Basic CLI scaffolding for dping-server and dping-cli
 
-## Phase 2: API Server Core ✅
+## Phase 2: Probe Server Core ✅
 - [x] HTTP server framework (axum, multi-port binding)
 - [x] Common API response builder (hostname, WAN/LAN IP detection)
-- [x] Request router (/api?type=ping&host=...)
+- [x] Request router (/probe?type=ping&host=...)
 
 ## Phase 3: Probe Implementations (Server-side) ✅
 - [x] ICMP ping probe — raw socket (libc), IPv4/IPv6, requires root/CAP_NET_RAW
@@ -36,6 +36,7 @@
 - [x] Result formatting per probe type
 
 ## Phase 6: Polish (TODO)
+- [x] API tests (Hurl-based, 9 test files, 57+ assertions)
 - [ ] Integration tests (end-to-end with mock server)
 - [ ] Docker container (Alpine)
 - [ ] README + usage docs
@@ -50,7 +51,7 @@
 - [x] P1: localdns 参数支持
 - [x] P1: 客户端配置文件加载 (-c flag)
 - [x] P1: httping 首字节时间 (send().await = TTFB)
-- [x] P1: API server IPv6 双栈绑定
+- [x] P1: Probe server IPv6 双栈绑定
 - [x] P1: sslinfo inet 参数过滤
 - [x] P2: speedtest 客户端并发连接 (dl/ul_concurrency)
 - [x] P2: DNS qtype 通用解析 (parse_record_type)

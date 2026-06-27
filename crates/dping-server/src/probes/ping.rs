@@ -77,6 +77,9 @@ async fn do_ping(addr: &str, params: &ProbeParams) -> anyhow::Result<f64> {
 }
 
 /// Native ICMP implementation using libc raw sockets (requires root / CAP_NET_RAW)
+///
+/// Uses SOCK_RAW instead of SOCK_DGRAM because on Linux, the kernel overrides
+/// the ICMP identifier for SOCK_DGRAM sockets, causing reply ID mismatch → 100% loss.
 async fn do_ping_native(addr: &str, params: &ProbeParams) -> anyhow::Result<f64> {
     use std::net::IpAddr;
 
@@ -87,9 +90,11 @@ async fn do_ping_native(addr: &str, params: &ProbeParams) -> anyhow::Result<f64>
 
     let rtt = match ip {
         IpAddr::V4(v4) => {
-            let sock = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, libc::IPPROTO_ICMP) };
+            // SOCK_RAW + IPPROTO_ICMP: kernel does NOT override our identifier
+            let sock = unsafe { libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_ICMP) };
             if sock < 0 {
-                anyhow::bail!("socket() failed: {}", std::io::Error::last_os_error());
+                let err = std::io::Error::last_os_error();
+                anyhow::bail!("socket(SOCK_RAW, ICMP) failed: {} (hint: requires root or CAP_NET_RAW)", err);
             }
             set_socket_timeout(sock, timeout)?;
             let result = icmp4_ping_raw(sock, v4, identifier, seq, timeout);
@@ -97,9 +102,10 @@ async fn do_ping_native(addr: &str, params: &ProbeParams) -> anyhow::Result<f64>
             result?
         }
         IpAddr::V6(v6) => {
-            let sock = unsafe { libc::socket(libc::AF_INET6, libc::SOCK_DGRAM, libc::IPPROTO_ICMPV6) };
+            let sock = unsafe { libc::socket(libc::AF_INET6, libc::SOCK_RAW, libc::IPPROTO_ICMPV6) };
             if sock < 0 {
-                anyhow::bail!("socket(IPV6) failed: {}", std::io::Error::last_os_error());
+                let err = std::io::Error::last_os_error();
+                anyhow::bail!("socket(SOCK_RAW, ICMPV6) failed: {} (hint: requires root or CAP_NET_RAW)", err);
             }
             set_socket_timeout(sock, timeout)?;
             let result = icmp6_ping_raw(sock, v6, identifier, seq, timeout);
@@ -194,12 +200,12 @@ fn icmp4_ping_raw(sock: libc::c_int, addr: std::net::Ipv4Addr, identifier: u16, 
         .map(|m| unsafe { m.assume_init() })
         .collect();
 
-    // macOS SOCK_DGRAM may include IP header
+    // SOCK_RAW always includes the IP header; parse IHL to find ICMP start
     let icmp_start = if data.len() >= 20 && (data[0] >> 4) == 4 {
         let ihl = (data[0] & 0x0F) as usize * 4;
         if ihl >= 20 && data.len() > ihl { ihl } else { 0 }
     } else {
-        0
+        0 // Shouldn't happen with SOCK_RAW, but fallback gracefully
     };
     let data = &data[icmp_start..];
 
@@ -212,6 +218,10 @@ fn icmp4_ping_raw(sock: libc::c_int, addr: std::net::Ipv4Addr, identifier: u16, 
     let reply_id = u16::from_be_bytes([data[4], data[5]]);
     if reply_id != identifier {
         anyhow::bail!("ICMP ID mismatch: expected {}, got {}", identifier, reply_id);
+    }
+    let reply_seq = u16::from_be_bytes([data[6], data[7]]);
+    if reply_seq != seq {
+        anyhow::bail!("ICMP seq mismatch: expected {}, got {}", seq, reply_seq);
     }
 
     Ok(rtt)
@@ -276,15 +286,27 @@ fn icmp6_ping_raw(sock: libc::c_int, addr: std::net::Ipv6Addr, identifier: u16, 
         .map(|m| unsafe { m.assume_init() })
         .collect();
 
+    // SOCK_RAW on IPv6 includes the 40-byte IPv6 header
+    let icmp_start = if data.len() >= 40 {
+        40 // Fixed IPv6 header size
+    } else {
+        0
+    };
+    let data = &data[icmp_start..];
+
     if data.len() < 8 {
-        anyhow::bail!("ICMPv6 reply too short");
+        anyhow::bail!("ICMPv6 reply too short ({} bytes)", data.len());
     }
     if data[0] != 129 {
         anyhow::bail!("Unexpected ICMPv6 type: {}", data[0]);
     }
     let reply_id = u16::from_be_bytes([data[4], data[5]]);
     if reply_id != identifier {
-        anyhow::bail!("ICMPv6 ID mismatch");
+        anyhow::bail!("ICMPv6 ID mismatch: expected {}, got {}", identifier, reply_id);
+    }
+    let reply_seq = u16::from_be_bytes([data[6], data[7]]);
+    if reply_seq != seq {
+        anyhow::bail!("ICMPv6 seq mismatch: expected {}, got {}", seq, reply_seq);
     }
 
     Ok(rtt)
@@ -307,6 +329,9 @@ fn icmp_checksum(data: &[u8]) -> u16 {
     !(sum as u16)
 }
 
+/// Overall timeout for system ping subprocess (4 seconds)
+const PING_SUBPROCESS_TIMEOUT_MS: u64 = 4000;
+
 /// System ping command implementation
 /// Parses ping output to extract actual RTT instead of measuring wall-clock time
 async fn do_ping_system(addr: &str, _params: &ProbeParams) -> anyhow::Result<f64> {
@@ -323,7 +348,17 @@ async fn do_ping_system(addr: &str, _params: &ProbeParams) -> anyhow::Result<f64
     }
     cmd.arg(addr);
 
-    let output = cmd.output()?;
+    // Wrap the entire subprocess in a hard timeout
+    let addr_owned = addr.to_string();
+    let output = tokio::time::timeout(
+        Duration::from_millis(PING_SUBPROCESS_TIMEOUT_MS),
+        tokio::task::spawn_blocking(move || cmd.output()),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("ping subprocess timed out after {}ms for {}", PING_SUBPROCESS_TIMEOUT_MS, addr_owned))?
+    .map_err(|e| anyhow::anyhow!("ping task join error: {}", e))?;
+
+    let output = output?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

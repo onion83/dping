@@ -5,7 +5,7 @@ use serde_json::Value;
 pub fn render_probe_results(
     probe_type: &str,
     host: &str,
-    endpoints: &[String],
+    labels: &[String],
     results: &[Value],
 ) -> anyhow::Result<()> {
     let col_width = 30;
@@ -28,18 +28,18 @@ pub fn render_probe_results(
         })
         .collect();
 
-    // Header row: endpoint names
+    // Header row: endpoint labels (aliases)
     print!("  ");
-    for ep in endpoints {
-        let label = if ep.len() > col_width - 2 {
-            format!("{}..", &ep[..col_width - 4])
+    for label in labels {
+        let display = if label.len() > col_width - 2 {
+            format!("{}..", &label[..col_width - 4])
         } else {
-            ep.clone()
+            label.clone()
         };
-        print!("{:<width$}|", label, width = col_width);
+        print!("{:<width$}|", display, width = col_width);
     }
     println!();
-    println!("  {}", "-".repeat(col_width * endpoints.len()));
+    println!("  {}", "-".repeat(col_width * labels.len()));
 
     // Content rows per probe type
     match probe_type {
@@ -61,15 +61,15 @@ pub fn render_probe_results(
         _ => {
             // Fallback: pretty print JSON
             for (i, result) in results.iter().enumerate() {
-                let endpoint = endpoints.get(i).map(|s| s.as_str()).unwrap_or("unknown");
-                println!("--- {} ---", endpoint);
+                let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
+                println!("--- {} ---", label);
                 let pretty = serde_json::to_string_pretty(result)?;
                 println!("{}", pretty);
             }
         }
     }
 
-    println!("  {}", "-".repeat(col_width * endpoints.len()));
+    println!("  {}", "-".repeat(col_width * labels.len()));
 
     // Status row
     print!("  ");
@@ -371,4 +371,141 @@ pub fn render_speedtest_results(
     println!("{}", "=".repeat(80));
 
     Ok(())
+}
+
+/// Render simple results view
+pub fn render_simple_results(
+    probe_type: &str,
+    host: &str,
+    labels: &[String],
+    results: &[Value],
+) -> anyhow::Result<()> {
+    // For unsupported types, fallback to tui view
+    match probe_type {
+        "ping" | "tcping" | "httping" | "icmp" => {
+            render_simple_ping(probe_type, host, labels, results);
+        }
+        "dns" => {
+            render_simple_dns(host, labels, results);
+        }
+        "sslinfo" => {
+            render_simple_sslinfo(labels, results);
+        }
+        _ => {
+            // Fallback to tui view
+            return render_probe_results(probe_type, host, labels, results);
+        }
+    }
+    Ok(())
+}
+
+/// Render simple ping/tcping/httping results
+fn render_simple_ping(probe_type: &str, host: &str, labels: &[String], results: &[Value]) {
+    // Get mode from first result (ping_mode/tcping_mode live at data level, not data.content)
+    let mode = if let Some(first) = results.first() {
+        let data = first.get("data").cloned().unwrap_or_default();
+        if probe_type == "tcping" {
+            data.get("tcping_mode").and_then(|v| v.as_str()).unwrap_or("full").to_string()
+        } else if probe_type == "ping" {
+            data.get("ping_mode").and_then(|v| v.as_str()).unwrap_or("native").to_string()
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    // Header
+    let header = if mode.is_empty() {
+        format!("--- {} | {} ---", probe_type, host)
+    } else {
+        format!("--- {} | {} ({}) ---", probe_type, host, mode)
+    };
+    println!("{}", header);
+
+    // Results
+    for (i, result) in results.iter().enumerate() {
+        let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
+        let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+
+        if status != 200 {
+            let msg = result.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
+            println!("{} => ERROR / {}", label, msg);
+            continue;
+        }
+
+        let content = result.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
+        let p95 = content.get("p95").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let loss = content.get("loss").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let jitter = content.get("jitter").and_then(|v| v.as_f64()).unwrap_or(-1.0);
+
+        let jitter_str = if jitter < 0.0 {
+            "-1".to_string()
+        } else {
+            format!("{:.2}", jitter)
+        };
+
+        println!("{} => {:.2} ms / {:.2}% / {}", label, p95, loss, jitter_str);
+    }
+}
+
+/// Render simple dns results
+fn render_simple_dns(host: &str, labels: &[String], results: &[Value]) {
+    // Get qtype from first result
+    let qtype = if let Some(first) = results.first() {
+        let content = first.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
+        content.get("type").and_then(|v| v.as_str()).unwrap_or("A").to_uppercase()
+    } else {
+        "A".to_string()
+    };
+
+    println!("--- dns | {} | qtype: {} ---", host, qtype);
+
+    for (i, result) in results.iter().enumerate() {
+        let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
+        let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+
+        if status != 200 {
+            let msg = result.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
+            println!("{} => ERROR / {}", label, msg);
+            continue;
+        }
+
+        let content = result.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
+        let answer = content.get("answer").and_then(|v| v.as_str()).unwrap_or("N/A");
+
+        // Take first line of answer for display
+        let first_line = answer.lines().next().unwrap_or("N/A");
+        println!("{} => {}", label, first_line);
+    }
+}
+
+/// Render simple sslinfo results
+fn render_simple_sslinfo(labels: &[String], results: &[Value]) {
+    println!("--- sslinfo ---");
+
+    for (i, result) in results.iter().enumerate() {
+        let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
+        let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+
+        if status != 200 {
+            let msg = result.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
+            println!("{} => ERROR / {}", label, msg);
+            continue;
+        }
+
+        let content = result.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
+        let issuer = content.get("issuer").and_then(|v| v.as_str()).unwrap_or("N/A");
+        let valid_days = content.get("valid_days").and_then(|v| v.as_i64()).unwrap_or(0);
+
+        // Truncate issuer to 20 chars
+        let issuer_short: String = issuer.chars().take(20).collect();
+        let issuer_display = if issuer.len() > 20 {
+            format!("{}...", issuer_short)
+        } else {
+            issuer_short
+        };
+
+        println!("{} => {}  {} days", label, issuer_display, valid_days);
+    }
 }

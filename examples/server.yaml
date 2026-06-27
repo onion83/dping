@@ -1,0 +1,24 @@
+dping-server:
+  #name: "dping-server-encrypted"
+  #version: "2026.6.25"
+
+  network:
+    bind-ip: []
+    bind-interface: []
+
+  probe:
+    port:
+    - 6666
+    encrypt:
+      algorithm: chacha20
+      key: "dping-secret-key-2026"
+      require-enc: yes #yes | no | follow (default)
+
+  speedtest:
+    port:
+    - 0
+    data: "random"
+    tweak:
+      tcp-recv-buffer: 1048576
+      tcp-send-buffer: 1048576
+      tcp-nodelay: true

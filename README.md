@@ -7,7 +7,7 @@ A high-performance distributed network probing tool written in Rust.
 ```
 ┌──────────────┐     HTTP API (6666)     ┌──────────────────┐
 │  dping-cli   │ ◄──────────────────────► │  dping-server    │
-│  (TUI/CLI)   │                          │  ├─ api-server   │
+│  (TUI/CLI)   │                          │  ├─ probe-server │
 │              │     TCP/UDP (6667)       │  ├─ speedtest    │
 │              │ ◄──────────────────────► │  └─ nattest(占位) │
 └──────────────┘                          └──────────────────┘
@@ -56,7 +56,7 @@ cargo build --release
 ./target/release/dping-server -c server.yaml
 
 # Custom ports
-./target/release/dping-server --api-server-port 6666,16666
+./target/release/dping-server --probe-server-port 6666,16666
 ```
 
 ### Run Probes
@@ -88,7 +88,7 @@ dping-server:
     bind-ip:
       - 0.0.0.0
       - "::"
-  api-server:
+  probe-server:
     port:
       - 6666
       - 16666

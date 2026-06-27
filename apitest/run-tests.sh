@@ -51,7 +51,7 @@ cargo build -p dping-server 2>&1 | tail -5
 
 # Start server
 echo -e "${YELLOW}Starting dping-server on port $PORT...${NC}"
-RUST_LOG=dping=info "$SERVER_BIN" --api-server-port "$PORT" &
+RUST_LOG=dping=info "$SERVER_BIN" --probe-server-port "$PORT" &
 SERVER_PID=$!
 
 # Wait for server to be ready
@@ -131,7 +131,7 @@ Tests ICMP ping functionality:
 - Basic localhost ping
 - External host ping (8.8.8.8)
 - IPv4 inet filter
-- `/api` route support
+- `/probe` route support
 
 ### TCP Ping Probe (`api-tcping.hurl`)
 Tests TCP connection timing:

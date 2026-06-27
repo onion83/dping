@@ -1,8 +1,8 @@
 # dping API 文档
 
-> 最后更新：2026-06-25
+> 最后更新：2026-06-27
 > 版本：2.0.0（API 重构版）
-> CLI 版本：dping-cli 2026.6.25（probe 子命令）
+> CLI 版本：dping-cli 2026.6.27（probe 子命令）
 
 ## 目录
 
@@ -224,7 +224,7 @@ GET /health
 
 ```
 GET /?type=<probe_type>&target=<target>&...
-GET /api?type=<probe_type>&target=<target>&...
+GET /probe?type=<probe_type>&target=<target>&...
 ```
 
 两个路径功能完全相同。
@@ -330,7 +330,25 @@ dping-cli:
       - 127.0.0.1:6668
 ```
 
-**配置优先级**：命令行参数 > 配置文件 > 默认值
+**配置优先级**：命令行参数 > 配置文件 > 环境变量 > 默认值
+
+### 环境变量
+
+服务器和客户端支持通过环境变量自动加载配置文件（当 `-c` 未指定时）：
+
+| 环境变量 | 用途 | 说明 |
+|----------|------|------|
+| `DPING_SERVER_CONF` | 服务器配置文件路径 | 非空且文件存在时自动作为 `-c` 参数 |
+| `DPING_CLI_CONF` | 客户端配置文件路径 | 非空且文件存在时自动作为 `-c` 参数 |
+
+```bash
+# 示例
+export DPING_SERVER_CONF=/etc/dping/server.yaml
+dping-server  # 自动加载配置
+
+export DPING_CLI_CONF=~/.config/dping.yaml
+dping-cli probe  # 自动加载配置
+```
 
 ---
 
@@ -772,16 +790,12 @@ dping-server:
       - "::"
     bind-interface: []
   
-  api-server:
+  probe:
     port:
       - 6666
       - 16666
-    encrypt:
-      always_enc: follow
-      algorithm: ""
-      key: ""
   
-  speedtest-server:
+  speedtest:
     port:
       - 6667
       - 16667

@@ -1,0 +1,179 @@
+use chacha20poly1305::{
+    aead::{Aead, KeyInit, OsRng},
+    AeadCore, ChaCha20Poly1305, Nonce,
+};
+use anyhow::{Context, Result};
+
+/// ChaCha20-Poly1305 AEAD encryption/decryption
+/// 
+/// Data format: [12-byte nonce][encrypted ciphertext][16-byte auth tag]
+/// 
+/// The nonce is randomly generated for each encryption and prepended to the ciphertext.
+/// This allows the receiver to extract the nonce and decrypt.
+pub struct Crypto {
+    cipher: ChaCha20Poly1305,
+}
+
+impl Crypto {
+    /// Create a new Crypto instance with a 32-byte key
+    /// 
+    /// The key should be a pre-shared secret between client and server.
+    /// For simplicity, we derive a 32-byte key from the user-provided key string.
+    pub fn new(key: &str) -> Self {
+        // Derive a 32-byte key from the user-provided key
+        // Use SHA-256-like approach: pad/truncate to 32 bytes
+        let key_bytes = derive_key(key);
+        let cipher = ChaCha20Poly1305::new((&key_bytes).into());
+        Self { cipher }
+    }
+
+    /// Encrypt plaintext, returning nonce + ciphertext + tag
+    /// 
+    /// Output format: [12-byte nonce][ciphertext + 16-byte tag]
+    /// The nonce is prepended so the receiver can extract it.
+    pub fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>> {
+        // Generate random 12-byte nonce
+        let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+        
+        // Encrypt
+        let ciphertext = self.cipher
+            .encrypt(&nonce, plaintext)
+            .map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
+        
+        // Combine nonce + ciphertext
+        let mut result = nonce.to_vec();
+        result.extend_from_slice(&ciphertext);
+        Ok(result)
+    }
+
+    /// Decrypt data that was encrypted with encrypt()
+    /// 
+    /// Expects input format: [12-byte nonce][ciphertext + 16-byte tag]
+    pub fn decrypt(&self, data: &[u8]) -> Result<Vec<u8>> {
+        // Minimum size: 12 (nonce) + 16 (tag) = 28 bytes
+        if data.len() < 28 {
+            return Err(anyhow::anyhow!(
+                "Invalid encrypted data: too short ({} bytes, minimum 28)",
+                data.len()
+            ));
+        }
+
+        // Split nonce and ciphertext
+        let (nonce_bytes, ciphertext) = data.split_at(12);
+        let nonce = Nonce::from_slice(nonce_bytes);
+
+        // Decrypt
+        let plaintext = self.cipher
+            .decrypt(nonce, ciphertext)
+            .map_err(|e| anyhow::anyhow!("Decryption failed: {}", e))?;
+        
+        Ok(plaintext)
+    }
+}
+
+/// Derive a 32-byte key from a user-provided key string
+/// 
+/// Simple approach: if key is shorter than 32 bytes, repeat it;
+/// if longer, truncate. This is not cryptographically ideal but
+/// sufficient for our use case (pre-shared key).
+fn derive_key(key: &str) -> [u8; 32] {
+    let key_bytes = key.as_bytes();
+    let mut result = [0u8; 32];
+    
+    if key_bytes.len() >= 32 {
+        // Truncate to 32 bytes
+        result.copy_from_slice(&key_bytes[..32]);
+    } else {
+        // Repeat key to fill 32 bytes
+        let mut pos = 0;
+        while pos < 32 {
+            let remaining = 32 - pos;
+            let to_copy = remaining.min(key_bytes.len());
+            result[pos..pos + to_copy].copy_from_slice(&key_bytes[..to_copy]);
+            pos += to_copy;
+        }
+    }
+    
+    result
+}
+
+/// Encrypt data and return base64-encoded string
+/// 
+/// This is convenient for HTTP transmission (binary → text)
+pub fn encrypt_to_base64(key: &str, plaintext: &[u8]) -> Result<String> {
+    let crypto = Crypto::new(key);
+    let encrypted = crypto.encrypt(plaintext)?;
+    Ok(base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        &encrypted,
+    ))
+}
+
+/// Decrypt base64-encoded data
+/// 
+/// This is the inverse of encrypt_to_base64
+pub fn decrypt_from_base64(key: &str, encoded: &str) -> Result<Vec<u8>> {
+    let encrypted = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        encoded,
+    )
+    .context("Invalid base64 encoding")?;
+    
+    let crypto = Crypto::new(key);
+    crypto.decrypt(&encrypted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_encrypt_decrypt() {
+        let key = "test-key-123";
+        let plaintext = b"Hello, World!";
+        
+        let crypto = Crypto::new(key);
+        let encrypted = crypto.encrypt(plaintext).unwrap();
+        let decrypted = crypto.decrypt(&encrypted).unwrap();
+        
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_base64_roundtrip() {
+        let key = "my-secret-key";
+        let plaintext = b"Sensitive probe data";
+        
+        let encoded = encrypt_to_base64(key, plaintext).unwrap();
+        let decrypted = decrypt_from_base64(key, &encoded).unwrap();
+        
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_invalid_data() {
+        let key = "test-key";
+        let crypto = Crypto::new(key);
+        
+        // Too short
+        assert!(crypto.decrypt(&[0u8; 10]).is_err());
+        
+        // Invalid nonce/ciphertext
+        assert!(crypto.decrypt(&[0u8; 28]).is_err());
+    }
+
+    #[test]
+    fn test_key_derivation() {
+        // Short key
+        let key1 = derive_key("abc");
+        assert_eq!(key1.len(), 32);
+        
+        // Long key (truncated)
+        let key2 = derive_key("this-is-a-very-long-key-that-should-be-truncated-to-32-bytes");
+        assert_eq!(key2.len(), 32);
+        
+        // Exact 32 bytes
+        let key3 = derive_key("0123456789abcdef0123456789abcdef");
+        assert_eq!(key3.len(), 32);
+    }
+}

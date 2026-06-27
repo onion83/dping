@@ -1,29 +1,24 @@
 use serde_json::Value;
 use std::time::Duration;
 use dping::params::*;
+use dping::crypto;
+use std::collections::HashMap;
+use colored::*;
 
 /// Build query string from probe args with soft tolerance
+/// Only includes parameters relevant to the probe type
 pub fn build_probe_query(args: &crate::ProbeArgs) -> String {
     let mut params = Vec::new();
 
     // 软容错：type 枚举校验
-    let probe_type = clamp_enum(Some(&args.r#type), PROBE_TYPES, "ping");
+    let probe_type = clamp_enum(args.r#type.as_deref(), PROBE_TYPES, "ping");
     params.push(format!("type={}", probe_type));
-    params.push(format!("target={}", args.target));
+    let target = args.target.as_deref().unwrap_or("");
+    params.push(format!("target={}", target));
 
-    // port: u16 already clamped by clap to 1-65535
-    params.push(format!("port={}", args.port));
-
-    // count: clamp to 1-1000
-    let count = args.count.clamp(1, 1000);
-    params.push(format!("count={}", count));
-
-    // interval: clamp to 10-60000
-    let interval = args.interval.clamp(10, 60000);
-    params.push(format!("interval={}", interval));
-
+    // Common params for all types
     // timeout: clamp to 100-300000
-    let timeout = args.timeout.clamp(100, 300000);
+    let timeout = args.timeout.unwrap_or(1000).clamp(100, 300000);
     params.push(format!("timeout={}", timeout));
 
     // inet: 软容错，无效值不传（走自动检测）
@@ -31,70 +26,111 @@ pub fn build_probe_query(args: &crate::ProbeArgs) -> String {
         params.push(format!("inet={}", inet));
     }
 
-    // tcping_mode: 软容错
-    let tcping_mode = clamp_enum(Some(&args.tcping_mode), TCPING_MODES, "full");
-    params.push(format!("tcping_mode={}", tcping_mode));
-
-    // method: 大小写不敏感 + 软容错
-    let method = parse_method(Some(&args.method));
-    params.push(format!("method={}", method));
-
-    if let Some(ref http_domain) = args.http_domain {
-        params.push(format!("http_domain={}", http_domain));
-    }
-
-    // path: 自动补 /
-    let path = parse_path(Some(&args.path));
-    params.push(format!("path={}", path));
-
-    // ua: 软容错
-    let ua = clamp_enum(Some(&args.ua), UA_PRESETS, "chrome");
-    params.push(format!("ua={}", ua));
-
-    if let Some(ssl) = args.ssl {
-        if ssl {
-            params.push("ssl=yes".into());
+    // Type-specific params
+    match probe_type {
+        "ping" | "icmp" => {
+            let count = args.count.unwrap_or(10).clamp(1, 1000);
+            params.push(format!("count={}", count));
+            let interval = args.interval.unwrap_or(500).clamp(10, 60000);
+            params.push(format!("interval={}", interval));
+            let ping_mode = clamp_enum(args.ping_mode.as_deref(), PING_MODES, "native");
+            params.push(format!("ping_mode={}", ping_mode));
         }
-    }
-
-    // qtype: 软容错
-    let qtype = clamp_enum(Some(&args.qtype), DNS_QTYPES, "A");
-    params.push(format!("qtype={}", qtype));
-
-    // dns: 软容错，非合法 IP 不传（回退系统 DNS）
-    if let Some(dns) = parse_dns(args.dns.as_deref()) {
-        params.push(format!("dns={}", dns));
+        "tcping" => {
+            params.push(format!("port={}", args.port.unwrap_or(80).clamp(1, 65535)));
+            let count = args.count.unwrap_or(10).clamp(1, 1000);
+            params.push(format!("count={}", count));
+            let interval = args.interval.unwrap_or(500).clamp(10, 60000);
+            params.push(format!("interval={}", interval));
+            let tcping_mode = clamp_enum(args.tcping_mode.as_deref(), TCPING_MODES, "full");
+            params.push(format!("tcping_mode={}", tcping_mode));
+        }
+        "httping" | "httpcheck" => {
+            params.push(format!("port={}", args.port.unwrap_or(80).clamp(1, 65535)));
+            let count = args.count.unwrap_or(10).clamp(1, 1000);
+            params.push(format!("count={}", count));
+            let interval = args.interval.unwrap_or(500).clamp(10, 60000);
+            params.push(format!("interval={}", interval));
+            let method = parse_method(args.method.as_deref());
+            params.push(format!("method={}", method));
+            if let Some(ref http_domain) = args.http_domain {
+                params.push(format!("http_domain={}", http_domain));
+            }
+            let path = parse_path(args.path.as_deref());
+            params.push(format!("path={}", path));
+            let ua = clamp_enum(args.ua.as_deref(), UA_PRESETS, "chrome");
+            params.push(format!("ua={}", ua));
+            if let Some(ssl) = args.ssl {
+                if ssl {
+                    params.push("ssl=yes".into());
+                }
+            }
+        }
+        "dns" => {
+            let qtype = clamp_enum(args.qtype.as_deref(), DNS_QTYPES, "A");
+            params.push(format!("qtype={}", qtype));
+            if let Some(dns) = parse_dns(args.dns.as_deref()) {
+                params.push(format!("dns={}", dns));
+            }
+            let count = args.count.unwrap_or(10).clamp(1, 1000);
+            params.push(format!("count={}", count));
+            let interval = args.interval.unwrap_or(500).clamp(10, 60000);
+            params.push(format!("interval={}", interval));
+        }
+        "mtr" => {
+            params.push(format!("port={}", args.port.unwrap_or(80).clamp(1, 65535)));
+            let count = args.count.unwrap_or(10).clamp(1, 1000);
+            params.push(format!("count={}", count));
+        }
+        "sslinfo" => {
+            params.push(format!("port={}", args.port.unwrap_or(443).clamp(1, 65535)));
+        }
+        _ => {
+            // Fallback: send all params
+            params.push(format!("port={}", args.port.unwrap_or(80).clamp(1, 65535)));
+            let count = args.count.unwrap_or(10).clamp(1, 1000);
+            params.push(format!("count={}", count));
+            let interval = args.interval.unwrap_or(500).clamp(10, 60000);
+            params.push(format!("interval={}", interval));
+        }
     }
 
     params.join("&")
 }
 
+/// Get client version string
+fn get_client_version() -> String {
+    format!("dping-cli/{}", env!("CARGO_PKG_VERSION"))
+}
+
 /// Run probes against endpoints sequentially
-pub async fn probe_sequential(endpoints: &[String], query: &str) -> anyhow::Result<Vec<Value>> {
+/// 
+/// If enc_key is provided, use encrypted POST requests instead of GET
+pub async fn probe_sequential(endpoints: &[String], query: &str, enc_key: Option<&str>, request_method: &str, debug: bool) -> anyhow::Result<Vec<Value>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
 
     let mut results = Vec::new();
     for endpoint in endpoints {
-        let url = format!("http://{}/api?{}", endpoint, query);
-        match client.get(&url).send().await {
-            Ok(resp) => {
-                match resp.json::<Value>().await {
-                    Ok(v) => results.push(v),
-                    Err(e) => {
-                        results.push(serde_json::json!({
-                            "status": 0,
-                            "message": format!("Parse error: {}", e),
-                            "server": endpoint,
-                        }));
-                    }
-                }
-            }
+        if debug {
+            print_debug_header(endpoint);
+        }
+        
+        let result = if request_method == "POST" {
+            // POST request (may or may not be encrypted)
+            probe_single_post(&client, endpoint, query, enc_key, debug).await
+        } else {
+            // Unencrypted GET request
+            probe_single_get(&client, endpoint, query, debug).await
+        };
+        
+        match result {
+            Ok(v) => results.push(v),
             Err(e) => {
                 results.push(serde_json::json!({
                     "status": 0,
-                    "message": format!("Connection error: {}", e),
+                    "message": format!("Error: {}", e),
                     "server": endpoint,
                 }));
             }
@@ -103,32 +139,120 @@ pub async fn probe_sequential(endpoints: &[String], query: &str) -> anyhow::Resu
     Ok(results)
 }
 
+/// Single unencrypted GET request
+async fn probe_single_get(client: &reqwest::Client, endpoint: &str, query: &str, debug: bool) -> anyhow::Result<Value> {
+    let url = format!("http://{}/probe?{}", endpoint, query);
+    
+    if debug {
+        print_debug_request(endpoint, "GET", &format!("/probe?{}", query), None);
+    }
+    
+    let resp = client.get(&url)
+        .header("User-Agent", get_client_version())
+        .send()
+        .await?;
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = resp.text().await?;
+    
+    if debug {
+        // GET requests are never encrypted
+        print_debug_response(endpoint, status.as_u16(), false, &headers, &body);
+    }
+    
+    let value: Value = serde_json::from_str(&body)?;
+    Ok(value)
+}
+
+/// Single POST request (encrypted or unencrypted)
+async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str, enc_key: Option<&str>, debug: bool) -> anyhow::Result<Value> {
+    // Parse query string into HashMap
+    let params: std::collections::HashMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
+        .into_owned()
+        .collect();
+    
+    let (body_data, is_encrypted) = if let Some(key) = enc_key {
+        // Encrypt params
+        let json = serde_json::to_vec(&params)?;
+        let encrypted = crypto::encrypt_to_base64(key, &json)?;
+        let body = serde_json::json!({ "data": encrypted });
+        (body, true)
+    } else {
+        // Unencrypted JSON
+        (serde_json::json!(params), false)
+    };
+    
+    if debug {
+        let original_params = format!("/probe?{}", query);
+        let encoded_params = serde_json::to_string_pretty(&params)?;
+        print_debug_request(endpoint, "POST", &original_params, Some(&encoded_params));
+    }
+    
+    // Build request
+    let mut req_builder = client.post(format!("http://{}/probe", endpoint))
+        .header("User-Agent", get_client_version())
+        .header("Content-Type", "application/json");
+    
+    if is_encrypted {
+        req_builder = req_builder.header("X-Enc", "chacha20");
+    }
+    
+    let resp = req_builder.json(&body_data).send().await?;
+    
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = resp.text().await?;
+    
+    if debug {
+        // Use the is_encrypted flag from request building, not response headers
+        print_debug_response(endpoint, status.as_u16(), is_encrypted, &headers, &body);
+    }
+    
+    let value: Value = serde_json::from_str(&body)?;
+    Ok(value)
+}
+
 /// Run probes against endpoints in parallel
-pub async fn probe_parallel(endpoints: &[String], query: &str) -> anyhow::Result<Vec<Value>> {
+/// 
+/// If enc_key is provided, use encrypted POST requests instead of GET
+pub async fn probe_parallel(endpoints: &[String], query: &str, enc_key: Option<&str>, request_method: &str, debug: bool) -> anyhow::Result<Vec<Value>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
 
     let mut handles = Vec::new();
     for endpoint in endpoints {
-        let url = format!("http://{}/api?{}", endpoint, query);
         let client = client.clone();
         let endpoint = endpoint.clone();
+        let query = query.to_string();
+        let enc_key = enc_key.map(|k| k.to_string());
+        let request_method = request_method.to_string();
+        
         handles.push(tokio::spawn(async move {
-            match client.get(&url).send().await {
-                Ok(resp) => match resp.json::<Value>().await {
+            if debug {
+                print_debug_header(&endpoint);
+            }
+            
+            if request_method == "POST" {
+                // POST request (may or may not be encrypted)
+                match probe_single_post(&client, &endpoint, &query, enc_key.as_deref(), debug).await {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({
                         "status": 0,
-                        "message": format!("Parse error: {}", e),
+                        "message": format!("Error: {}", e),
                         "server": endpoint,
                     }),
-                },
-                Err(e) => serde_json::json!({
-                    "status": 0,
-                    "message": format!("Connection error: {}", e),
-                    "server": endpoint,
-                }),
+                }
+            } else {
+                // Unencrypted GET request
+                match probe_single_get(&client, &endpoint, &query, debug).await {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({
+                        "status": 0,
+                        "message": format!("Error: {}", e),
+                        "server": endpoint,
+                    }),
+                }
             }
         }));
     }
@@ -397,4 +521,96 @@ async fn run_udp_speedtest_single(
         upload_mbps: 0.0,
         latency_ms: 0.0,
     })
+}
+
+// ====== Debug Output with Colored Formatting ======
+
+/// Print debug header for endpoint
+fn print_debug_header(endpoint: &str) {
+    println!();
+    println!("{}", format!("--- Endpoint: {} ---", endpoint).bright_yellow());
+    println!();
+}
+
+/// Pretty-print JSON string with syntax highlighting
+fn print_json_highlighted(json_str: &str) {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(json_str) {
+        if let Ok(pretty) = serde_json::to_string_pretty(&value) {
+            for line in pretty.lines() {
+                // Simple JSON syntax highlighting
+                let trimmed = line.trim_start();
+                if trimmed.starts_with('"') && trimmed.contains("\":") {
+                    // Key line
+                    if let Some(colon_pos) = trimmed.find("\":") {
+                        let key_part = &trimmed[..colon_pos + 1];
+                        let rest = &trimmed[colon_pos + 1..];
+                        print!("{}{}", "  ".repeat(line.len() - trimmed.len()), key_part.bright_cyan());
+                        println!("{}", rest);
+                    } else {
+                        println!("{}", line);
+                    }
+                } else if trimmed.starts_with('"') {
+                    // String value
+                    println!("{}", line.green());
+                } else if trimmed.starts_with(|c: char| c.is_ascii_digit()) || trimmed.starts_with('-') {
+                    // Number value
+                    println!("{}", line.yellow());
+                } else if trimmed == "true" || trimmed == "false" || trimmed == "null" {
+                    // Boolean/null value
+                    println!("{}", line.magenta());
+                } else {
+                    println!("{}", line);
+                }
+            }
+            return;
+        }
+    }
+    // Fallback: print as-is
+    println!("{}", json_str);
+}
+
+/// Print debug request information
+fn print_debug_request(endpoint: &str, method: &str, original_params: &str, encoded_params: Option<&str>) {
+    println!("{}", "REQUEST:".bright_yellow());
+    println!("{}", "-------------".bright_yellow());
+    println!("{}  {}", "Endpoint:".white().underline(), endpoint.bright_white());
+    println!("{}  {}", "Method:".white().underline(), method.bright_white());
+    println!("{}  {}", "Raw params:".white().underline(), original_params.bright_white());
+    
+    if let Some(encoded) = encoded_params {
+        println!("{}:", "Encoded params".white().underline());
+        print_json_highlighted(encoded);
+    }
+    println!();
+}
+
+/// Print debug response information
+fn print_debug_response(endpoint: &str, status_code: u16, is_encrypted: bool, headers: &reqwest::header::HeaderMap, body: &str) {
+    println!("{}", "RESPONSE:".bright_yellow());
+    println!("{}", "-------------".bright_yellow());
+    println!("{}  {}", "Endpoint:".white().underline(), endpoint.bright_white());
+    println!("{}  {}", "Status code:".white().underline(), 
+        if status_code == 200 { status_code.to_string().green() } else { status_code.to_string().red() });
+    println!("{}  {}", "Encrypted:".white().underline(), 
+        if is_encrypted { "YES".green() } else { "NO".yellow() });
+    
+    // Print headers
+    println!("{}:", "Headers".white().underline());
+    let headers_json: HashMap<String, String> = headers.iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+        .collect();
+    if let Ok(json) = serde_json::to_string_pretty(&headers_json) {
+        print_json_highlighted(&json);
+    }
+    
+    // Print body
+    println!("{}:", "Body".white().underline());
+    if let Ok(value) = serde_json::from_str::<Value>(body) {
+        if let Ok(json) = serde_json::to_string_pretty(&value) {
+            print_json_highlighted(&json);
+        }
+    } else {
+        println!("{}", body);
+    }
+    println!();
 }

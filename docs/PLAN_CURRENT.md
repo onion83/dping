@@ -7,6 +7,48 @@
 
 ## 更新日志
 
+### 2026-06-27 (续2)
+- **Linux 原生 ICMP 修复**：`SOCK_DGRAM` → `SOCK_RAW`，修复 Linux 内核覆盖 ICMP identifier 导致 100% 丢包
+- **IPv6 双栈绑定修复**：新增 `is_ipv6_supported()` 探测，避免 `0.0.0.0` + `[::]` 端口冲突
+- **安全加固**：探测端点 `/api` → `/probe`，未注册路径返回 403 Forbidden
+- **配置字段重命名**：`probe-server` → `probe`，`speedtest-server` → `speedtest`
+- **环境变量自动加载**：`DPING_SERVER_CONF`/`DPING_CLI_CONF` 非空且文件存在时自动读取
+- **子进程超时保护**：ping 4 秒、mtr 10 秒硬超时，防止外部命令挂起
+- **Speedtest 端口 0 禁用**：端口配置为 0 时跳过，全部为 0 则禁用 speedtest 服务
+- **Simple 视图修复**：TUI `render_simple_ping` 读取 `data.ping_mode` 而非 `data.content.ping_mode`
+
+### 2026-06-27 (续)
+- 修复 dping-cli 配置文件读取：配置文件中的 `type`、`sequence`、`target` 等参数现在能正确覆盖默认值
+- `ProbeClientConfig` 添加 16 个可配置字段（target, count, interval, timeout, port, view 等）
+- CLI `ProbeArgs` 改为 `Option<T>`，实现 CLI > config > default 优先级
+- `Config` enum Box 化，修复 clippy `large_enum_variant` 警告
+- endpoint 端口自动补全：缺少端口时自动添加 `:6666`
+- **endpoint 别名支持**：格式 `地址|[别名]`，TUI 结果视图显示别名
+- **视图模式**：`--view` 参数支持 `simple`（默认）和 `tui` 两种模式
+  - simple: 简洁单行显示 `LABEL => P95 / 丢包率 / 抖动`
+  - tui: 原有横向表格视图
+
+### 2026-06-27
+- 修复加密测试：移除 JSON body 中的行内注释（Hurl 中 `#` 被当作注释）
+- 添加 X-Enc 头验证：不支持的加密算法返回 400 错误
+- 简化 MTR 测试：适配非 root 环境（MTR 需要 root 权限）
+- 修复 health 端点断言：`$.server` 返回主机名
+- 所有 API 测试通过（9 个测试文件）
+
+### 2026-06-26
+- 实现 ChaCha20-Poly1305 加密通信功能
+- 新增 `src/crypto.rs` 模块：加密/解密核心实现
+- 新增 `EncryptConfig` 配置：支持服务器端加密配置
+- 简化加密配置：移除 `enabled` 字段，改为 `EncryptMode` 枚举（`yes`/`no`/`follow`）
+- 服务器端 `/api` 端点支持 POST + 加密请求
+- 客户端新增 `--enc` 参数支持加密发送
+- 客户端新增 `--debug` 参数：打印请求/响应详细信息（支持多 endpoint）
+- 修复服务器配置文件解析：支持 `dping-server:` 包装格式
+- 完全向后兼容：现有 GET 请求不受影响
+- 新增加密通信测试用例和文档
+- 将 `api-server` 重命名为 `probe-server` 以保持语义一致
+- 更新所有相关配置、文档和命令行参数
+
 ### 2026-06-25 (续2)
 - dping-cli 重构：`api` 命令重命名为 `probe`
 - `build_api_query()` → `build_probe_query()`，CLI 端也应用软容错
@@ -69,7 +111,7 @@
 
 # 核心架构：
 - `c/s 架构`，客户端发送请求，服务端返回结果、测速负载数据,客户端汇总展示结果
-- `api-server` 采用标准 http 协议进行通讯，可选简单加密
+- `probe-server` 采用标准 http 协议进行通讯，可选简单加密
 - `speedtest-server` 采用普通的 tcp/udp 连接,支持多线程连接
 - `nattest-server` 客户端 nat 类型测试（`暂不实现`），可以先文件/类名占位
 - 服务端程序名：`dping-server`，客户端程序名: `dping-cli`，客户端和服务器端源代码都在同一个项目`dping`内
@@ -78,16 +120,16 @@
 
 ### 设计要点：
 * 需要同时支持 ipv4/v6, 支持绑定多个 IP、多个网络接口（--network-bind-ip 192.168.11.100 --network-bind-interface eth0,eth1），要求源进源出
-* 新建一个 http server (api-server)、默认端口为 `6666`  (--api-server-port 6666,16666)
+* 新建一个 http server (probe-server)、默认端口为 `6666`  (--probe-server-port 6666,16666)
 * 新建一个 tcp/udp server (speedtest-server) 监听 `6667` 管理端口 (--speedtest-server-port 6667,16667)
 * 其它关键实现需要参考 yaml 格式的 `服务器参数配置` 定义，配置文件为非必选，可以通过 (-c server.yaml) 的路径传入，
 * 服务器端、客户端均需要设计为`工厂模式`，核心参数可由配置文件、命令行参数所覆盖，优先级为: `命令行参数 > 配置文件 > 默认值`
-* 客户端请求为 GET，api-server 返回 json 格式，通用部分参考 json 格式的 `服务端 API 通用响应部分` 定义：
+* 客户端请求为 GET，probe-server 返回 json 格式，通用部分参考 json 格式的 `服务端 API 通用响应部分` 定义：
 
 ```yaml
 ### 服务器参数配置 ###
 dping-server:
-  name: dping-server  # 默认，服务器名称, 可在 api-server 的 Response Header `Server` 字段输出，例如 `Server: dping-server/2026.06.22`
+  name: dping-server  # 默认，服务器名称, 可在 probe-server 的 Response Header `Server` 字段输出，例如 `Server: dping-server/2026.06.22`
   version: 2026.06.22 # 默认，服务器版本，同上
   network:            # 网络配置
     bind-ip:          # 可选，绑定 ip  (可多个，源进源出，默认不设置）
@@ -99,16 +141,13 @@ dping-server:
     bind-interface:   # 可选，绑定网络接口 (可多个，源进源出、默认不设置）
       - eth1
       - eth2
-  api-server:         # api-server
+  probe:              # probe-server（原 probe-server）
      port:            # 可选，绑定端口 (可多个，默认 6666）
       - 6666
       - 16666
-      encrypt:         # 可选，加密配置
-        always_enc: follow   # 默认，follow: 跟随客户端参数 `?enc=1`，yes: 强制加密，no: 始终不加密  
-        algorithm: chacha20 # 加密算法, 占位，支持 chacha20
         key: 2333666  # 加密密钥，和客户端必须一致
-  speedtest-server:   # speedtest-server
-      port:          # 测速服务器端口, 可选，绑定端口 (可多个，默认 6667）
+  speedtest:          # speedtest-server（原 speedtest-server）
+      port:          # 测速服务器端口, 可选，绑定端口 (可多个，默认 6667），0 表示禁用
        - 6667           
        - 16667
       data: zero                 # 下行数据类型, 支持 "zero" 和 "random", 默认 "random"
@@ -272,7 +311,7 @@ dping-server:
 ```yaml
 ### 客户端参数配置 ###
 dping-cli:
-  api:       # 测试项 (默认值）
+  probe:     # 测试项 (默认值，原 api）
     endpoint:  # 默认端点列表
       - 127.0.0.1:6666
       - 192.168.11.102

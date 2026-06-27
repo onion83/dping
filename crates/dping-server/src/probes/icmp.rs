@@ -85,7 +85,8 @@ fn ipv4_checksum(data: &[u8]) -> u16 {
 
 /// Send one ICMPv4 echo and wait for echo reply. Returns RTT in ms.
 fn icmp4_ping(addr: Ipv4Addr, identifier: u16, seq: u16, timeout: Duration) -> Result<f64, String> {
-    let sock = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, libc::IPPROTO_ICMP) };
+    // Use SOCK_RAW so the kernel does NOT override our ICMP identifier
+    let sock = unsafe { libc::socket(libc::AF_INET, libc::SOCK_RAW, libc::IPPROTO_ICMP) };
     if sock < 0 {
         return Err(format!("socket() failed: {}", std::io::Error::last_os_error()));
     }
@@ -191,7 +192,8 @@ fn icmp4_ping(addr: Ipv4Addr, identifier: u16, seq: u16, timeout: Duration) -> R
 
 /// Send one ICMPv6 echo and wait for echo reply. Returns RTT in ms.
 fn icmp6_ping(addr: Ipv6Addr, identifier: u16, seq: u16, timeout: Duration) -> Result<f64, String> {
-    let sock = unsafe { libc::socket(libc::AF_INET6, libc::SOCK_DGRAM, libc::IPPROTO_ICMPV6) };
+    // Use SOCK_RAW so the kernel does NOT override our ICMP identifier
+    let sock = unsafe { libc::socket(libc::AF_INET6, libc::SOCK_RAW, libc::IPPROTO_ICMPV6) };
     if sock < 0 {
         return Err(format!("socket(IPV6) failed: {}", std::io::Error::last_os_error()));
     }

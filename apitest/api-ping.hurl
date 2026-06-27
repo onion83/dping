@@ -81,8 +81,8 @@ jsonpath "$.status" == 200
 jsonpath "$.data.type" == "ping"
 jsonpath "$.data.ping_mode" == "os"
 
-# Test 7: Ping via /api route
-GET http://localhost:6666/api?type=ping&target=2400:3200::1&count=10&timeout=1000
+# Test 7: Ping via /probe route
+GET http://localhost:6666/probe?type=ping&target=2400:3200::1&count=10&timeout=1000
 HTTP 200
 
 [Asserts]
