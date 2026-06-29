@@ -1,0 +1,47 @@
+dping-cli:
+  probe:
+    endpoint:
+    - "192.168.11.41|home,wz,cmc,ipv4,ipv6|梧州-移动"
+    - "192.168.11.42|home,wz,ctc,ipv4,ipv6|梧州-电信"
+    - "192.168.11.43|home,wz,cuc,ipv4,ipv6|梧州-联通"
+    - "v6.cmc.family.ning.zone|home,wz,cmc,ipv4,ipv6|梧州-移动 2"
+    - "192.168.66.203|office,sz,ctc,ipv4|深圳-电信 1"
+    - "192.168.66.205|office,sz,ctc,ipv4|深圳-电信 2"
+    - "122.8.150.177|idc,th,ctc,ipv4|泰国-华为云 1"
+    - "159.138.238.20|idc,th,ctc,ipv4|泰国-华为云 2"
+    - "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
+    - "sg6.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡6-bytevirt"
+    - "jp3.ning.zone|idc,jp,ctc,ipv4,ipv6日本3-bytevirt"
+    - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
+    #target: https://www.baidu.com
+    type: ping
+    ping-mode: native
+    count: 5
+    sequence: parallel
+    request-method: POST
+    view: simple
+    encrypt:
+      key: dping-secret-key-2026
+      require-enc: yes
+
+    httpload-preset:
+      cn:
+      #国内
+      - https://issuecdn.baidupcs.com/issue/netdisk/apk/BaiduNetdiskSetup_wap_share.apk
+      - https://wwwstatic.vivo.com.cn/vivoportal/files/resource/funtouch/1651200648928/images/os2-jude-video.mp4
+      cb:
+      #海外
+      - https://cachefly.cachefly.net/100mb.test
+      - https://speed.cloudflare.com/__down?bytes=1000000
+      sg:
+      - https://sgp-ping.vultr.com/vultr.com.100MB.bin
+      jp:
+      - https://hnd-jp-ping.vultr.com/vultr.com.100MB.bin
+      - https://osk-jp-ping.vultr.com/vultr.com.1000MB.bin
+      kr:
+      - https://sel-kor-ping.vultr.com/vultr.com.100MB.bin
+      us:
+      - https://lax-ca-us-ping.vultr.com/vultr.com.100MB.bin
+      - https://sjo-ca-us-ping.vultr.com/vultr.com.100MB.bin
+      - https://nj-us-ping.vultr.com/vultr.com.100MB.bin
+      - https://fl-us-ping.vultr.com/vultr.com.100MB.bin

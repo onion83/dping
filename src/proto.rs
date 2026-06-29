@@ -75,6 +75,18 @@ pub struct SslinfoContent {
     pub valid_days: i64,
 }
 
+/// Content for httpload (download/upload) results
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HttploadContent {
+    pub load_type: String,       // "download" or "upload"
+    pub coroutine: u32,          // number of concurrent connections
+    pub duration_ms: u64,        // actual test duration in ms
+    pub total_bytes: u64,        // total bytes transferred
+    pub avg_mbps: f64,           // average speed in Mbps
+    pub p95_mbps: f64,           // P95 speed in Mbps (per-second throughput samples)
+    pub p99_mbps: f64,           // P99 speed in Mbps
+}
+
 /// Enum wrapping all possible probe content types
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -84,12 +96,14 @@ pub enum ProbeContent {
     Dns(DnsContent),
     Mtr(MtrContent),
     Sslinfo(SslinfoContent),
+    Httpload(HttploadContent),
 }
 
 /// Server information
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerInfo {
     pub hostname: String,
+    pub version: String,
     pub wan_ipv4: String,
     pub wan_ipv6: String,
     pub lan_ipv4: String,
@@ -111,10 +125,10 @@ pub const API_VERSION: u32 = 2;
 pub struct ApiResponse {
     pub status: u16,
     pub message: String,
-    pub server: ServerInfo,
-    pub client: ClientInfo,
     pub version: u32,
     pub timestamp: i64,
+    pub server: ServerInfo,
+    pub client: ClientInfo,
     pub data: ApiData,
 }
 
@@ -129,5 +143,6 @@ pub struct ApiData {
     pub ping_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tcping_mode: Option<String>,
-    pub content: ProbeContent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<ProbeContent>,
 }

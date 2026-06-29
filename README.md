@@ -8,8 +8,8 @@ A high-performance distributed network probing tool written in Rust.
 ┌──────────────┐     HTTP API (6666)     ┌──────────────────┐
 │  dping-cli   │ ◄──────────────────────► │  dping-server    │
 │  (TUI/CLI)   │                          │  ├─ probe-server │
-│              │     TCP/UDP (6667)       │  ├─ speedtest    │
-│              │ ◄──────────────────────► │  └─ nattest(占位) │
+│              │     TCP/UDP (6667)       │  └─ speedtest    │
+│              │ ◄──────────────────────► │                  │
 └──────────────┘                          └──────────────────┘
 ```
 
@@ -18,7 +18,8 @@ A high-performance distributed network probing tool written in Rust.
 ### Probe Types (8 total)
 | Type | Description | Implementation |
 |------|-------------|---------------|
-| ping | ICMP ping | System ping command |
+| ping | ICMP ping | System ping command or native ICMP (surge-ping) |
+| icmp | Native ICMP (ping alias) | surge-ping library (requires root) |
 | tcping | TCP ping | Connect timing (SYN/full) |
 | httping | HTTP ping | reqwest first-byte timing |
 | httpcheck | HTTP check | Status, headers, body |
@@ -56,22 +57,22 @@ cargo build --release
 ./target/release/dping-server -c server.yaml
 
 # Custom ports
-./target/release/dping-server --probe-server-port 6666,16666
+./target/release/dping-server --probe-port 6666,16666
 ```
 
 ### Run Probes
 ```bash
 # Ping
-./target/release/dping-cli api --endpoint 127.0.0.1:6666 --type ping --host 127.0.0.1 --count 3
+./target/release/dping-cli probe --endpoint 127.0.0.1:6666 --type ping --target 127.0.0.1 --count 3
 
 # DNS lookup
-./target/release/dping-cli api --endpoint 127.0.0.1:6666 --type dns --host google.com --domain google.com --qtype A
+./target/release/dping-cli probe --endpoint 127.0.0.1:6666 --type dns --target google.com --qtype A
 
 # HTTP check
-./target/release/dping-cli api --endpoint 127.0.0.1:6666 --type httpcheck --host https://example.com --url https://example.com
+./target/release/dping-cli probe --endpoint 127.0.0.1:6666 --type httpcheck --target https://example.com
 
 # Multi-endpoint parallel
-./target/release/dping-cli api --endpoint 192.168.1.1:6666,10.0.0.1:6666 --type ping --host 8.8.8.8 --sequence parallel
+./target/release/dping-cli probe --endpoint 192.168.1.1:6666,10.0.0.1:6666 --type ping --target 8.8.8.8 --sequence parallel
 
 # Speedtest
 ./target/release/dping-cli speedtest --endpoint 127.0.0.1:6667 --mode tcp --bidir dl
@@ -88,11 +89,11 @@ dping-server:
     bind-ip:
       - 0.0.0.0
       - "::"
-  probe-server:
+  probe:
     port:
       - 6666
       - 16666
-  speedtest-server:
+  speedtest:
     port:
       - 6667
     data: random
@@ -115,7 +116,7 @@ dping/
 │   ├── dping-server/   # Server binary
 │   │   └── src/
 │   │       ├── main.rs
-│   │       ├── probes/ # 7 probe implementations
+│   │       ├── probes/ # 7 probe implementations (ping, tcping, httping, httpcheck, dns, mtr, sslinfo)
 │   │       └── speedtest/
 │   └── dping-cli/      # Client binary
 │       └── src/

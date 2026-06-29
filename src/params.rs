@@ -7,7 +7,7 @@ pub fn clamp_enum<'a>(value: Option<&'a str>, allowed: &[&str], default: &'a str
 }
 
 /// 已知 probe 类型
-pub const PROBE_TYPES: &[&str] = &["ping","icmp","tcping","httping","httpcheck","dns","mtr","sslinfo"];
+pub const PROBE_TYPES: &[&str] = &["ping","icmp","tcping","httping","httpcheck","dns","mtr","sslinfo","httpload"];
 
 /// tcping_mode 枚举
 pub const TCPING_MODES: &[&str] = &["syn","full"];
@@ -23,6 +23,9 @@ pub const UA_PRESETS: &[&str] = &["chrome","safari","ie"];
 
 /// DNS 记录类型
 pub const DNS_QTYPES: &[&str] = &["A","AAAA","CNAME","MX","TXT","NS","SOA","SRV","PTR","CAA","HTTPS","SVCB","ANY"];
+
+/// load_type 枚举 (httpload)
+pub const LOAD_TYPES: &[&str] = &["download","upload"];
 
 /// inet 参数解析，无效值返回 None（走自动检测）
 pub fn parse_inet(value: Option<&str>) -> Option<String> {

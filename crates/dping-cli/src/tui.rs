@@ -1,5 +1,17 @@
 use crate::client::SpeedtestResult;
+use colored::Colorize;
 use serde_json::Value;
+
+/// 按字符数截断字符串，避免字节切片在多字节 UTF-8 字符上 panic。
+/// 超出 max_chars 时追加 ".."。
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() > max_chars {
+        format!("{}..", chars[..max_chars].iter().collect::<String>())
+    } else {
+        s.to_string()
+    }
+}
 
 /// Render probe results as a horizontal comparison table
 pub fn render_probe_results(
@@ -11,9 +23,9 @@ pub fn render_probe_results(
     let col_width = 30;
 
     println!();
-    println!("{}", "=".repeat(80));
-    println!("  Action: probe   Type: {}   Host: {}", probe_type, host);
-    println!("{}", "=".repeat(80));
+    println!("{}", "=".repeat(80).bright_cyan());
+    println!("{}", format!("  Action: probe   Type: {}   Host: {}", probe_type, host).bright_cyan());
+    println!("{}", "=".repeat(80).bright_cyan());
 
     // Determine status for each endpoint
     let statuses: Vec<&str> = results
@@ -31,11 +43,7 @@ pub fn render_probe_results(
     // Header row: endpoint labels (aliases)
     print!("  ");
     for label in labels {
-        let display = if label.len() > col_width - 2 {
-            format!("{}..", &label[..col_width - 4])
-        } else {
-            label.clone()
-        };
+        let display = truncate_chars(label, col_width - 4);
         print!("{:<width$}|", display, width = col_width);
     }
     println!();
@@ -133,11 +141,7 @@ fn render_httpcheck_table(results: &[Value], col_width: usize) {
             .and_then(|d| d.get("target_ip"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let cell = if target_ip.len() > col_width - 2 {
-            format!("{}..", &target_ip[..col_width - 4])
-        } else {
-            target_ip.to_string()
-        };
+        let cell = truncate_chars(target_ip, col_width - 4);
         print!("{:<width$}|", cell, width = col_width);
     }
     println!("  target-ip");
@@ -197,13 +201,7 @@ fn render_dns_table(results: &[Value], col_width: usize) {
                 .unwrap_or_default();
             let answer = content.get("answer").and_then(|v| v.as_str()).unwrap_or("");
             let lines: Vec<&str> = answer.lines().collect();
-            let cell = lines.get(line_idx).map(|s| {
-                if s.len() > col_width - 2 {
-                    format!("{}..", &s[..col_width - 4])
-                } else {
-                    s.to_string()
-                }
-            }).unwrap_or_default();
+            let cell = lines.get(line_idx).map(|s| truncate_chars(s, col_width - 4)).unwrap_or_default();
             if !cell.is_empty() {
                 has_data = true;
             }
@@ -231,12 +229,7 @@ fn render_mtr_table(results: &[Value], col_width: usize) {
                     let host = first_hub.get("host").and_then(|v| v.as_str()).unwrap_or("");
                     let avg = first_hub.get("Avg").and_then(|v| v.as_f64()).unwrap_or(0.0);
                     print!("  ");
-                    let cell = format!("{} ({:.1}ms)", host, avg);
-                    let cell = if cell.len() > col_width - 2 {
-                        format!("{}..", &cell[..col_width - 4])
-                    } else {
-                        cell
-                    };
+                    let cell = truncate_chars(&format!("{} ({:.1}ms)", host, avg), col_width - 4);
                     print!("{:<width$}|", cell, width = col_width);
                     println!("  first hop");
                     break;
@@ -285,11 +278,7 @@ fn render_sslinfo_table(results: &[Value], col_width: usize) {
                 .cloned()
                 .unwrap_or_default();
             let val = content.get(key).and_then(|v| v.as_str()).unwrap_or("");
-            let cell = if val.len() > col_width - 2 {
-                format!("{}..", &val[..col_width - 4])
-            } else {
-                val.to_string()
-            };
+            let cell = truncate_chars(val, col_width - 4);
             print!("{:<width$}|", cell, width = col_width);
         }
         println!("  {}", label);
@@ -317,11 +306,7 @@ fn render_sslinfo_table(results: &[Value], col_width: usize) {
             .cloned()
             .unwrap_or_default();
         let val = content.get("domains").and_then(|v| v.as_str()).unwrap_or("");
-        let cell = if val.len() > col_width - 2 {
-            format!("{}..", &val[..col_width - 4])
-        } else {
-            val.to_string()
-        };
+        let cell = truncate_chars(val, col_width - 4);
         print!("{:<width$}|", cell, width = col_width);
     }
     println!("  domains");
@@ -335,18 +320,14 @@ pub fn render_speedtest_results(
     let col_width = 30;
 
     println!();
-    println!("{}", "=".repeat(80));
-    println!("  Action: dping   Type: speedtest");
-    println!("{}", "=".repeat(80));
+    println!("{}", "=".repeat(80).bright_cyan());
+    println!("{}", "  Action: dping   Type: speedtest".bright_cyan());
+    println!("{}", "=".repeat(80).bright_cyan());
 
     // Header
     print!("  ");
     for ep in endpoints {
-        let label = if ep.len() > col_width - 2 {
-            format!("{}..", &ep[..col_width - 4])
-        } else {
-            ep.clone()
-        };
+        let label = truncate_chars(ep, col_width - 4);
         print!("{:<width$}|", label, width = col_width);
     }
     println!();
@@ -385,6 +366,9 @@ pub fn render_simple_results(
         "ping" | "tcping" | "httping" | "icmp" => {
             render_simple_ping(probe_type, host, labels, results);
         }
+        "httpload" => {
+            render_simple_httpload(host, labels, results);
+        }
         "dns" => {
             render_simple_dns(host, labels, results);
         }
@@ -399,9 +383,9 @@ pub fn render_simple_results(
     Ok(())
 }
 
-/// Render simple ping/tcping/httping results
+/// Render simple ping/tcping/httping results as a colored table
 fn render_simple_ping(probe_type: &str, host: &str, labels: &[String], results: &[Value]) {
-    // Get mode from first result (ping_mode/tcping_mode live at data level, not data.content)
+    // Get mode from first result
     let mode = if let Some(first) = results.first() {
         let data = first.get("data").cloned().unwrap_or_default();
         if probe_type == "tcping" {
@@ -415,23 +399,22 @@ fn render_simple_ping(probe_type: &str, host: &str, labels: &[String], results: 
         String::new()
     };
 
-    // Header
+    // Header in cyan
     let header = if mode.is_empty() {
         format!("--- {} | {} ---", probe_type, host)
     } else {
         format!("--- {} | {} ({}) ---", probe_type, host, mode)
     };
-    println!("{}", header);
+    println!("{}", header.bright_cyan());
 
-    // Results
-    for (i, result) in results.iter().enumerate() {
+    // Collect entries: (label, p95, loss, jitter, status, msg)
+    let mut entries: Vec<(&str, f64, f64, f64, u64, &str)> = results.iter().enumerate().map(|(i, result)| {
         let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
         let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+        let msg = result.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
 
         if status != 200 {
-            let msg = result.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
-            println!("{} => ERROR / {}", label, msg);
-            continue;
+            return (label, 0.0, 0.0, -1.0, status, msg);
         }
 
         let content = result.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
@@ -439,14 +422,306 @@ fn render_simple_ping(probe_type: &str, host: &str, labels: &[String], results: 
         let loss = content.get("loss").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let jitter = content.get("jitter").and_then(|v| v.as_f64()).unwrap_or(-1.0);
 
-        let jitter_str = if jitter < 0.0 {
-            "-1".to_string()
+        (label, p95, loss, jitter, status, msg)
+    }).collect();
+
+    // Sort by P95 descending (worst first)
+    entries.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Build display strings for each cell (plain text, no color codes yet)
+    struct Row {
+        label: String,
+        rtt: String,
+        loss: String,
+        jitter: String,
+        is_error: bool,
+        msg: String,
+    }
+
+    let rows: Vec<Row> = entries.iter().map(|(label, p95, loss, jitter, status, msg)| {
+        if *status != 200 {
+            Row {
+                label: label.to_string(),
+                rtt: String::new(),
+                loss: String::new(),
+                jitter: String::new(),
+                is_error: true,
+                msg: msg.to_string(),
+            }
         } else {
-            format!("{:.2}", jitter)
+            Row {
+                label: label.to_string(),
+                rtt: format!("{:.2}ms", p95),
+                loss: format!("{:.2}%", loss),
+                jitter: if *jitter < 0.0 { "-1".to_string() } else { format!("{:.2}", jitter) },
+                is_error: false,
+                msg: String::new(),
+            }
+        }
+    }).collect();
+
+    // Label column width: max of all label display widths (not median), min 10
+    let label_w = rows.iter()
+        .map(|r| display_width(&r.label))
+        .chain(std::iter::once(display_width("label")))
+        .max()
+        .unwrap_or(10)
+        .max(10);
+
+    // Other column widths: only from non-error rows + header
+    let rtt_w = rows.iter()
+        .filter(|r| !r.is_error)
+        .map(|r| display_width(&r.rtt))
+        .chain(std::iter::once(display_width("RTT")))
+        .max().unwrap_or(3).max(6);
+    let loss_w = rows.iter()
+        .filter(|r| !r.is_error)
+        .map(|r| display_width(&r.loss))
+        .chain(std::iter::once(display_width("丢包率")))
+        .max().unwrap_or(6).max(6);
+    let jit_w = rows.iter()
+        .filter(|r| !r.is_error)
+        .map(|r| display_width(&r.jitter))
+        .chain(std::iter::once(display_width("抖动")))
+        .max().unwrap_or(2).max(4);
+
+    // Separator
+    let total_w = label_w + rtt_w + loss_w + jit_w + 9; // 9 = " | " * 3
+    let sep = "─".repeat(total_w);
+    println!("{}", sep.bright_cyan());
+
+    // Header row (centered)
+    println!(
+        "{} | {} | {} | {}",
+        pad_str("label", label_w, Align::Left),
+        pad_str("RTT", rtt_w, Align::Center),
+        pad_str("丢包率", loss_w, Align::Center),
+        pad_str("抖动", jit_w, Align::Center),
+    );
+    println!("{}", sep.bright_cyan());
+
+    // Data rows
+    for row in &rows {
+        let display_label = truncate_chars(&row.label, label_w);
+        let label_padded = pad_str(&display_label, label_w, Align::Left);
+
+        if row.is_error {
+            // Error row: merge entire row, all gray
+            println!(
+                "{} | {}",
+                label_padded.bright_black(),
+                format!("ERROR / {}", row.msg).bright_black(),
+            );
+            continue;
+        }
+
+        // Parse values for coloring
+        let p95_val = entries.iter().find(|e| e.0 == row.label).map(|e| e.1).unwrap_or(0.0);
+        let loss_val = entries.iter().find(|e| e.0 == row.label).map(|e| e.2).unwrap_or(0.0);
+        let jitter_val = entries.iter().find(|e| e.0 == row.label).map(|e| e.3).unwrap_or(-1.0);
+
+        // RTT color
+        let rtt_padded = pad_str(&row.rtt, rtt_w, Align::Center);
+        let rtt_colored = if p95_val <= 50.0 {
+            rtt_padded.green()
+        } else if p95_val <= 100.0 {
+            rtt_padded.yellow()
+        } else {
+            rtt_padded.red()
         };
 
-        println!("{} => {:.2} ms / {:.2}% / {}", label, p95, loss, jitter_str);
+        // Loss color
+        let loss_padded = pad_str(&row.loss, loss_w, Align::Center);
+        let loss_colored = if loss_val <= 10.0 {
+            loss_padded.green()
+        } else if loss_val <= 30.0 {
+            loss_padded.yellow()
+        } else {
+            loss_padded.red()
+        };
+
+        // Jitter color
+        let jit_padded = pad_str(&row.jitter, jit_w, Align::Center);
+        let jitter_colored = if jitter_val < 0.0 {
+            jit_padded.bright_black()
+        } else if jitter_val <= 50.0 {
+            jit_padded.green()
+        } else if jitter_val <= 100.0 {
+            jit_padded.yellow()
+        } else {
+            jit_padded.red()
+        };
+
+        println!(
+            "{} | {} | {} | {}",
+            label_padded,
+            rtt_colored,
+            loss_colored,
+            jitter_colored,
+        );
     }
+
+    println!("{}", sep.bright_cyan());
+}
+
+enum Align {
+    Left,
+    Center,
+}
+
+/// Calculate display width of a string (CJK chars = 2 columns)
+fn display_width(s: &str) -> usize {
+    s.chars().map(|c| {
+        if c.is_ascii() { 1 } else { 2 }
+    }).sum()
+}
+
+/// Pad a string to target display width with specified alignment
+fn pad_str(s: &str, width: usize, align: Align) -> String {
+    let dw = display_width(s);
+    if dw >= width {
+        return s.to_string();
+    }
+    let pad = width - dw;
+    match align {
+        Align::Left => format!("{}{}", s, " ".repeat(pad)),
+        Align::Center => {
+            let left = pad / 2;
+            let right = pad - left;
+            format!("{}{}{}", " ".repeat(left), s, " ".repeat(right))
+        }
+    }
+}
+
+/// Render simple httpload results as a colored table
+fn render_simple_httpload(host: &str, labels: &[String], results: &[Value]) {
+    // Get load_type from first result
+    let load_type = if let Some(first) = results.first() {
+        let content = first.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
+        content.get("load_type").and_then(|v| v.as_str()).unwrap_or("download").to_string()
+    } else {
+        "download".to_string()
+    };
+
+    println!("{}", format!("--- httpload | {} ({}) ---", host, load_type).bright_cyan());
+
+    // Collect entries: (label, p95_mbps, avg_mbps, status, msg)
+    let mut entries: Vec<(&str, f64, f64, u64, &str)> = results.iter().enumerate().map(|(i, result)| {
+        let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
+        let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+        let msg = result.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
+
+        if status != 200 {
+            return (label, 0.0, 0.0, status, msg);
+        }
+
+        let content = result.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
+        let p95 = content.get("p95_mbps").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let avg = content.get("avg_mbps").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+        (label, p95, avg, status, msg)
+    }).collect();
+
+    // Sort by P95 ascending (best = highest speed first)
+    entries.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Build rows
+    struct Row {
+        label: String,
+        download: String,
+        upload: String,
+        is_error: bool,
+        msg: String,
+    }
+
+    let rows: Vec<Row> = entries.iter().map(|(label, p95, _avg, status, msg)| {
+        if *status != 200 {
+            Row {
+                label: label.to_string(),
+                download: String::new(),
+                upload: String::new(),
+                is_error: true,
+                msg: msg.to_string(),
+            }
+        } else {
+            Row {
+                label: label.to_string(),
+                download: format!("{:.2} Mbps", p95),
+                upload: "-".to_string(),
+                is_error: false,
+                msg: String::new(),
+            }
+        }
+    }).collect();
+
+    // Column widths
+    let label_w = rows.iter()
+        .map(|r| display_width(&r.label))
+        .chain(std::iter::once(display_width("label")))
+        .max().unwrap_or(10).max(10);
+    let dl_w = rows.iter()
+        .filter(|r| !r.is_error)
+        .map(|r| display_width(&r.download))
+        .chain(std::iter::once(display_width("Download")))
+        .max().unwrap_or(8).max(8);
+    let ul_w = rows.iter()
+        .filter(|r| !r.is_error)
+        .map(|r| display_width(&r.upload))
+        .chain(std::iter::once(display_width("Upload")))
+        .max().unwrap_or(6).max(6);
+
+    // Separator
+    let total_w = label_w + dl_w + ul_w + 9;
+    let sep = "─".repeat(total_w);
+    println!("{}", sep.bright_cyan());
+
+    // Header
+    println!(
+        "{} | {} | {}",
+        pad_str("label", label_w, Align::Left),
+        pad_str("Download", dl_w, Align::Center),
+        pad_str("Upload", ul_w, Align::Center),
+    );
+    println!("{}", sep.bright_cyan());
+
+    // Data rows
+    for row in &rows {
+        let display_label = truncate_chars(&row.label, label_w);
+        let label_padded = pad_str(&display_label, label_w, Align::Left);
+
+        if row.is_error {
+            println!(
+                "{} | {}",
+                label_padded.bright_black(),
+                format!("ERROR / {}", row.msg).bright_black(),
+            );
+            continue;
+        }
+
+        // Get P95 value for coloring
+        let p95_val = entries.iter().find(|e| e.0 == row.label).map(|e| e.1).unwrap_or(0.0);
+
+        // Download color: >=50 green, >=10 yellow, <10 red
+        let dl_padded = pad_str(&row.download, dl_w, Align::Center);
+        let dl_colored = if p95_val >= 50.0 {
+            dl_padded.green()
+        } else if p95_val >= 10.0 {
+            dl_padded.yellow()
+        } else {
+            dl_padded.red()
+        };
+
+        let ul_padded = pad_str(&row.upload, ul_w, Align::Center);
+
+        println!(
+            "{} | {} | {}",
+            label_padded,
+            dl_colored,
+            ul_padded.bright_black(),
+        );
+    }
+
+    println!("{}", sep.bright_cyan());
 }
 
 /// Render simple dns results
@@ -459,7 +734,7 @@ fn render_simple_dns(host: &str, labels: &[String], results: &[Value]) {
         "A".to_string()
     };
 
-    println!("--- dns | {} | qtype: {} ---", host, qtype);
+    println!("{}", format!("--- dns | {} | qtype: {} ---", host, qtype).bright_cyan());
 
     for (i, result) in results.iter().enumerate() {
         let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
@@ -467,22 +742,43 @@ fn render_simple_dns(host: &str, labels: &[String], results: &[Value]) {
 
         if status != 200 {
             let msg = result.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
-            println!("{} => ERROR / {}", label, msg);
+            println!("{} => ERROR / {}", label.bright_black(), msg.bright_black());
             continue;
         }
 
         let content = result.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
         let answer = content.get("answer").and_then(|v| v.as_str()).unwrap_or("N/A");
+        let cname = content.get("cname").and_then(|v| v.as_str()).unwrap_or("");
 
-        // Take first line of answer for display
-        let first_line = answer.lines().next().unwrap_or("N/A");
-        println!("{} => {}", label, first_line);
+        // Merge all answer lines into a single line (space-separated)
+        let answer_line: String = answer
+            .lines()
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        // Merge CNAME chain into a single line
+        let cname_line: String = cname
+            .lines()
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        if answer_line.is_empty() && cname_line.is_empty() {
+            println!("{} => (empty)", label);
+        } else if !cname_line.is_empty() && !answer_line.is_empty() {
+            println!("{} => CNAME: {} | {}", label, cname_line, answer_line);
+        } else if !cname_line.is_empty() {
+            println!("{} => CNAME: {}", label, cname_line);
+        } else {
+            println!("{} => {}", label, answer_line);
+        }
     }
 }
 
 /// Render simple sslinfo results
 fn render_simple_sslinfo(labels: &[String], results: &[Value]) {
-    println!("--- sslinfo ---");
+    println!("{}", "--- sslinfo ---".bright_cyan());
 
     for (i, result) in results.iter().enumerate() {
         let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
@@ -490,7 +786,7 @@ fn render_simple_sslinfo(labels: &[String], results: &[Value]) {
 
         if status != 200 {
             let msg = result.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
-            println!("{} => ERROR / {}", label, msg);
+            println!("{} => ERROR / {}", label.bright_black(), msg.bright_black());
             continue;
         }
 
@@ -508,4 +804,70 @@ fn render_simple_sslinfo(labels: &[String], results: &[Value]) {
 
         println!("{} => {}  {} days", label, issuer_display, valid_days);
     }
+}
+
+/// Render results as structured JSON array.
+///
+/// Each element has three sections:
+/// - `endpoint`: client-side metadata `{label, host}`
+/// - `error`: client-side error `{code, msg}` (empty `{}` if no error)
+/// - `response`: server's raw JSON response (null if request failed)
+///
+/// Error codes:
+/// - 0: no error (response received from server)
+/// - 100: request timeout
+/// - 101: DNS resolution / connection refused
+/// - 102: other network error
+/// - 103: response parse error (server returned non-JSON)
+pub fn render_json_results(labels: &[String], endpoints: &[String], results: &[Value]) -> anyhow::Result<()> {
+    let mut enriched: Vec<Value> = Vec::with_capacity(results.len());
+
+    for (i, result) in results.iter().enumerate() {
+        let endpoint = endpoints.get(i).map(|s| s.as_str()).unwrap_or("unknown");
+        let label = labels.get(i).map(|s| s.as_str()).unwrap_or(endpoint);
+
+        let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+        let message = result.get("message").and_then(|v| v.as_str()).unwrap_or("");
+
+        // Determine client-side error from status code and message content
+        let (error, response): (Value, Value) = if status == 0 {
+            // Client-side failure (network error, timeout, parse error)
+            let msg_lower = message.to_lowercase();
+            let code = if msg_lower.contains("timeout") || msg_lower.contains("timed out") {
+                100
+            } else if msg_lower.contains("dns")
+                || msg_lower.contains("connect")
+                || msg_lower.contains("connection refused")
+                || msg_lower.contains("resolution")
+            {
+                101
+            } else if msg_lower.contains("json") || msg_lower.contains("parse") {
+                103
+            } else {
+                102
+            };
+            (
+                serde_json::json!({"code": code, "msg": message}),
+                serde_json::Value::Null,
+            )
+        } else {
+            // Success or server-side error — response is valid JSON from server
+            (serde_json::json!({}), result.clone())
+        };
+
+        let entry = serde_json::json!({
+            "endpoint": {
+                "label": label,
+                "host": endpoint,
+            },
+            "error": error,
+            "response": response,
+        });
+        enriched.push(entry);
+    }
+
+    let json_array = serde_json::Value::Array(enriched);
+    let pretty = serde_json::to_string_pretty(&json_array)?;
+    println!("{}", pretty);
+    Ok(())
 }

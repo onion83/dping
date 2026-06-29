@@ -5,9 +5,8 @@ use tokio::net::UdpSocket;
 const UDP_CHUNK_SIZE: usize = 8192;
 const UDP_TOTAL_PACKETS: u32 = 1000;
 
-pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, port: u16) -> anyhow::Result<()> {
-    let addr = format!("0.0.0.0:{}", port);
-    let socket = UdpSocket::bind(&addr).await?;
+pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -> anyhow::Result<()> {
+    let socket = Arc::new(UdpSocket::bind(addr).await?);
     tracing::info!("UDP speedtest server listening on {}", addr);
 
     // Apply socket tuning
@@ -28,31 +27,27 @@ pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, port: u16) ->
 
         match request.as_str() {
             "DOWNLOAD" => {
-                // Send data to client on the same socket (reply from the port client sent to)
-                let socket_clone = Arc::new(UdpSocket::bind("0.0.0.0:0").await?);
+                // Send data from the SAME socket the client contacted,
+                // so the client (which connected to this port) receives the packets.
+                let socket_clone = socket.clone();
                 let use_random_clone = use_random;
                 tokio::spawn(async move {
                     send_udp_data(&socket_clone, peer, use_random_clone).await;
                 });
             }
             "UPLOAD" => {
-                // Receive upload data on the main socket — client sends to server port
-                let socket = Arc::new(socket);
+                // Receive upload data on the same socket.
+                // Spawn a task to handle it; main loop continues accepting new requests.
                 let socket_clone = socket.clone();
                 tokio::spawn(async move {
                     receive_udp_upload(&socket_clone, peer).await;
                 });
-                // After spawning, we can't loop back on the same socket.
-                // For simplicity, handle upload synchronously:
-                break;
             }
             _ => {
                 let _ = socket.send_to(b"OK", peer).await;
             }
         }
     }
-
-    Ok(())
 }
 
 async fn send_udp_data(socket: &UdpSocket, peer: std::net::SocketAddr, use_random: bool) {

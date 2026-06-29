@@ -152,7 +152,7 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let stats = calculate_ping_stats(&results, params.count as usize);
 
     Ok(ProbeResult {
-        content: ProbeContent::Ping(PingContent {
+        content: Some(ProbeContent::Ping(PingContent {
             avg: stats.avg,
             min: stats.min,
             max: stats.max,
@@ -162,7 +162,7 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
             stddev: stats.stddev,
             jitter: stats.jitter,
             loss: stats.loss,
-        }),
+        })),
         dns_server: dns_result.dns_server,
         resolve_ip: dns_result.resolve_ips.join(" "),
         target_ip: target_ip,

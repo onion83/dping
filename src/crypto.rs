@@ -1,6 +1,6 @@
 use chacha20poly1305::{
-    aead::{Aead, KeyInit, OsRng},
-    AeadCore, ChaCha20Poly1305, Nonce,
+    aead::{Aead, KeyInit},
+    ChaCha20Poly1305, Nonce,
 };
 use anyhow::{Context, Result};
 
@@ -33,13 +33,16 @@ impl Crypto {
     /// The nonce is prepended so the receiver can extract it.
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>> {
         // Generate random 12-byte nonce
-        let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
-        
+        let mut nonce_bytes = [0u8; 12];
+        let mut rng = fastrand::Rng::new();
+        rng.fill(&mut nonce_bytes);
+        let nonce: Nonce = nonce_bytes.into();
+
         // Encrypt
         let ciphertext = self.cipher
             .encrypt(&nonce, plaintext)
             .map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
-        
+
         // Combine nonce + ciphertext
         let mut result = nonce.to_vec();
         result.extend_from_slice(&ciphertext);
@@ -60,11 +63,12 @@ impl Crypto {
 
         // Split nonce and ciphertext
         let (nonce_bytes, ciphertext) = data.split_at(12);
-        let nonce = Nonce::from_slice(nonce_bytes);
+        let nonce: Nonce = nonce_bytes.try_into()
+            .map_err(|_| anyhow::anyhow!("Invalid nonce length"))?;
 
         // Decrypt
         let plaintext = self.cipher
-            .decrypt(nonce, ciphertext)
+            .decrypt(&nonce, ciphertext)
             .map_err(|e| anyhow::anyhow!("Decryption failed: {}", e))?;
         
         Ok(plaintext)
@@ -97,30 +101,49 @@ fn derive_key(key: &str) -> [u8; 32] {
     result
 }
 
-/// Encrypt data and return base64-encoded string
-/// 
-/// This is convenient for HTTP transmission (binary → text)
-pub fn encrypt_to_base64(key: &str, plaintext: &[u8]) -> Result<String> {
+/// Compress with zstd and encrypt, returning raw bytes
+///
+/// Pipeline: plaintext → zstd compress → ChaCha20-Poly1305 encrypt
+/// Output format: [12-byte nonce][ciphertext + 16-byte tag]
+pub fn encrypt_bytes(key: &str, plaintext: &[u8]) -> Result<Vec<u8>> {
     let crypto = Crypto::new(key);
-    let encrypted = crypto.encrypt(plaintext)?;
+    let compressed = zstd::encode_all(plaintext, 3)
+        .map_err(|e| anyhow::anyhow!("Zstd compression failed: {}", e))?;
+    crypto.encrypt(&compressed)
+}
+
+/// Decrypt raw bytes and decompress with zstd
+///
+/// Pipeline: [12-byte nonce][ciphertext] → decrypt → zstd decompress → plaintext
+pub fn decrypt_bytes(key: &str, data: &[u8]) -> Result<Vec<u8>> {
+    let crypto = Crypto::new(key);
+    let decrypted = crypto.decrypt(data)?;
+    zstd::decode_all(decrypted.as_slice())
+        .map_err(|e| anyhow::anyhow!("Zstd decompression failed: {}", e))
+}
+
+/// Compress with zstd, encrypt, and return base64-encoded string (legacy, for backward compat)
+///
+/// Pipeline: plaintext → zstd compress → ChaCha20-Poly1305 encrypt → base64
+pub fn encrypt_to_base64(key: &str, plaintext: &[u8]) -> Result<String> {
+    let encrypted = encrypt_bytes(key, plaintext)?;
     Ok(base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
         &encrypted,
     ))
 }
 
-/// Decrypt base64-encoded data
-/// 
-/// This is the inverse of encrypt_to_base64
+/// Decrypt base64-encoded data, then decompress with zstd (legacy)
+///
+/// Pipeline: base64 → decrypt → zstd decompress → plaintext
 pub fn decrypt_from_base64(key: &str, encoded: &str) -> Result<Vec<u8>> {
     let encrypted = base64::Engine::decode(
         &base64::engine::general_purpose::STANDARD,
         encoded,
     )
     .context("Invalid base64 encoding")?;
-    
-    let crypto = Crypto::new(key);
-    crypto.decrypt(&encrypted)
+
+    decrypt_bytes(key, &encrypted)
 }
 
 #[cfg(test)]
@@ -143,10 +166,12 @@ mod tests {
     fn test_base64_roundtrip() {
         let key = "my-secret-key";
         let plaintext = b"Sensitive probe data";
-        
+
+        // encrypt_to_base64 now applies zstd compression before encryption.
+        // decrypt_from_base64 reverses: decrypt → zstd decompress.
         let encoded = encrypt_to_base64(key, plaintext).unwrap();
         let decrypted = decrypt_from_base64(key, &encoded).unwrap();
-        
+
         assert_eq!(decrypted, plaintext);
     }
 

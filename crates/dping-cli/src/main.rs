@@ -66,7 +66,7 @@ struct ProbeArgs {
     #[arg(long)]
     tcping_mode: Option<String>,
 
-    /// Ping mode: icmp or os (default: icmp)
+    /// Ping mode: os (system ping command) or native (raw ICMP, requires root) (default: native)
     #[arg(long)]
     ping_mode: Option<String>,
 
@@ -98,6 +98,18 @@ struct ProbeArgs {
     #[arg(long)]
     dns: Option<String>,
 
+    /// Load type for httpload: download or upload (default: download)
+    #[arg(long)]
+    load_type: Option<String>,
+
+    /// Concurrent connections for httpload (default: 5)
+    #[arg(long)]
+    coroutine: Option<u32>,
+
+    /// Httpload preset URLs: cn (domestic, default) or cb (overseas)
+    #[arg(long)]
+    httpload_preset: Option<String>,
+
     /// Encryption key for secure communication (optional)
     #[arg(long)]
     enc: Option<String>,
@@ -106,7 +118,7 @@ struct ProbeArgs {
     #[arg(long = "request-method")]
     request_method: Option<String>,
 
-    /// View mode: simple (default) or tui
+    /// View mode: simple (default), tui, or json
     #[arg(long)]
     view: Option<String>,
 
@@ -148,6 +160,56 @@ struct SpeedtestArgs {
     /// Execution order: order or parallel
     #[arg(long, default_value = "order")]
     sequence: String,
+}
+
+/// Built-in httpload preset URLs (used as base, merged with config file presets)
+fn builtin_httpload_presets() -> std::collections::HashMap<String, Vec<String>> {
+    let mut m = std::collections::HashMap::new();
+    m.insert("cn".into(), vec![
+        "https://issuecdn.baidupcs.com/issue/netdisk/apk/BaiduNetdiskSetup_wap_share.apk".into(),
+        "https://wwwstatic.vivo.com.cn/vivoportal/files/resource/funtouch/1651200648928/images/os2-jude-video.mp4".into(),
+    ]);
+    m.insert("cb".into(), vec![
+        "https://cachefly.cachefly.net/100mb.test".into(),
+        "https://speed.cloudflare.com/__down?bytes=1000000".into(),
+    ]);
+    m
+}
+
+/// Merge config presets over built-in presets.
+/// Config presets take priority: if a key exists in config, it replaces the built-in.
+/// Built-in keys not in config are preserved.
+fn merge_presets(
+    config_presets: &std::collections::HashMap<String, Vec<String>>,
+) -> std::collections::HashMap<String, Vec<String>> {
+    let mut merged = builtin_httpload_presets();
+    for (k, v) in config_presets {
+        merged.insert(k.clone(), v.clone());
+    }
+    merged
+}
+
+/// Pick a random URL from the merged preset map.
+/// Returns error if preset name not found or URL list is empty.
+fn pick_httpload_preset(
+    preset_name: &str,
+    config_presets: &std::collections::HashMap<String, Vec<String>>,
+) -> anyhow::Result<String> {
+    let presets = merge_presets(config_presets);
+
+    let urls = presets.get(preset_name)
+        .ok_or_else(|| anyhow::anyhow!(
+            "httpload preset '{}' not found. Available: {}",
+            preset_name,
+            presets.keys().cloned().collect::<Vec<_>>().join(", ")
+        ))?;
+
+    if urls.is_empty() {
+        anyhow::bail!("httpload preset '{}' has empty URL list", preset_name);
+    }
+
+    let idx = fastrand::usize(..urls.len());
+    Ok(urls[idx].clone())
 }
 
 #[tokio::main]
@@ -239,9 +301,24 @@ async fn main() -> anyhow::Result<()> {
                 .or_else(|| cfg_probe.map(|c| c.sequence.clone()))
                 .unwrap_or_else(|| "order".into());
 
-            let target = args.target.clone()
-                .or_else(|| cfg_probe.and_then(|c| c.target.clone()))
-                .unwrap_or_default();
+            let target = {
+                // Priority: CLI --target > config target > httpload preset (httpload only)
+                let cli_target = args.target.clone();
+                let cfg_target = cfg_probe.and_then(|c| c.target.clone()).filter(|t| !t.is_empty());
+
+                if let Some(t) = cli_target.or(cfg_target) {
+                    t
+                } else if probe_type == "httpload" {
+                    // No explicit target: use httpload preset
+                    let preset_name = args.httpload_preset.as_deref().unwrap_or("cn");
+                    let config_presets = cfg_probe
+                        .map(|c| c.httpload_preset.clone())
+                        .unwrap_or_default();
+                    pick_httpload_preset(preset_name, &config_presets)?
+                } else {
+                    String::new()
+                }
+            };
 
             // Get encryption key from CLI args or config file
             let enc_key = args.enc.clone()
@@ -283,6 +360,9 @@ async fn main() -> anyhow::Result<()> {
                 ssl: args.ssl.or(cfg_probe.and_then(|c| c.ssl)),
                 qtype: args.qtype.clone().or_else(|| cfg_probe.and_then(|c| c.qtype.clone())),
                 dns: args.dns.clone().or_else(|| cfg_probe.and_then(|c| c.dns.clone())),
+                load_type: args.load_type.clone(),
+                coroutine: args.coroutine,
+                httpload_preset: args.httpload_preset.clone(),
                 enc: args.enc.clone(),
                 request_method: Some(request_method.clone()),
                 view: Some(view.clone()),
@@ -298,6 +378,7 @@ async fn main() -> anyhow::Result<()> {
 
             // Render results based on view mode
             match view.as_str() {
+                "json" => tui::render_json_results(&labels, &endpoints, &results)?,
                 "tui" => tui::render_probe_results(&probe_type, &target, &labels, &results)?,
                 _ => tui::render_simple_results(&probe_type, &target, &labels, &results)?,
             }

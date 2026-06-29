@@ -4,6 +4,277 @@
 
 ---
 
+## 2026-06-29
+
+### 大版本更新：代码审查修复 + httpload 探测 + 加密压缩 + UI 优化
+
+**一、项目级代码审查修复（17 项）**
+
+1. 🔴 icmp 探测类型合并（删除 icmp.rs，重定向到 ping + ping_mode=native）
+2. 🔴 API 文档清理（删除 nattest、向后兼容、旧路由、过时配置示例）
+3. 🔴 消除 main.rs handler 重复代码 ~200 行（提取 build_probe_params/build_probe_response/parse_encrypted_body）
+4. 🔴 错误响应 content 改为 Option（None 时 JSON 为 null，不再硬编码 PingContent）
+5. 🔴 UDP speedtest 服务端修复（Arc 重构 + 端口匹配 + 移除 break）
+6. 🔴 jitter 统计修复（基于原始时间序列计算，而非排序后数据）
+7. 🔴 加密文档全面更新（/api→/probe，api:→probe:，enc_key→encrypt.key，响应加密说明）
+8. 🔴 Hurl 测试路由修复（/?→/probe?，9 个文件）
+9. 🟡 build_probe_query 使用 URL 编码（form_urlencoded）
+10. 🟡 CLI 帮助文本修正（--ping-mode）
+11. 🟡 系统 ping 超时修复（使用 params.timeout_ms，平台区分 Linux/macOS）
+12. 🟡 tui.rs UTF-8 字符切片 panic 修复（truncate_chars 按字符级截断）
+13. 🟡 UDP speedtest 客户端移除 100 包上限（改 DONE 标记退出）
+14. 🟡 TCP speedtest 支持 bind_ip 配置
+15. 🟡 localdns 参数实现（localdns=yes 用系统 DNS）
+16. 🟡 config serde default 与 Default impl 一致
+17. 🟡 speedtest latency 实际测量
+
+**二、加密通信重构**
+
+1. chacha20poly1305 0.10→0.11 适配（nonce 生成改用 fastrand）
+2. 加密 body 改为 raw octet-stream（不再 base64 + JSON 包装）
+3. 加密时增加 zstd 压缩（JSON → zstd → encrypt → raw bytes）
+4. Content-Type: application/octet-stream（加密时）
+
+**三、新增 httpload 探测类型**
+
+- 多协程并发下载测试，计算 Mbps P95
+- 参数：--load-type（download/upload）、--coroutine（并发数，默认5）、--timeout（默认15s）、--ua（默认chrome）
+- --httpload-preset 参数：支持 cn/cb/sg/jp/kr/us 等预设 URL
+- 配置文件 httpload-preset 覆盖合并内置预设（cn/cb）
+- 优先级：--target > 配置文件 target > --httpload-preset
+- preset 不存在或空时显式报错
+- simple view 表格视图（Download/Upload 列，性能着色）
+
+**四、UI/UX 优化**
+
+1. API 响应字段顺序固定（status→message→version→timestamp→server→client→data）
+2. server 对象新增 version 字段
+3. 版本号跟随 Cargo.toml（env!("CARGO_PKG_VERSION")）
+4. serde_json 启用 preserve_order（debug 输出保持字段顺序）
+5. --debug JSON 配色改为 jq 兼容方案（key 蓝色，string 绿色，number 默认，bool/null 黄色）
+6. simple view 表格化：
+   - 表头/分隔线天蓝色
+   - ERROR 行合并输出，灰色
+   - label 列取最大宽度，左对齐
+   - RTT/丢包率/抖动 居中对齐，按阈值着色（绿/黄/红）
+   - CJK 字符按 2 列宽计算
+7. --view json 三段式结构（endpoint/error/response）
+
+**五、Makefile 改进**
+
+1. 新增 make dist（编译 Linux x64/arm64 + macOS arm64 + 稳定链接 + Ansible 部署）
+2. dist-dping.yaml 支持传参（dping_version/dping_arch）
+
+**修改文件**：40+ 文件
+**新增文件**：crates/dping-server/src/probes/httpload.rs, examples/dping-cli.yaml
+
+---
+
+## 2026-06-27 (续5)
+
+### DNS 显示优化 + JSON 视图
+
+**变更内容**：
+
+1. **Q1: DNS 多条记录分隔符**：
+   - 保持 `\n` 分隔不变（TXT/HTTPS/SOA 等记录内部含空格，改空格会导致多条记录混淆）
+   - decision: 不改为空格
+
+2. **Q2: simple view dns 合并为一行**（`tui.rs`）：
+   - 多条 answer 记录用空格连接为一行
+   - CNAME 链也合并为一行
+   - 格式：`label => CNAME: cname1 cname2 | answer1 answer2`
+
+3. **Q3: JSON 视图重构为三段式结构**（`tui.rs`）：
+   - 每个元素结构：`{endpoint: {label, host}, error: {code, msg}, response: {}}`
+   - `error` 为 `{}` 表示无客户端异常
+   - `response` 为服务器原始 JSON（客户端异常时为 null）
+   - error code 规划：100=超时, 101=连接/DNS, 102=其他网络, 103=JSON 解析
+
+**修改文件**：
+- `crates/dping-cli/src/tui.rs`：`render_simple_dns` 显示全部行 + 新增 `render_json_results`
+- `crates/dping-cli/src/main.rs`：view 分发添加 json 分支 + 帮助文本
+- `docs/api.md`：CLI 参数表添加 `--view` 行
+
+**变更内容**：
+
+1. **🔴 Q1+Q2: UDP speedtest 服务端修复**：
+   - 重构 `udp_server.rs` 为 `Arc<UdpSocket>` 共享模式
+   - DOWNLOAD 从原始 socket 发送（修复端口不匹配导致客户端收不到数据）
+   - 移除 UPLOAD 分支的 `break`（修复服务在第一个请求后终止）
+
+2. **🔴 Q3: jitter 统计修复**（`stats.rs`）：
+   - jitter 现在基于原始时间序列计算，而非排序后数据
+   - 排序移到 jitter 计算之后
+
+3. **🟡 Q9: UDP speedtest 客户端修复**（`client.rs`）：
+   - 移除硬编码 100 包上限，改为 DONE 标记退出
+   - 服务端发 1000 包，之前只收 100 包
+
+4. **🟡 Q10: TCP speedtest 支持 bind_ip**：
+   - `start_speedtest_servers` 接收 `bind_ips` 参数
+   - `run_tcp_speedtest` / `run_udp_speedtest` 改为接收 `addr: &str`
+   - `main.rs` 传入 `config.network.bind_ip`
+
+5. **🟡 Q11: localdns 参数实现**（`dns.rs`）：
+   - `localdns=yes` 时强制使用系统 DNS（忽略自定义 dns 参数）
+
+6. **🟡 Q12: config default 一致性修复**（`config.rs`）：
+   - `ProbeClientConfig.endpoint` 使用 `default_probe_endpoint()` 函数
+   - serde default 与 Default impl 现在一致
+
+7. **🔴 Q5: 加密文档更新**（`ENCRYPTION.md` + `ENCRYPTION_IMPLEMENTATION.md`）：
+   - `/api` → `/probe`
+   - `api: enc_key:` → `probe: encrypt: key:`
+   - "响应不加密" → "响应自动加密"
+
+8. **🔴 Q6: Hurl 测试路由修复**：
+   - 所有 `api-*.hurl` 中 `/?type=` → `/probe?type=`
+
+9. **🟡 Q7: api.md 错误响应示例更新**：
+   - `content` 从硬编码 PingContent 改为 `null`
+
+10. **🟡 Q17: TODO.md 描述更新**：
+    - Phase 3 描述更新为当前实现（surge-ping、x509-parser 等）
+    - Phase 2 路由格式更新
+
+**修改文件**：
+- `crates/dping-server/src/speedtest/udp_server.rs`：Arc 重构 + 端口修复
+- `crates/dping-server/src/speedtest/tcp_server.rs`：接收 addr 参数
+- `crates/dping-server/src/speedtest/mod.rs`：传入 bind_ips
+- `crates/dping-server/src/main.rs`：传入 bind_ip
+- `crates/dping-server/src/probes/dns.rs`：localdns 实现
+- `crates/dping-cli/src/client.rs`：UDP 100 包限制移除
+- `src/stats.rs`：jitter 统计修复
+- `src/config.rs`：default_probe_endpoint 函数
+- `docs/ENCRYPTION.md`：端点/配置键更新
+- `docs/ENCRYPTION_IMPLEMENTATION.md`：端点/配置键更新
+- `docs/api.md`：错误响应示例
+- `TODO.md`：描述更新
+- `apitest/api-*.hurl`（9 个文件）：路由修复
+
+---
+
+## 2026-06-27 (续4)
+
+### 代码审查修复（7 项 Issue）
+
+**变更内容**：
+
+1. **🔴 Issue 1: 消除 main.rs handler 重复代码**（~200 行）：
+   - 提取 `build_probe_params()` 共享函数：从 `HashMap<String, String>` 构建 `ProbeParams`
+   - 提取 `build_probe_response()` 共享函数：执行探测并构建 `ApiResponse`
+   - 提取 `parse_encrypted_body()` 函数：解析加密 POST 请求体
+   - `handle_probe`（GET）和 `handle_probe_encrypted`（POST）现在只保留各自的请求解析逻辑
+   - 任何参数变更只需修改一处
+
+2. **🔴 Issue 2: 错误响应 content 类型修正**：
+   - `ProbeResult.content` 从 `ProbeContent` 改为 `Option<ProbeContent>`
+   - `ApiData.content` 从 `ProbeContent` 改为 `Option<ProbeContent>`（`skip_serializing_if = "Option::is_none"`）
+   - 新增 `probes::empty_error_result()` 返回 `content: None` 的错误结果
+   - 探测失败时 JSON 中 `content` 字段为 `null`，客户端通过 `status != 200` 判断错误
+   - 所有 7 个 probe 模块的成功路径包 `Some(...)`
+
+3. **🟡 Issue 3: URL 编码修复**：
+   - `build_probe_query` 从 `format!` 手拼改为 `url::form_urlencoded::Serializer`
+   - 解决 target/path/http_domain 包含 `&`、`=`、`#` 等字符时查询字符串错位的问题
+
+4. **🟡 Issue 4: CLI 帮助文本修正**：
+   - `--ping-mode` 帮助文本从错误的 `icmp or os (default: icmp)` 改为 `os or native (default: native)`
+
+5. **🟡 Issue 5: 系统 ping 超时修复**：
+   - `do_ping_system` 从硬编码 `-W 1000` 改为使用 `params.timeout_ms`
+   - 平台区分：Linux `-W` 单位为秒，macOS 为毫秒
+
+6. **🟡 Issue 6: UTF-8 字符切片 panic 修复**：
+   - `tui.rs` 新增 `truncate_chars()` 辅助函数，按字符级截断
+   - 替换全部 7 处 `&str[..n]` 字节切片，避免多字节字符（如中文标签）在边界处 panic
+
+7. **🟡 Issue 7: Speedtest latency 实际测量**：
+   - 从 `Ok(Ok(_)) => 0.0`（始终返回 0）改为用 `Instant` 测量 TCP 连接耗时
+
+**修改文件**：
+- `src/proto.rs`：`ApiData.content` 改为 `Option`
+- `crates/dping-server/src/probes/mod.rs`：`ProbeResult.content` 改为 `Option`，新增 `empty_error_result()`
+- `crates/dping-server/src/probes/ping.rs`：`Some(...)` 包裹 + timeout 修复
+- `crates/dping-server/src/probes/tcping.rs`：`Some(...)` 包裹
+- `crates/dping-server/src/probes/httping.rs`：`Some(...)` 包裹
+- `crates/dping-server/src/probes/httpcheck.rs`：`Some(...)` 包裹
+- `crates/dping-server/src/probes/dns.rs`：`Some(...)` 包裹
+- `crates/dping-server/src/probes/mtr.rs`：`Some(...)` 包裹
+- `crates/dping-server/src/probes/sslinfo.rs`：`Some(...)` 包裹
+- `crates/dping-server/src/main.rs`：重构 handler，提取 3 个共享函数
+- `crates/dping-cli/src/client.rs`：URL 编码 + speedtest latency 修复
+- `crates/dping-cli/src/main.rs`：CLI 帮助文本修正
+- `crates/dping-cli/src/tui.rs`：`truncate_chars()` + 7 处字节切片替换
+
+**原因**：代码审查发现的 7 项问题修复，消除重复代码、修复语义错误、增强健壮性。
+
+---
+
+## 2026-06-27 (续3)
+
+### icmp 探测类型合并 + 文档清理
+
+**变更内容**：
+1. **icmp 探测类型合并**：
+   - 删除 `crates/dping-server/src/probes/icmp.rs` 文件
+   - 修改 `crates/dping-server/src/probes/mod.rs`：
+     - 移除 `pub mod icmp;` 声明
+     - 将 `icmp` 探测类型重定向到 `ping` 类型，强制设置 `ping_mode=native`
+   - 消除重复代码，保持 API 兼容性
+
+2. **API 文档清理** (`docs/api.md`)：
+   - 删除"向后兼容"章节（旧参数别名已全部清除）
+   - 删除"旧 API（已废弃）"示例代码
+   - 删除 `nattest` 探测类型和配置示例
+   - 更新探测 API 路径：移除已删除的 `/` 路由，只保留 `/probe`
+   - 更新 `icmp` 说明为 `ping` 的别名
+
+3. **README.md 更新**：
+   - 修复架构图：移除 `nattest(占位)`
+   - 更新探测类型表：添加 `icmp` 类型，更新 `ping` 描述
+   - 修复服务器启动命令：`--probe-server-port` → `--probe-port`
+   - 修复探测命令：`api` 子命令 → `probe`，`--host` → `--target`
+   - 修复配置文件示例：`probe-server` → `probe`，`speedtest-server` → `speedtest`
+
+**修改文件**：
+- `crates/dping-server/src/probes/mod.rs`：更新分发逻辑
+- `crates/dping-server/src/probes/icmp.rs`：删除
+- `docs/api.md`：全面清理过时内容
+- `README.md`：修复旧命令格式和参数名
+- `docs/PLAN_CURRENT.md`：添加更新日志
+- `docs/HISTORY.md`：添加开发记录
+
+**原因**：统一代码结构，消除重复实现，确保文档与最新代码一致。
+
+---
+
+## 2026-06-27 (续2)
+
+### 加密通信响应加密修复
+
+**问题**：客户端发送加密请求（`X-Enc: chacha20` + 加密 body），服务器正确解密请求但返回**明文**响应，严重安全漏洞。
+
+**修复**：
+1. **服务器端** (`crates/dping-server/src/main.rs` - `handle_probe_encrypted`)：
+   - 在构建响应后，检查 `is_encrypted` 标志
+   - 如果请求是加密的，使用 `crypto::encrypt_to_base64()` 加密响应 JSON
+   - 返回格式 `{"data": "<base64-encrypted-json>"}`，附带 `X-Enc: chacha20` 响应头
+   
+2. **客户端** (`crates/dping-cli/src/client.rs` - `probe_single_post`)：
+   - 接收响应后检查 `X-Enc` 响应头
+   - 如果响应是加密的，从 `{"data": "..."}` 提取 base64 数据并解密
+   - debug 输出显示解密后的明文内容
+
+3. **测试脚本修复** (`apitest/run-tests.sh`)：
+   - 清除 `DPING_SERVER_CONF` 环境变量避免加载加密配置导致测试失败
+   - 修复 CLI 参数名：`--probe-server-port` → `--probe-port`
+
+**验证**：端到端测试通过（CLI 加密发送 → 服务器解密 → 执行探测 → 加密响应 → CLI 解密显示）
+
+---
+
 ## 2026-06-27 (续)
 
 ### Linux ICMP 修复 + 安全加固 + IPv6 绑定修复 + 子进程超时

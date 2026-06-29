@@ -41,7 +41,7 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let report: serde_json::Value = serde_json::from_str(&stdout)?;
 
     Ok(ProbeResult {
-        content: ProbeContent::Mtr(dping::proto::MtrContent { report }),
+        content: Some(ProbeContent::Mtr(dping::proto::MtrContent { report })),
         dns_server: "system".to_string(),  // MTR doesn't use custom DNS
         resolve_ip: String::new(),  // MTR resolves internally
         target_ip: domain.clone(),

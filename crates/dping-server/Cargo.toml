@@ -29,4 +29,5 @@ hostname.workspace = true
 socket2.workspace = true
 fastrand.workspace = true
 libc.workspace = true
+surge-ping.workspace = true
 x509-parser.workspace = true

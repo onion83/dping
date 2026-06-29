@@ -2,7 +2,7 @@
 # GET /?type=sslinfo&target=...
 
 # Test 1: SSL info for google.com
-GET http://localhost:6666/?type=sslinfo&target=google.com&timeout=10000
+GET http://localhost:6666/probe?type=sslinfo&target=google.com&timeout=10000
 HTTP 200
 
 [Asserts]
@@ -19,7 +19,7 @@ jsonpath "$.data.content.valid_to" isString
 jsonpath "$.data.content.valid_days" isInteger
 
 # Test 2: SSL info for github.com
-GET http://localhost:6666/?type=sslinfo&target=github.com&timeout=10000
+GET http://localhost:6666/probe?type=sslinfo&target=github.com&timeout=10000
 HTTP 200
 
 [Asserts]
@@ -30,7 +30,7 @@ jsonpath "$.data.content.valid_days" >= 0
 jsonpath "$.data.dns_server" isString
 
 # Test 3: SSL info with inet=ipv4
-GET http://localhost:6666/?type=sslinfo&target=www.cloudflare.com&inet=ipv4&timeout=10000
+GET http://localhost:6666/probe?type=sslinfo&target=www.cloudflare.com&inet=ipv4&timeout=10000
 HTTP 200
 
 [Asserts]
@@ -38,13 +38,13 @@ jsonpath "$.status" == 200
 jsonpath "$.data.type" == "sslinfo"
 
 # Test 4: SSL info for expired/invalid cert (should return error)
-# GET http://localhost:6666/?type=sslinfo&target=expired.badssl.com&timeout=10000
+# GET http://localhost:6666/probe?type=sslinfo&target=expired.badssl.com&timeout=10000
 # HTTP 200
 # [Asserts]
 # jsonpath "$.status" == 500
 
 # Test 5: SSL info with custom DNS server
-GET http://localhost:6666/?type=sslinfo&target=google.com&dns=8.8.8.8&timeout=10000
+GET http://localhost:6666/probe?type=sslinfo&target=google.com&dns=8.8.8.8&timeout=10000
 HTTP 200
 
 [Asserts]
@@ -54,7 +54,7 @@ jsonpath "$.data.dns_server" == "8.8.8.8"
 jsonpath "$.data.target_ip" isString
 
 # Test 6: SSL info with custom port (default is 443)
-GET http://localhost:6666/?type=sslinfo&target=google.com&port=443&timeout=10000
+GET http://localhost:6666/probe?type=sslinfo&target=google.com&port=443&timeout=10000
 HTTP 200
 
 [Asserts]
@@ -63,7 +63,7 @@ jsonpath "$.data.type" == "sslinfo"
 jsonpath "$.data.content.issuer" isString
 
 # Test 7: SSL info with inet=ipv6 (may fail if IPv6 not available)
-GET http://localhost:6666/?type=sslinfo&target=google.com&inet=ipv6&timeout=10000
+GET http://localhost:6666/probe?type=sslinfo&target=google.com&inet=ipv6&timeout=10000
 HTTP 200
 
 [Asserts]

@@ -5,7 +5,7 @@
 
 # Test 1: MTR to localhost
 # MTR may fail without root permissions - accept both 200 and 500
-GET http://localhost:6666/?type=mtr&target=www.baidu.com&timeout=10000
+GET http://localhost:6666/probe?type=mtr&target=www.baidu.com&timeout=10000
 HTTP *
 
 [Asserts]

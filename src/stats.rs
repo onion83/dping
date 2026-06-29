@@ -42,6 +42,19 @@ pub fn calculate_ping_stats(results: &[Option<f64>], total_sent: usize) -> PingS
         };
     }
 
+    // Jitter must be computed on the ORIGINAL time-ordered sequence, not sorted.
+    // `successful` preserves the chronological order of successful probes.
+    let jitter = if successful.len() > 1 {
+        successful
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .sum::<f64>()
+            / (successful.len() - 1) as f64
+    } else {
+        0.0
+    };
+
+    // Sort for percentile/min/max/stddev calculations
     let mut sorted = successful.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -55,17 +68,6 @@ pub fn calculate_ping_stats(results: &[Option<f64>], total_sent: usize) -> PingS
 
     let variance = sorted.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / sorted.len() as f64;
     let stddev = variance.sqrt();
-
-    // Jitter: mean absolute difference between consecutive RTTs
-    let jitter = if sorted.len() > 1 {
-        sorted
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .sum::<f64>()
-            / (sorted.len() - 1) as f64
-    } else {
-        0.0
-    };
 
     PingStats {
         avg: round3(avg),

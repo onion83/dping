@@ -17,7 +17,7 @@ dping 支持使用 ChaCha20-Poly1305 AEAD 加密算法保护客户端与服务�
 ### 请求格式
 
 ```
-POST /api HTTP/1.1
+POST /probe HTTP/1.1
 Content-Type: application/json
 X-Enc: chacha20
 
@@ -39,21 +39,23 @@ X-Enc: chacha20
 
 ```yaml
 dping-server:
-  encrypt:
-    algorithm: chacha20
-    key: "your-secret-key-2026"
-    require-enc: follow  # yes | no | follow (default)
+  probe:
+    encrypt:
+      algorithm: chacha20
+      key: "your-secret-key-2026"
+      require-enc: follow  # yes | no | follow (default)
 ```
 
 ### 客户端配置
 
 ```yaml
 dping-cli:
-  api:
+  probe:
     endpoint:
       - "server1:6666"
       - "server2:6666"
-    enc_key: "your-secret-key-2026"
+    encrypt:
+      key: "your-secret-key-2026"
 ```
 
 ### 命令行参数
@@ -86,7 +88,7 @@ dping-cli probe --endpoint server:6666 --type ping --target example.com --enc "y
 ### 已知限制
 
 - HTTP 头（User-Agent 等）无法加密
-- URL 路径（`/api`）明文可见
+- URL 路径（`/probe`）明文可见
 - 如需完全隐藏通信内容，请使用 HTTPS
 
 ## 测试
@@ -110,7 +112,7 @@ hurl api-encrypted.hurl
 # 启动服务器
 cargo run --bin dping-server -- -c server.yaml
 
-# 使用加密发送请求
+# 使用加密发送请求（加密请求会自动使用 POST，响应也会被加密）
 cargo run --bin dping-cli -- probe \
     --endpoint 127.0.0.1:6666 \
     --type ping \
@@ -161,5 +163,6 @@ base64 = "0.22"
 ### API 兼容性
 
 - 完全向后兼容：现有 GET 请求不受影响
-- 同一 `/api` 端点同时支持 GET 和 POST
+- `/probe` 端点同时支持 GET 和 POST
 - POST 请求支持加密和非加密两种模式
+- 加密请求的响应也会被加密

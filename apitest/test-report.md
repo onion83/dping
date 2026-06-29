@@ -1,20 +1,20 @@
 # dping API Test Report
 
-Generated: 2026-06-27 01:24:21
+Generated: 2026-06-27 10:49:28
 
 ## Test Summary
 
 | Test File | Status | Details |
 |-----------|--------|---------|
-| api-dns.hurl | ✅ PASSED | 11 assertions |
+| api-dns.hurl | ❌ FAILED | 11 assertions |
 | api-encrypted.hurl | ✅ PASSED | 9 assertions |
 | api-health.hurl | ✅ PASSED | 1 assertions |
-| api-httpcheck.hurl | ✅ PASSED | 10 assertions |
-| api-httping.hurl | ✅ PASSED | 13 assertions |
-| api-mtr.hurl | ✅ PASSED | 1 assertions |
-| api-ping.hurl | ✅ PASSED | 7 assertions |
-| api-sslinfo.hurl | ✅ PASSED | 6 assertions |
-| api-tcping.hurl | ✅ PASSED | 8 assertions |
+| api-httpcheck.hurl | ❌ FAILED | 10 assertions |
+| api-httping.hurl | ❌ FAILED | 13 assertions |
+| api-mtr.hurl | ❌ FAILED | 1 assertions |
+| api-ping.hurl | ❌ FAILED | 7 assertions |
+| api-sslinfo.hurl | ❌ FAILED | 6 assertions |
+| api-tcping.hurl | ❌ FAILED | 8 assertions |
 
 ## Detailed Results
 
@@ -79,25 +79,33 @@ Tests SSL certificate inspection:
 
 ### api-dns.hurl.stderr
 ```
-Success api-dns.hurl (11 request(s) in 225 ms)
+error: Assert status code
+   --> api-dns.hurl:6:6
+    |
+    | GET http://localhost:6666/?type=dns&target=www.baidu.com&dns=223.5.5.5&qtype=AAAA&timeout=5000
+  6 | HTTP 200
+    |      ^^^ actual value is <403>
+    |
+
+Failure api-dns.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 11 (48.2/s)
-Succeeded files:   1 (100.0%)
-Failed files:      0 (0.0%)
-Duration:          228 ms (0h:0m:0s:228ms)
+Executed requests: 1 (1000.0/s)
+Succeeded files:   0 (0.0%)
+Failed files:      1 (100.0%)
+Duration:          1 ms (0h:0m:0s:1ms)
 
 ```
 
 ### api-encrypted.hurl.stderr
 ```
-Success api-encrypted.hurl (9 request(s) in 498 ms)
+Success api-encrypted.hurl (9 request(s) in 478 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 9 (18.0/s)
+Executed requests: 9 (18.8/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          500 ms (0h:0m:0s:500ms)
+Duration:          479 ms (0h:0m:0s:479ms)
 
 ```
 
@@ -115,73 +123,122 @@ Duration:          1 ms (0h:0m:0s:1ms)
 
 ### api-httpcheck.hurl.stderr
 ```
-Success api-httpcheck.hurl (10 request(s) in 1841 ms)
+error: Assert status code
+  --> api-httpcheck.hurl:6:6
+   |
+   | GET http://localhost:6666/?type=httpcheck&target=https://www.baidu.com&timeout=5000
+ 6 | HTTP 200
+   |      ^^^ actual value is <403>
+   |
+
+Failure api-httpcheck.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 10 (5.4/s)
-Succeeded files:   1 (100.0%)
-Failed files:      0 (0.0%)
-Duration:          1844 ms (0h:0m:1s:844ms)
+Executed requests: 1 (1000.0/s)
+Succeeded files:   0 (0.0%)
+Failed files:      1 (100.0%)
+Duration:          1 ms (0h:0m:0s:1ms)
 
 ```
 
 ### api-httping.hurl.stderr
 ```
-Success api-httping.hurl (13 request(s) in 16511 ms)
+error: Assert status code
+   --> api-httping.hurl:6:6
+    |
+    | GET http://localhost:6666/?type=httping&target=www.baidu.com&port=80&count=3&timeout=2000
+  6 | HTTP 200
+    |      ^^^ actual value is <403>
+    |
+
+Failure api-httping.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 13 (0.8/s)
-Succeeded files:   1 (100.0%)
-Failed files:      0 (0.0%)
-Duration:          16515 ms (0h:0m:16s:515ms)
+Executed requests: 1 (1000.0/s)
+Succeeded files:   0 (0.0%)
+Failed files:      1 (100.0%)
+Duration:          1 ms (0h:0m:0s:1ms)
 
 ```
 
 ### api-mtr.hurl.stderr
 ```
-Success api-mtr.hurl (1 request(s) in 34 ms)
+error: Invalid JSON
+  --> api-mtr.hurl:13:1
+   |
+   | GET http://localhost:6666/?type=mtr&target=www.baidu.com&timeout=10000
+   | ...
+13 | jsonpath "$.data.type" == "mtr"
+   | ^^^^^^^^^^^^^^^^^^^^^^ HTTP response is not a valid JSON
+   |
+
+Failure api-mtr.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 1 (29.4/s)
-Succeeded files:   1 (100.0%)
-Failed files:      0 (0.0%)
-Duration:          34 ms (0h:0m:0s:34ms)
+Executed requests: 1 (1000.0/s)
+Succeeded files:   0 (0.0%)
+Failed files:      1 (100.0%)
+Duration:          1 ms (0h:0m:0s:1ms)
 
 ```
 
 ### api-ping.hurl.stderr
 ```
-Success api-ping.hurl (7 request(s) in 14528 ms)
+error: Assert status code
+  --> api-ping.hurl:6:6
+   |
+   | GET http://localhost:6666/?type=ping&target=223.5.5.5&count=3&timeout=2000
+ 6 | HTTP 200
+   |      ^^^ actual value is <403>
+   |
+
+Failure api-ping.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 7 (0.5/s)
-Succeeded files:   1 (100.0%)
-Failed files:      0 (0.0%)
-Duration:          14529 ms (0h:0m:14s:529ms)
+Executed requests: 1 (1000.0/s)
+Succeeded files:   0 (0.0%)
+Failed files:      1 (100.0%)
+Duration:          1 ms (0h:0m:0s:1ms)
 
 ```
 
 ### api-sslinfo.hurl.stderr
 ```
-Success api-sslinfo.hurl (6 request(s) in 2317 ms)
+error: Assert status code
+  --> api-sslinfo.hurl:6:6
+   |
+   | GET http://localhost:6666/?type=sslinfo&target=google.com&timeout=10000
+ 6 | HTTP 200
+   |      ^^^ actual value is <403>
+   |
+
+Failure api-sslinfo.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 6 (2.6/s)
-Succeeded files:   1 (100.0%)
-Failed files:      0 (0.0%)
-Duration:          2318 ms (0h:0m:2s:318ms)
+Executed requests: 1 (1000.0/s)
+Succeeded files:   0 (0.0%)
+Failed files:      1 (100.0%)
+Duration:          1 ms (0h:0m:0s:1ms)
 
 ```
 
 ### api-tcping.hurl.stderr
 ```
-Success api-tcping.hurl (8 request(s) in 23361 ms)
+error: Assert status code
+  --> api-tcping.hurl:6:6
+   |
+   | GET http://localhost:6666/?type=tcping&target=www.baidu.com&port=80&count=3&timeout=2000
+ 6 | HTTP 200
+   |      ^^^ actual value is <403>
+   |
+
+Failure api-tcping.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 8 (0.3/s)
-Succeeded files:   1 (100.0%)
-Failed files:      0 (0.0%)
-Duration:          23362 ms (0h:0m:23s:362ms)
+Executed requests: 1 (1000.0/s)
+Succeeded files:   0 (0.0%)
+Failed files:      1 (100.0%)
+Duration:          1 ms (0h:0m:0s:1ms)
 
 ```
 
@@ -192,4 +249,4 @@ Duration:          23362 ms (0h:0m:23s:362ms)
 - OS: Darwin arm64
 - Server: dping-server v2026.6.22
 - Hurl: hurl 8.0.1 (x86_64-apple-darwin26.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.69.0
-- Date: 2026-06-27 01:25:20
+- Date: 2026-06-27 10:49:29

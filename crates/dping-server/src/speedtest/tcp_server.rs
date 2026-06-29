@@ -7,8 +7,8 @@ use tokio::sync::Semaphore;
 const MAX_CONNECTIONS: usize = 100;
 const CHUNK_SIZE: usize = 65536; // 64KB
 
-pub async fn run_tcp_speedtest(config: Arc<SpeedtestServerConfig>, port: u16) -> anyhow::Result<()> {
-    let addr: std::net::SocketAddr = format!("0.0.0.0:{}", port).parse()?;
+pub async fn run_tcp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -> anyhow::Result<()> {
+    let addr: std::net::SocketAddr = addr.parse()?;
 
     // Use socket2 for SO_REUSEPORT/SO_REUSEADDR support
     let listener = if config.tweak.tcp_reuseport == Some(true) {

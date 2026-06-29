@@ -8,94 +8,106 @@ use colored::*;
 /// Build query string from probe args with soft tolerance
 /// Only includes parameters relevant to the probe type
 pub fn build_probe_query(args: &crate::ProbeArgs) -> String {
-    let mut params = Vec::new();
+    use url::form_urlencoded::Serializer;
 
-    // 软容错：type 枚举校验
     let probe_type = clamp_enum(args.r#type.as_deref(), PROBE_TYPES, "ping");
-    params.push(format!("type={}", probe_type));
-    let target = args.target.as_deref().unwrap_or("");
-    params.push(format!("target={}", target));
+    let mut encoder = Serializer::new(String::new());
+    encoder.append_pair("type", probe_type);
+    encoder.append_pair("target", args.target.as_deref().unwrap_or(""));
 
-    // Common params for all types
-    // timeout: clamp to 100-300000
     let timeout = args.timeout.unwrap_or(1000).clamp(100, 300000);
-    params.push(format!("timeout={}", timeout));
+    encoder.append_pair("timeout", &timeout.to_string());
 
-    // inet: 软容错，无效值不传（走自动检测）
     if let Some(inet) = parse_inet(args.inet.as_deref()) {
-        params.push(format!("inet={}", inet));
+        encoder.append_pair("inet", &inet);
     }
 
-    // Type-specific params
+    // Type-specific params (append_pair automatically URL-encodes values)
     match probe_type {
         "ping" | "icmp" => {
             let count = args.count.unwrap_or(10).clamp(1, 1000);
-            params.push(format!("count={}", count));
+            encoder.append_pair("count", &count.to_string());
             let interval = args.interval.unwrap_or(500).clamp(10, 60000);
-            params.push(format!("interval={}", interval));
+            encoder.append_pair("interval", &interval.to_string());
             let ping_mode = clamp_enum(args.ping_mode.as_deref(), PING_MODES, "native");
-            params.push(format!("ping_mode={}", ping_mode));
+            encoder.append_pair("ping_mode", ping_mode);
         }
         "tcping" => {
-            params.push(format!("port={}", args.port.unwrap_or(80).clamp(1, 65535)));
+            let port = args.port.unwrap_or(80).clamp(1, 65535);
+            encoder.append_pair("port", &port.to_string());
             let count = args.count.unwrap_or(10).clamp(1, 1000);
-            params.push(format!("count={}", count));
+            encoder.append_pair("count", &count.to_string());
             let interval = args.interval.unwrap_or(500).clamp(10, 60000);
-            params.push(format!("interval={}", interval));
+            encoder.append_pair("interval", &interval.to_string());
             let tcping_mode = clamp_enum(args.tcping_mode.as_deref(), TCPING_MODES, "full");
-            params.push(format!("tcping_mode={}", tcping_mode));
+            encoder.append_pair("tcping_mode", tcping_mode);
         }
         "httping" | "httpcheck" => {
-            params.push(format!("port={}", args.port.unwrap_or(80).clamp(1, 65535)));
+            let port = args.port.unwrap_or(80).clamp(1, 65535);
+            encoder.append_pair("port", &port.to_string());
             let count = args.count.unwrap_or(10).clamp(1, 1000);
-            params.push(format!("count={}", count));
+            encoder.append_pair("count", &count.to_string());
             let interval = args.interval.unwrap_or(500).clamp(10, 60000);
-            params.push(format!("interval={}", interval));
+            encoder.append_pair("interval", &interval.to_string());
             let method = parse_method(args.method.as_deref());
-            params.push(format!("method={}", method));
+            encoder.append_pair("method", &method);
             if let Some(ref http_domain) = args.http_domain {
-                params.push(format!("http_domain={}", http_domain));
+                encoder.append_pair("http_domain", http_domain);
             }
             let path = parse_path(args.path.as_deref());
-            params.push(format!("path={}", path));
+            encoder.append_pair("path", &path);
             let ua = clamp_enum(args.ua.as_deref(), UA_PRESETS, "chrome");
-            params.push(format!("ua={}", ua));
+            encoder.append_pair("ua", ua);
             if let Some(ssl) = args.ssl {
                 if ssl {
-                    params.push("ssl=yes".into());
+                    encoder.append_pair("ssl", "yes");
                 }
             }
         }
         "dns" => {
             let qtype = clamp_enum(args.qtype.as_deref(), DNS_QTYPES, "A");
-            params.push(format!("qtype={}", qtype));
+            encoder.append_pair("qtype", qtype);
             if let Some(dns) = parse_dns(args.dns.as_deref()) {
-                params.push(format!("dns={}", dns));
+                encoder.append_pair("dns", &dns);
             }
             let count = args.count.unwrap_or(10).clamp(1, 1000);
-            params.push(format!("count={}", count));
+            encoder.append_pair("count", &count.to_string());
             let interval = args.interval.unwrap_or(500).clamp(10, 60000);
-            params.push(format!("interval={}", interval));
+            encoder.append_pair("interval", &interval.to_string());
         }
         "mtr" => {
-            params.push(format!("port={}", args.port.unwrap_or(80).clamp(1, 65535)));
+            let port = args.port.unwrap_or(80).clamp(1, 65535);
+            encoder.append_pair("port", &port.to_string());
             let count = args.count.unwrap_or(10).clamp(1, 1000);
-            params.push(format!("count={}", count));
+            encoder.append_pair("count", &count.to_string());
         }
         "sslinfo" => {
-            params.push(format!("port={}", args.port.unwrap_or(443).clamp(1, 65535)));
+            let port = args.port.unwrap_or(443).clamp(1, 65535);
+            encoder.append_pair("port", &port.to_string());
+        }
+        "httpload" => {
+            let port = args.port.unwrap_or(80).clamp(1, 65535);
+            encoder.append_pair("port", &port.to_string());
+            let load_type = clamp_enum(args.load_type.as_deref(), LOAD_TYPES, "download");
+            encoder.append_pair("load_type", load_type);
+            let coroutine = args.coroutine.unwrap_or(5).clamp(1, 100);
+            encoder.append_pair("coroutine", &coroutine.to_string());
+            let ua = clamp_enum(args.ua.as_deref(), UA_PRESETS, "chrome");
+            encoder.append_pair("ua", ua);
+            let timeout = args.timeout.unwrap_or(15000).clamp(1000, 60000);
+            encoder.append_pair("timeout", &timeout.to_string());
         }
         _ => {
-            // Fallback: send all params
-            params.push(format!("port={}", args.port.unwrap_or(80).clamp(1, 65535)));
+            let port = args.port.unwrap_or(80).clamp(1, 65535);
+            encoder.append_pair("port", &port.to_string());
             let count = args.count.unwrap_or(10).clamp(1, 1000);
-            params.push(format!("count={}", count));
+            encoder.append_pair("count", &count.to_string());
             let interval = args.interval.unwrap_or(500).clamp(10, 60000);
-            params.push(format!("interval={}", interval));
+            encoder.append_pair("interval", &interval.to_string());
         }
     }
 
-    params.join("&")
+    encoder.finish()
 }
 
 /// Get client version string
@@ -128,9 +140,10 @@ pub async fn probe_sequential(endpoints: &[String], query: &str, enc_key: Option
         match result {
             Ok(v) => results.push(v),
             Err(e) => {
+                let msg = format!("{}", e);
                 results.push(serde_json::json!({
                     "status": 0,
-                    "message": format!("Error: {}", e),
+                    "message": msg,
                     "server": endpoint,
                 }));
             }
@@ -171,44 +184,60 @@ async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str
         .into_owned()
         .collect();
     
-    let (body_data, is_encrypted) = if let Some(key) = enc_key {
-        // Encrypt params
-        let json = serde_json::to_vec(&params)?;
-        let encrypted = crypto::encrypt_to_base64(key, &json)?;
-        let body = serde_json::json!({ "data": encrypted });
-        (body, true)
-    } else {
-        // Unencrypted JSON
-        (serde_json::json!(params), false)
-    };
-    
+    let is_encrypted = enc_key.is_some();
+
     if debug {
         let original_params = format!("/probe?{}", query);
         let encoded_params = serde_json::to_string_pretty(&params)?;
         print_debug_request(endpoint, "POST", &original_params, Some(&encoded_params));
     }
-    
+
     // Build request
     let mut req_builder = client.post(format!("http://{}/probe", endpoint))
-        .header("User-Agent", get_client_version())
-        .header("Content-Type", "application/json");
-    
-    if is_encrypted {
-        req_builder = req_builder.header("X-Enc", "chacha20");
-    }
-    
-    let resp = req_builder.json(&body_data).send().await?;
+        .header("User-Agent", get_client_version());
+
+    let resp = if is_encrypted {
+        // Encrypted: JSON → zstd compress → encrypt → raw bytes as body
+        let key = enc_key.unwrap();
+        let json = serde_json::to_vec(&params)?;
+        let encrypted = crypto::encrypt_bytes(key, &json)?;
+        req_builder = req_builder
+            .header("Content-Type", "application/octet-stream")
+            .header("X-Enc", "chacha20");
+        req_builder.body(encrypted).send().await?
+    } else {
+        // Unencrypted: JSON body
+        req_builder = req_builder.header("Content-Type", "application/json");
+        req_builder.json(&serde_json::json!(params)).send().await?
+    };
     
     let status = resp.status();
     let headers = resp.headers().clone();
-    let body = resp.text().await?;
+
+    // Check if response is encrypted (raw octet-stream)
+    let resp_encrypted = headers.get("X-Enc").and_then(|v| v.to_str().ok()) == Some("chacha20");
+
+    // Get body as text (unencrypted) or raw bytes (encrypted)
+    let decrypted_body = if resp_encrypted {
+        if let Some(key) = enc_key {
+            let body_bytes = resp.bytes().await?;
+            match crypto::decrypt_bytes(key, &body_bytes) {
+                Ok(decrypted) => String::from_utf8(decrypted).unwrap_or_default(),
+                Err(_) => String::new(),
+            }
+        } else {
+            String::new()
+        }
+    } else {
+        resp.text().await?
+    };
     
     if debug {
-        // Use the is_encrypted flag from request building, not response headers
-        print_debug_response(endpoint, status.as_u16(), is_encrypted, &headers, &body);
+        // Use the response encryption flag for debug output
+        print_debug_response(endpoint, status.as_u16(), resp_encrypted, &headers, &decrypted_body);
     }
     
-    let value: Value = serde_json::from_str(&body)?;
+    let value: Value = serde_json::from_str(&decrypted_body)?;
     Ok(value)
 }
 
@@ -239,7 +268,7 @@ pub async fn probe_parallel(endpoints: &[String], query: &str, enc_key: Option<&
                     Ok(v) => v,
                     Err(e) => serde_json::json!({
                         "status": 0,
-                        "message": format!("Error: {}", e),
+                        "message": format!("{}", e),
                         "server": endpoint,
                     }),
                 }
@@ -249,7 +278,7 @@ pub async fn probe_parallel(endpoints: &[String], query: &str, enc_key: Option<&
                     Ok(v) => v,
                     Err(e) => serde_json::json!({
                         "status": 0,
-                        "message": format!("Error: {}", e),
+                        "message": format!("{}", e),
                         "server": endpoint,
                     }),
                 }
@@ -412,8 +441,12 @@ async fn run_tcp_speedtest_single(
     };
 
     // Measure latency via TCP connect time
-    let latency_ms = match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(addr)).await {
-        Ok(Ok(_)) => 0.0, // Connection successful, latency not measured precisely
+    let latency_ms = match tokio::time::timeout(Duration::from_secs(2), async {
+        let start = std::time::Instant::now();
+        let _ = TcpStream::connect(addr).await?;
+        Ok::<_, std::io::Error>(start.elapsed().as_secs_f64() * 1000.0)
+    }).await {
+        Ok(Ok(ms)) => ms,
         _ => 0.0,
     };
 
@@ -489,7 +522,6 @@ async fn run_udp_speedtest_single(
     let start = Instant::now();
     let mut buf = vec![0u8; 65536];
     let mut received: u64 = 0;
-    let mut packets: u32 = 0;
 
     loop {
         match tokio::time::timeout(
@@ -500,8 +532,8 @@ async fn run_udp_speedtest_single(
         {
             Ok(Ok(n)) => {
                 received += n as u64;
-                packets += 1;
-                if packets > 100 {
+                // Exit on "DONE" marker sent by server
+                if n == 4 && &buf[..n] == b"DONE" {
                     break;
                 }
             }
@@ -532,41 +564,76 @@ fn print_debug_header(endpoint: &str) {
     println!();
 }
 
-/// Pretty-print JSON string with syntax highlighting
+/// Pretty-print JSON string with jq-compatible syntax highlighting
 fn print_json_highlighted(json_str: &str) {
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(json_str) {
         if let Ok(pretty) = serde_json::to_string_pretty(&value) {
             for line in pretty.lines() {
-                // Simple JSON syntax highlighting
+                let indent_len = line.len() - line.trim_start().len();
                 let trimmed = line.trim_start();
+
+                // Detect key-value pattern: "key": value
                 if trimmed.starts_with('"') && trimmed.contains("\":") {
-                    // Key line
                     if let Some(colon_pos) = trimmed.find("\":") {
-                        let key_part = &trimmed[..colon_pos + 1];
-                        let rest = &trimmed[colon_pos + 1..];
-                        print!("{}{}", "  ".repeat(line.len() - trimmed.len()), key_part.bright_cyan());
-                        println!("{}", rest);
-                    } else {
-                        println!("{}", line);
+                        let key_part = &trimmed[..colon_pos + 1]; // "key"
+                        let after_key = &trimmed[colon_pos + 1..]; // : value
+                        let value_trimmed = after_key.trim_start_matches(':').trim_start();
+
+                        // Determine value color
+                        let colored_value = color_json_value(value_trimmed);
+
+                        print!("{}", " ".repeat(indent_len));
+                        print!("{}", key_part.blue());
+                        print!(": ");
+                        println!("{}", colored_value);
+                        continue;
                     }
-                } else if trimmed.starts_with('"') {
-                    // String value
-                    println!("{}", line.green());
-                } else if trimmed.starts_with(|c: char| c.is_ascii_digit()) || trimmed.starts_with('-') {
-                    // Number value
-                    println!("{}", line.yellow());
-                } else if trimmed == "true" || trimmed == "false" || trimmed == "null" {
-                    // Boolean/null value
-                    println!("{}", line.magenta());
-                } else {
-                    println!("{}", line);
                 }
+
+                // Standalone value (array elements, etc.)
+                let colored = color_json_line(trimmed);
+                print!("{}", " ".repeat(indent_len));
+                println!("{}", colored);
             }
             return;
         }
     }
-    // Fallback: print as-is
     println!("{}", json_str);
+}
+
+/// Color a JSON value string (jq-compatible colors)
+fn color_json_value(val: &str) -> String {
+    let val = val.trim_end_matches(',');
+
+    if val.starts_with('"') {
+        // String value
+        val.green().to_string()
+    } else if val == "true" || val == "false" || val == "null" {
+        // Boolean/null
+        val.yellow().to_string()
+    } else if val.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
+        // Number — jq uses default color (no color)
+        val.normal().to_string()
+    } else {
+        // Object/array start or other
+        val.normal().to_string()
+    }
+}
+
+/// Color a full JSON line (for non key-value lines)
+fn color_json_line(line: &str) -> String {
+    if line.starts_with('"') {
+        // String value (array element)
+        line.green().to_string()
+    } else if line == "true" || line == "false" || line == "null" {
+        line.yellow().to_string()
+    } else if line.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
+        // Number — default color
+        line.normal().to_string()
+    } else {
+        // Brackets, braces, etc. — default
+        line.normal().to_string()
+    }
 }
 
 /// Print debug request information

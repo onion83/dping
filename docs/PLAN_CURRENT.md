@@ -7,6 +7,52 @@
 
 ## 更新日志
 
+### 2026-06-29
+- **大版本更新**：
+  - 项目级代码审查修复 17 项（UDP speedtest bug、jitter 统计、handler 重复代码等）
+  - 加密通信重构（raw octet-stream + zstd 压缩，chacha20poly1305 0.11 适配）
+  - 新增 httpload 探测类型（多协程下载测速，P95 Mbps，--httpload-preset 预设 URL）
+  - UI/UX 全面优化（字段顺序、jq 配色、表格视图、json view）
+  - Makefile 新增 make dist（编译 + Ansible 部署）
+
+### 2026-06-27 (续5)
+- **项目级代码审查修复（11 项）**：
+  - 🔴 UDP speedtest 服务端修复（Arc 重构 + 端口匹配 + 移除 break）
+  - 🔴 jitter 统计修复（基于原始时间序列）
+  - 🔴 加密文档全面更新（/api→/probe，api:→probe:，enc_key→encrypt.key）
+  - 🔴 Hurl 测试路由修复（/?→/probe?）
+  - 🟡 UDP 客户端移除 100 包上限（改 DONE 标记）
+  - 🟡 TCP speedtest 支持 bind_ip 配置
+  - 🟡 localdns 参数实现（localdns=yes 用系统 DNS）
+  - 🟡 config serde default 与 Default impl 一致
+  - 🟡 api.md 错误响应示例更新（content: null）
+  - 🟡 TODO.md 描述更新
+
+### 2026-06-27 (续4)
+- **代码审查修复（7 项 Issue）**：
+  - 🔴 消除 main.rs handler 重复代码 ~200 行（提取 `build_probe_params`、`build_probe_response`、`parse_encrypted_body`）
+  - 🔴 错误响应 `content` 从硬编码 `PingContent` 改为 `Option<ProbeContent>`（None 时 JSON 为 null）
+  - 🟡 `build_probe_query` 使用 `url::form_urlencoded` 正确编码 URL
+  - 🟡 CLI `--ping-mode` 帮助文本修正
+  - 🟡 `do_ping_system` 使用 `params.timeout_ms`（平台区分 Linux/macOS）
+  - 🟡 `tui.rs` 新增 `truncate_chars()` 修复多字节 UTF-8 字符切片 panic
+  - 🟡 speedtest latency 实际测量 TCP 连接耗时
+
+### 2026-06-27 (续3)
+- **icmp 探测类型合并**：删除 `icmp.rs`，将 `icmp` 作为 `ping` 的别名（强制 `ping_mode=native`），消除重复代码
+- **API 文档清理**：
+  - 删除"向后兼容"章节（旧参数别名已全部清除）
+  - 删除"旧 API（已废弃）"示例代码
+  - 删除 `nattest` 探测类型和配置示例
+  - 更新探测 API 路径：移除已删除的 `/` 路由，只保留 `/probe`
+  - 更新 `icmp` 说明为 `ping` 的别名
+- **README.md 更新**：
+  - 修复架构图：移除 `nattest(占位)`
+  - 更新探测类型表：添加 `icmp` 类型，更新 `ping` 描述
+  - 修复服务器启动命令：`--probe-server-port` → `--probe-port`
+  - 修复探测命令：`api` 子命令 → `probe`，`--host` → `--target`
+  - 修复配置文件示例：`probe-server` → `probe`，`speedtest-server` → `speedtest`
+
 ### 2026-06-27 (续2)
 - **Linux 原生 ICMP 修复**：`SOCK_DGRAM` → `SOCK_RAW`，修复 Linux 内核覆盖 ICMP identifier 导致 100% 丢包
 - **IPv6 双栈绑定修复**：新增 `is_ipv6_supported()` 探测，避免 `0.0.0.0` + `[::]` 端口冲突
@@ -16,6 +62,10 @@
 - **子进程超时保护**：ping 4 秒、mtr 10 秒硬超时，防止外部命令挂起
 - **Speedtest 端口 0 禁用**：端口配置为 0 时跳过，全部为 0 则禁用 speedtest 服务
 - **Simple 视图修复**：TUI `render_simple_ping` 读取 `data.ping_mode` 而非 `data.content.ping_mode`
+- **加密响应加密修复**：服务器收到加密请求时，响应也必须加密返回（之前返回明文，严重安全漏洞）
+  - 服务器端：`handle_probe_encrypted` 在响应构建后用 `crypto::encrypt_to_base64` 加密，返回 `{"data": "..."}` + `X-Enc: chacha20`
+  - 客户端：`probe_single_post` 检测 `X-Enc` 响应头并自动解密，debug 输出显示明文
+  - 测试脚本：清除 `DPING_SERVER_CONF` 环境变量，修复 `--probe-server-port` → `--probe-port`
 
 ### 2026-06-27 (续)
 - 修复 dping-cli 配置文件读取：配置文件中的 `type`、`sequence`、`target` 等参数现在能正确覆盖默认值

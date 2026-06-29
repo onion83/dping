@@ -5,7 +5,7 @@ pub mod httpcheck;
 pub mod dns;
 pub mod mtr;
 pub mod sslinfo;
-pub mod icmp;
+pub mod httpload;
 
 use dping::proto::ProbeContent;
 use hickory_resolver::config::{NameServerConfig, ResolverConfig};
@@ -13,15 +13,28 @@ use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::{RData, RecordType};
 use hickory_resolver::TokioResolver;
 
-/// Probe result with metadata separated from content
+/// Probe result with metadata separated from content.
+/// `content` is `None` when the probe failed (used for error responses).
 #[derive(Debug, Clone)]
 pub struct ProbeResult {
-    pub content: ProbeContent,
+    pub content: Option<ProbeContent>,
     pub dns_server: String,
     pub resolve_ip: String,
     pub target_ip: String,
     pub ping_mode: Option<String>,
     pub tcping_mode: Option<String>,
+}
+
+/// Build an empty error result (no content) for failed probes
+pub fn empty_error_result() -> ProbeResult {
+    ProbeResult {
+        content: None,
+        dns_server: String::new(),
+        resolve_ip: String::new(),
+        target_ip: String::new(),
+        ping_mode: None,
+        tcping_mode: None,
+    }
 }
 
 /// Get user agent string from preset name
@@ -56,6 +69,8 @@ pub struct ProbeParams {
     pub qtype: String,
     pub dns: Option<String>,
     pub ping_mode: String,  // "os" or "native", default "native"
+    pub load_type: String,  // "download" or "upload", default "download" (httpload)
+    pub coroutine: u32,     // concurrent connections for httpload, default 5
 }
 
 impl Default for ProbeParams {
@@ -79,6 +94,8 @@ impl Default for ProbeParams {
             qtype: "A".into(),
             dns: None,
             ping_mode: "native".into(),
+            load_type: "download".into(),
+            coroutine: 5,
         }
     }
 }
@@ -87,13 +104,20 @@ impl Default for ProbeParams {
 pub async fn execute_probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     match params.probe_type.as_str() {
         "ping" => ping::probe(params).await,
-        "icmp" => icmp::probe(params).await.map_err(|e| anyhow::anyhow!(e)),
+        // "icmp" is an alias for "ping" with forced native mode
+        "icmp" => {
+            let mut icmp_params = params.clone();
+            icmp_params.probe_type = "ping".into();
+            icmp_params.ping_mode = "native".into();
+            ping::probe(&icmp_params).await
+        },
         "tcping" => tcping::probe(params).await,
         "httping" => httping::probe(params).await,
         "httpcheck" => httpcheck::probe(params).await,
         "dns" => dns::probe(params).await,
         "mtr" => mtr::probe(params).await,
         "sslinfo" => sslinfo::probe(params).await,
+        "httpload" => httpload::probe(params).await,
         _ => anyhow::bail!("Unknown probe type: {}", params.probe_type),
     }
 }

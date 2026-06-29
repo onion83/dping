@@ -31,16 +31,16 @@ dping 是一个分布式网络拨测系统，采用 C/S 架构：
 支持的探测类型：
 | 类型 | 说明 | 实现状态 |
 |------|------|----------|
-| `ping` | ICMP Ping（系统命令） | ✅ 已实现 |
-| `icmp` | 原生 ICMP Echo | ✅ 已实现（需 root） |
+| `ping` | ICMP Ping（支持系统命令和原生 ICMP） | ✅ 已实现 |
+| `icmp` | 原生 ICMP Echo（`ping` 的别名，强制 `ping_mode=native`） | ✅ 已实现（需 root） |
 | `tcping` | TCP 连接测试 | ✅ 已实现 |
 | `httping` | HTTP TTFB 测量 | ✅ 已实现 |
 | `httpcheck` | HTTP 响应检查 | ✅ 已实现 |
 | `dns` | DNS 解析查询 | ✅ 已实现 |
 | `mtr` | 路由跟踪 | ✅ 已实现 |
 | `sslinfo` | SSL 证书信息 | ✅ 已实现 |
+| `httpload` | HTTP 下载/上传测速 | ✅ 已实现（多协程，P95 Mbps） |
 | `speedtest` | 网络测速 | ✅ 已实现（独立端口） |
-| `nattest` | NAT 类型测试 | ❌ 未实现（仅占位） |
 
 ---
 
@@ -48,19 +48,7 @@ dping 是一个分布式网络拨测系统，采用 C/S 架构：
 
 ### 1. 统一目标参数 `target`
 
-所有探测类型使用统一的 `target` 参数替代原来的 `host`、`domain`、`url`：
-
-```bash
-# 旧 API（已废弃）
-GET /?type=ping&host=8.8.8.8
-GET /?type=dns&domain=example.com
-GET /?type=httpcheck&url=https://example.com
-
-# 新 API
-GET /?type=ping&target=8.8.8.8
-GET /?type=dns&target=example.com
-GET /?type=httpcheck&target=https://example.com
-```
+所有探测类型使用统一的 `target` 参数：
 
 ### 2. 统一参数命名
 
@@ -80,10 +68,6 @@ GET /?type=httpcheck&target=https://example.com
 | `qtype` | DNS 查询类型 | dns |
 | `tcping_mode` | TCP 模式 | tcping |
 | `ping_mode` | Ping 模式 | ping |
-
-### 3. 向后兼容
-
-服务器端保留旧参数名作为别名，优先级：`target` > `host` > `domain` > `url`
 
 ---
 
@@ -181,17 +165,7 @@ GET /?type=httpcheck&target=https://example.com
         "dns_server": "",
         "resolve_ip": "",
         "target_ip": "",
-        "content": {
-            "avg": 0.0,
-            "min": 0.0,
-            "max": 0.0,
-            "p50": 0.0,
-            "p95": 0.0,
-            "p99": 0.0,
-            "stddev": 0.0,
-            "jitter": 0.0,
-            "loss": 100.0
-        }
+        "content": null
     }
 }
 ```
@@ -223,11 +197,8 @@ GET /health
 #### 探测 API
 
 ```
-GET /?type=<probe_type>&target=<target>&...
 GET /probe?type=<probe_type>&target=<target>&...
 ```
-
-两个路径功能完全相同。
 
 **通用请求参数**：
 
@@ -270,13 +241,17 @@ dping-cli speedtest --endpoint 127.0.0.1 --mode tcp [OPTIONS]
 | `--inet` | 地址类型 | 自动 |
 | `--tcping-mode` | TCP 模式（syn/full） | `full` |
 | `--ping-mode` | Ping 模式（os/native） | `native` |
-| `--sequence` | 执行顺序 | `order` |
+| `--sequence` | 执行顺序（order/parallel） | `order` |
+| `--view` | 结果视图（simple/tui/json） | `simple` |
 | `--method` | HTTP 方法 | `GET` |
 | `--path` | HTTP 路径 | `/` |
 | `--ua` | User-Agent | `chrome` |
 | `--ssl` | 使用 HTTPS | `false` |
 | `--qtype` | DNS 查询类型 | `A` |
 | `--dns` | DNS 服务器 | - |
+| `--load-type` | httpload 测试类型（download/upload） | `download` |
+| `--coroutine` | httpload 并发连接数 | `5` |
+| `--httpload-preset` | httpload 预设 URL（cn/cb/sg/jp/kr/us） | `cn` |
 | `--config` | 配置文件路径 | - |
 
 **Speedtest 参数**：
@@ -325,9 +300,6 @@ dping-cli:
       udp_recv_buffer: 4194304
       udp_send_buffer: 4194304
 
-  nattest:
-    endpoint:
-      - 127.0.0.1:6668
 ```
 
 **配置优先级**：命令行参数 > 配置文件 > 环境变量 > 默认值
@@ -738,6 +710,75 @@ GET /?type=sslinfo&target=example.com&port=443&inet=ipv4
 
 ---
 
+### httpload
+
+HTTP 下载/上传测速（多协程并发，P95 Mbps）。
+
+**请求示例**：
+
+```
+GET /probe?type=httpload&target=http://example.com/file.bin&load_type=download&coroutine=5&timeout=15000
+```
+
+**请求参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `type` | `String` | 是 | - | 固定为 `httpload` |
+| `target` | `String` | 是 | - | 目标 URL |
+| `load_type` | `String` | 否 | `"download"` | `download` 或 `upload`（upload 暂未实现） |
+| `coroutine` | `u32` | 否 | `5` | 并发连接数（1-100） |
+| `timeout` | `u64` | 否 | `15000` | 测试时长（毫秒，1000-60000） |
+| `ua` | `String` | 否 | `"chrome"` | User-Agent 预设 |
+| `inet` | `String` | 否 | 自动 | `ipv4` 或 `ipv6` |
+| `dns` | `String` | 否 | 系统 DNS | 自定义 DNS 服务器 IP |
+
+**响应 data**：
+
+```json
+{
+    "type": "httpload",
+    "dns_server": "system",
+    "resolve_ip": "93.184.216.34",
+    "target_ip": "93.184.216.34",
+    "content": {
+        "load_type": "download",
+        "coroutine": 5,
+        "duration_ms": 15000,
+        "total_bytes": 125829120,
+        "avg_mbps": 67.11,
+        "p95_mbps": 72.34,
+        "p99_mbps": 78.12
+    }
+}
+```
+
+**content 字段**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `load_type` | `String` | 测试类型（download/upload） |
+| `coroutine` | `u32` | 并发连接数 |
+| `duration_ms` | `u64` | 实际测试时长（毫秒） |
+| `total_bytes` | `u64` | 总传输字节数 |
+| `avg_mbps` | `f64` | 平均速度（Mbps） |
+| `p95_mbps` | `f64` | P95 速度（Mbps，基于每秒采样） |
+| `p99_mbps` | `f64` | P99 速度（Mbps） |
+
+**客户端 --httpload-preset 参数**：
+
+当 `--target` 未指定时，可使用 `--httpload-preset` 从预设 URL 列表中随机选取：
+
+| preset | 说明 |
+|--------|------|
+| `cn` | 国内测速 URL（内置默认） |
+| `cb` | 海外测速 URL（内置） |
+| `sg`/`jp`/`kr`/`us` | 各区域测速 URL（需在配置文件中定义） |
+
+配置文件 `httpload-preset` 会覆盖合并内置预设。
+
+---
+
 ## 状态码与错误类型
 
 ### HTTP 状态码
@@ -808,10 +849,6 @@ dping-server:
       udp_recv_buffer: 4194304
       udp_send_buffer: 4194304
   
-  nattest-server:
-    port:
-      - 7000
-      - 7001
 ```
 
 ### B. API 测试

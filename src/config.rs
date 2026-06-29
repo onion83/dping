@@ -20,7 +20,7 @@ fn default_server_name() -> String {
 }
 
 fn default_server_version() -> String {
-    "2026.06.22".into()
+    env!("CARGO_PKG_VERSION").into()
 }
 
 impl Default for ServerConfig {
@@ -164,9 +164,13 @@ pub struct ClientEncryptConfig {
     pub require_enc: EncryptMode,
 }
 
+fn default_probe_endpoint() -> Vec<String> {
+    vec!["127.0.0.1:6666".into()]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeClientConfig {
-    #[serde(default)]
+    #[serde(default = "default_probe_endpoint")]
     pub endpoint: Vec<String>,
     #[serde(default)]
     pub target: Option<String>,
@@ -206,6 +210,10 @@ pub struct ProbeClientConfig {
     pub request_method: Option<String>,
     #[serde(default)]
     pub view: Option<String>,
+    /// Httpload preset URLs: map of preset name → list of URLs
+    /// e.g. { cn: [...], cb: [...], sg: [...] }
+    #[serde(default, rename = "httpload-preset")]
+    pub httpload_preset: std::collections::HashMap<String, Vec<String>>,
     #[serde(default)]
     pub encrypt: ClientEncryptConfig,
 }
@@ -221,7 +229,7 @@ fn default_sequence() -> String {
 impl Default for ProbeClientConfig {
     fn default() -> Self {
         Self {
-            endpoint: vec!["127.0.0.1:6666".into()],
+            endpoint: default_probe_endpoint(),
             target: None,
             r#type: default_probe_type(),
             sequence: default_sequence(),
@@ -241,6 +249,7 @@ impl Default for ProbeClientConfig {
             dns: None,
             request_method: None,
             view: None,
+            httpload_preset: std::collections::HashMap::new(),
             encrypt: ClientEncryptConfig::default(),
         }
     }

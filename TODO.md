@@ -9,20 +9,19 @@
 - [x] Basic CLI scaffolding for dping-server and dping-cli
 
 ## Phase 2: Probe Server Core ✅
-- [x] HTTP server framework (axum, multi-port binding)
+- [x] HTTP server framework (axum, multi-port binding, dual-stack IPv4/IPv6)
 - [x] Common API response builder (hostname, WAN/LAN IP detection)
-- [x] Request router (/probe?type=ping&host=...)
+- [x] Request router (/probe?type=ping&target=...)
 
 ## Phase 3: Probe Implementations (Server-side) ✅
-- [x] ICMP ping probe — raw socket (libc), IPv4/IPv6, requires root/CAP_NET_RAW
+- [x] ICMP ping probe — native ICMP via surge-ping (IPv4/IPv6, requires root/CAP_NET_RAW)
 - [x] ICMP ping probe — system ping command fallback (portable, no root)
-- [x] TCP ping probe — SYN mode (non-blocking connect + poll, measures SYN→SYN-ACK)
 - [x] TCP ping probe — full handshake mode (TcpStream::connect_timeout)
-- [x] HTTP ping probe (reqwest, first-byte timing, URL priority)
+- [x] HTTP ping probe (reqwest, first-byte/TTFB timing, URL priority)
 - [x] HTTP check probe (status code, headers, body snippet)
-- [x] DNS probe (hickory-resolver, A/AAAA/MX/TXT)
+- [x] DNS probe (hickory-resolver, A/AAAA/CNAME/MX/TXT/NS/SOA/SRV/CAA/HTTPS/SVCB/PTR/ANY)
 - [x] MTR probe (capture mtr -j output)
-- [x] SSL info probe (rustls certificate extraction)
+- [x] SSL info probe (rustls + x509-parser certificate extraction)
 
 ## Phase 4: Speedtest Server ✅
 - [x] TCP speedtest server (tokio, multi-connection, data streaming)

@@ -117,11 +117,11 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         .to_string();
 
     Ok(ProbeResult {
-        content: ProbeContent::Httpcheck(HttpcheckContent {
+        content: Some(ProbeContent::Httpcheck(HttpcheckContent {
             status,
             headers,
             body,
-        }),
+        })),
         dns_server: dns_result.dns_server,
         resolve_ip: dns_result.resolve_ips.join(" "),
         target_ip,

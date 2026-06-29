@@ -49,9 +49,10 @@ echo -e "${YELLOW}Building dping-server...${NC}"
 cd "$PROJECT_DIR"
 cargo build -p dping-server 2>&1 | tail -5
 
-# Start server
+# Start server (unset DPING_SERVER_CONF to avoid loading encrypted config)
 echo -e "${YELLOW}Starting dping-server on port $PORT...${NC}"
-RUST_LOG=dping=info "$SERVER_BIN" --probe-server-port "$PORT" &
+unset DPING_SERVER_CONF
+RUST_LOG=dping=info "$SERVER_BIN" --probe-port "$PORT" &
 SERVER_PID=$!
 
 # Wait for server to be ready

@@ -8,7 +8,12 @@ use hickory_resolver::TokioResolver;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let domain = &params.target;
-    let dns_server = if let Some(ref dns) = params.dns {
+
+    // localdns=yes: force use of system DNS (ignores custom dns parameter)
+    // localdns=no (default): use custom dns if specified, otherwise system DNS
+    let dns_server = if params.localdns {
+        "system".to_string()
+    } else if let Some(ref dns) = params.dns {
         dns.clone()
     } else {
         "system".to_string()
@@ -62,12 +67,12 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     }
 
     Ok(ProbeResult {
-        content: ProbeContent::Dns(DnsContent {
+        content: Some(ProbeContent::Dns(DnsContent {
             qtype: qtype_str,
             ttl,
             cname: cnames.join("\n"),
             answer: answers.join("\n"),
-        }),
+        })),
         dns_server,
         resolve_ip: String::new(),  // DNS probe doesn't have a single target IP
         target_ip: domain.clone(),  // For DNS, target_ip is the domain name

@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2026.6.27"
+version = "2026.6.29"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/onion/dping"
@@ -26,7 +26,7 @@ axum = "0.8"
 reqwest = { version = "0.13", features = ["json", "rustls"], default-features = false }
 # Serialization
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
 # CLI
 clap = { version = "4", features = ["derive"] }
@@ -58,14 +58,18 @@ socket2 = "0.6"
 fastrand = "2"
 # Low-level libc bindings
 libc = "0.2"
+# Async ICMP ping library (replaces hand-rolled libc raw sockets)
+surge-ping = "0.8"
 # X.509 certificate parsing
 x509-parser = "0.18"
 # Encryption (ChaCha20-Poly1305 AEAD)
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 # Base64 encoding for encrypted payloads
 base64 = "0.22"
+# Zstd compression for encrypted payloads
+zstd = "0.13"
 # Colored terminal output
-colored = "2"
+colored = "3.1.1"
 
 [dependencies]
 serde.workspace = true
@@ -75,6 +79,8 @@ url.workspace = true
 anyhow.workspace = true
 chacha20poly1305.workspace = true
 base64.workspace = true
+fastrand.workspace = true
+zstd.workspace = true
 
 [profile.release]
 opt-level = "z"

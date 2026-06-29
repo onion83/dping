@@ -20,6 +20,10 @@ LINKER_WIN64 = x86_64-w64-mingw32-gcc
 LINKER_LINUX_AMD64 = x86_64-linux-musl-gcc
 LINKER_LINUX_ARM64 = aarch64-linux-musl-gcc
 
+# Ansible 部署配置
+ANSIBLE_INVENTORY = /Users/onion/ansible/vps.ini
+ANSIBLE_PLAYBOOK = /Users/onion/ansible/dist-dping.yaml
+
 # 颜色定义
 BLUE = \033[1;34m
 GREEN = \033[1;32m
@@ -30,7 +34,7 @@ RESET = \033[0m
 	windows-x64 windows-arm64 \
 	macos-x64 macos-arm64 server-macos-arm64 \
 	linux-x64 linux-arm64 \
-	check-version
+	check-version dist distdir
 
 all: server-macos-arm64
 
@@ -69,6 +73,9 @@ help:
 	@echo "  $(GREEN)make server-macos-arm64$(RESET) - macOS ARM64 仅服务器端"
 	@echo "  $(GREEN)make windows-x64$(RESET)      - Windows x64"
 	@echo ""
+	@echo "发布:"
+	@echo "  $(GREEN)make dist$(RESET)             - 编译 macOS ARM64 + 创建稳定链接 + Ansible 部署"
+	@echo ""
 	@echo "其他:"
 	@echo "  $(GREEN)make clean$(RESET)            - 清理编译产物"
 	@echo "  $(GREEN)make check-version$(RESET)    - 显示当前版本"
@@ -82,11 +89,12 @@ clean:
 	cargo clean
 	rm -rf $(DIST_DIR)
 
-$(DIST_DIR):
-	mkdir -p $(DIST_DIR)
+# 创建输出目录 (不能用 $(DIST_DIR) 作为目标名，否则与 dist 目标冲突)
+distdir:
+	@mkdir -p $(DIST_DIR)
 
-# Linux 编译
-linux-x64: $(DIST_DIR)
+# Linux 编译 (cp 到 dist，ansible 需要实际文件)
+linux-x64: distdir
 	@echo "$(BLUE)正在编译 Linux x64 (Static Musl)...$(RESET)"
 	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$(LINKER_LINUX_AMD64) \
 	AR=x86_64-linux-musl-ar \
@@ -95,7 +103,7 @@ linux-x64: $(DIST_DIR)
 	cp target/$(TARGET_LINUX_AMD64)/release/$(CLI_NAME) $(DIST_DIR)/$(CLI_NAME)-linux-amd64-$(VERSION)
 	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-linux-amd64-$(VERSION) 和 $(CLI_NAME)-linux-amd64-$(VERSION)$(RESET)"
 
-linux-arm64: $(DIST_DIR)
+linux-arm64: distdir
 	@echo "$(BLUE)正在编译 Linux ARM64 (Static Musl)...$(RESET)"
 	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(LINKER_LINUX_ARM64) \
 	AR=aarch64-linux-musl-ar \
@@ -104,22 +112,22 @@ linux-arm64: $(DIST_DIR)
 	cp target/$(TARGET_LINUX_ARM64)/release/$(CLI_NAME) $(DIST_DIR)/$(CLI_NAME)-linux-arm64-$(VERSION)
 	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-linux-arm64-$(VERSION) 和 $(CLI_NAME)-linux-arm64-$(VERSION)$(RESET)"
 
-# macOS 编译
-macos-x64: $(DIST_DIR)
+# macOS 编译 (cp 到 dist，ansible 需要实际文件)
+macos-x64: distdir
 	@echo "$(BLUE)正在编译 macOS x64...$(RESET)"
 	cargo build --release --target $(TARGET_MACOS_AMD64) -p $(NAME) -p $(CLI_NAME)
 	cp target/$(TARGET_MACOS_AMD64)/release/$(NAME) $(DIST_DIR)/$(NAME)-macos-amd64-$(VERSION)
 	cp target/$(TARGET_MACOS_AMD64)/release/$(CLI_NAME) $(DIST_DIR)/$(CLI_NAME)-macos-amd64-$(VERSION)
 	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-macos-amd64-$(VERSION) 和 $(CLI_NAME)-macos-amd64-$(VERSION)$(RESET)"
 
-# macOS ARM64 仅编译服务器端 (默认目标)
+# macOS ARM64 仅编译服务器端 (默认目标，直接输出到 target/release)
 server-macos-arm64:
 	@echo "$(BLUE)正在编译 macOS ARM64 服务器端...$(RESET)"
 	cargo build --release -p $(NAME)
 	@echo "$(GREEN)完成: target/release/$(NAME)$(RESET)"
 
-# macOS ARM64 编译 (server + cli)
-macos-arm64: $(DIST_DIR)
+# macOS ARM64 编译 (server + cli，cp 到 dist)
+macos-arm64: distdir
 	@echo "$(BLUE)正在编译 macOS ARM64 (server + cli)...$(RESET)"
 	cargo build --release --target $(TARGET_MACOS_ARM64) -p $(NAME) -p $(CLI_NAME)
 	cp target/$(TARGET_MACOS_ARM64)/release/$(NAME) $(DIST_DIR)/$(NAME)-macos-arm64-$(VERSION)
@@ -127,7 +135,7 @@ macos-arm64: $(DIST_DIR)
 	@echo "$(GREEN)完成: $(DIST_DIR)/$(NAME)-macos-arm64-$(VERSION) 和 $(CLI_NAME)-macos-arm64-$(VERSION)$(RESET)"
 
 # Windows 编译
-windows-x64: $(DIST_DIR)
+windows-x64: distdir
 	@echo "$(BLUE)正在编译 Windows x64...$(RESET)"
 	CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$(LINKER_WIN64) \
 	cargo build --release --target $(TARGET_WIN64) -p $(NAME) -p $(CLI_NAME)
@@ -149,3 +157,19 @@ build-all: setup build-linux build-macos build-windows
 	@echo "========================"
 	@echo "$(GREEN)所有平台版本已编译完成，输出目录: $(DIST_DIR)$(RESET)"
 	@ls -lh $(DIST_DIR)
+
+# 发布: 编译所有平台 + 创建稳定链接 + Ansible 部署
+# 稳定链接不含版本号，供本地 fish function dping 别名使用
+dist: linux-x64 macos-arm64
+	@echo "$(BLUE)创建稳定链接 (不带版本号，供本地别名使用)...$(RESET)"
+	ln -sf $(NAME)-macos-arm64-$(VERSION) $(DIST_DIR)/$(NAME)
+	ln -sf $(CLI_NAME)-macos-arm64-$(VERSION) $(DIST_DIR)/$(CLI_NAME)
+	@echo "$(GREEN)稳定链接已创建:$(RESET)"
+	@echo "$(BLUE)产物清单:$(RESET)"
+	@ls -lh $(DIST_DIR)/
+	@echo ""
+	@echo "$(BLUE)执行 Ansible 部署...$(RESET)"
+	ansible-playbook -i $(ANSIBLE_INVENTORY) $(ANSIBLE_PLAYBOOK) \
+		-e dping_version=$(VERSION) \
+		-e dping_arch=amd64
+	@echo "$(GREEN)部署完成$(RESET)"

@@ -58,13 +58,13 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     };
 
     Ok(ProbeResult {
-        content: ProbeContent::Sslinfo(SslinfoContent {
+        content: Some(ProbeContent::Sslinfo(SslinfoContent {
             issuer: cert_info.issuer,
             domains: cert_info.domains,
             valid_from: cert_info.valid_from,
             valid_to: cert_info.valid_to,
             valid_days: cert_info.valid_days,
-        }),
+        })),
         dns_server: dns_result.dns_server,
         resolve_ip,
         target_ip,
