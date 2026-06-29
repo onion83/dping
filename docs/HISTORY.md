@@ -20,7 +20,9 @@
 
 **一、媒体解锁检测 (unlock 子命令)**
 
-1. 新增 `unlock` 子命令（原 `unlockcheck` 重命名），支持 120+ 平台的媒体解锁检测
+1. 新增 `unlock` 子命令（原 `unlockcheck` 重命名），注册表 124 个平台
+2. 实际检测实现 9 个：Netflix, YouTube, TikTok, Disney+, Amazon Prime Video, ChatGPT, Claude, Copilot, Gemini
+3. 其余 115 个平台走 "Not implemented" 分支，返回 `no` 状态（不报错，表格显示 ❌）
 2. 服务端并发检测：修复 semaphore 获取位置（从循环外移入 spawn 内），实现真正的并发
 3. CLI 多 endpoint 并发：`probe_sequential` → `probe_parallel`
 4. 平台注册表 `unlock_platforms.rs`：每个平台标注 catalog（video/tv/music/anime/sports/gaming/ai）和 regions（global/hk/tw/jp/kr/na/sa/eu/af/sea/oceania）

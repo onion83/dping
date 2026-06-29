@@ -47,7 +47,8 @@ dping-cli:
       - https://fl-us-ping.vultr.com/vultr.com.100MB.bin
 
   unlock:
-    # 支持 120+ 平台，使用 --list-platform 查看完整列表
+    # 注册表 124 个平台，其中 9 个有检测实现（Netflix/YouTube/TikTok/Disney+/Prime Video/ChatGPT/Claude/Copilot/Gemini）
+    # 其余平台返回 "Not implemented"，使用 --list-platform 查看完整列表
     # 分类: video, tv, music, anime, sports, gaming, ai
     # 分区: global, hk, tw, jp, kr, na, sa, eu, af, sea, oceania
     endpoint: *endpoint
