@@ -25,6 +25,8 @@ macro_rules! platform {
 pub static PLATFORMS: &[PlatformMeta] = &[
     // ── Video (Global) ──
     platform!("Netflix",            ["video"],         ["global"]),
+    platform!("YouTube",            ["video"],         ["global"]),
+    platform!("TikTok",             ["video"],         ["global"]),
     platform!("Amazon Prime Video", ["video"],         ["global"]),
     platform!("Disney+",            ["video"],         ["global"]),
     platform!("Hulu",               ["video"],         ["na"]),

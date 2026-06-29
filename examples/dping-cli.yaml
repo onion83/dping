@@ -47,22 +47,23 @@ dping-cli:
       - https://fl-us-ping.vultr.com/vultr.com.100MB.bin
 
   unlock:
-    #当前支持的 9 个平台：Netflix, YouTube, TikTok, Disney+, Amazon Prime Video, ChatGPT, Claude, Copilot, Gemini
-    #待扩展（按记忆中的记录）：从 9 个扩展到 160+ 平台，按主题分组（global/ai/video/music/anime/sports/gaming）和地区分组（hk/tw/jp/kr/na/sa/eu/af/sea/oceania）
+    # 支持 120+ 平台，使用 --list-platform 查看完整列表
+    # 分类: video, tv, music, anime, sports, gaming, ai
+    # 分区: global, hk, tw, jp, kr, na, sa, eu, af, sea, oceania
     endpoint: *endpoint
     tags:
     - idc
     coroutine: 10
     timeout: 3
-    # 待检查，平台
+    # 指定平台（大小写不敏感，空格是名字的一部分）
     platforms:
     - Netflix
     - YouTube
     - TikTok
     - Disney+
     - Hulu
-    - Prime Video
-    # 待检查，平台分组
-    platforms-groups: [ AI, global ]
+    - Amazon Prime Video
+    # 平台分组（分类或分区名），与 platforms merge 去重
+    platforms-groups: [ ai, global ]
   # 待检查，地域列表
   #regeions: [ CN, JP, US ]

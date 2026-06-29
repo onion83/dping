@@ -6,6 +6,16 @@
 
 ## 2026-06-30
 
+### 复盘优化：修复 7 个问题
+
+1. **🔴 平台注册表丢失 YouTube 和 TikTok** — 原 9 个平台在新注册表中遗漏，已补回
+2. **🔴 服务端 timeout 硬编码 15s** — 改为使用 config.timeout，与客户端配置一致
+3. **🟡 服务端 build_unlock_response 不解析 platforms_groups** — 配置文件中的 `platforms-groups` 现在会被正确展开
+4. **🟡 120+ 平台但只有 9 个检测函数** — 未实现的平台返回 `no` + "Not implemented" 而非报错
+5. **🟡 UnlockChecker 中 platforms HashMap 冗余** — 移除 HashMap，直接用注册表查找
+6. **🟡 配置示例 `Prime Video` 应为 `Amazon Prime Video`** — 已修正
+7. **🟡 配置示例注释过时** — 更新为 "120+ 平台" 并注明分类/分区
+
 ### 媒体解锁检测 + 平台注册表 + 代码清理
 
 **一、媒体解锁检测 (unlock 子命令)**

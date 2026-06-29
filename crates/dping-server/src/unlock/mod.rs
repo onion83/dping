@@ -1,6 +1,5 @@
 pub mod platforms;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
@@ -36,22 +35,12 @@ impl UnlockStatus {
             UnlockStatus::Unexpected => "unexpected",
         }
     }
-
-}
-
-/// Platform definition (name and v6 support)
-#[allow(dead_code)]
-struct PlatformDef {
-    name: &'static str,
-    supports_v6: bool,
 }
 
 /// Media unlock checker
 pub struct UnlockChecker {
     client: reqwest::Client,
-    platforms: HashMap<String, PlatformDef>,
     semaphore: Arc<Semaphore>,
-    #[allow(dead_code)]
     timeout: Duration,
 }
 
@@ -61,29 +50,15 @@ impl UnlockChecker {
             .timeout(Duration::from_secs(config.timeout))
             .build()?;
 
-        let mut platforms = HashMap::new();
-        
-        // Register all supported platforms
-        Self::register_platforms(&mut platforms);
-
         Ok(Self {
             client,
-            platforms,
             semaphore: Arc::new(Semaphore::new(config.coroutine as usize)),
             timeout: Duration::from_secs(config.timeout),
         })
     }
 
-    fn register_platforms(platforms: &mut HashMap<String, PlatformDef>) {
-        for meta in platforms::PLATFORMS {
-            platforms.insert(meta.name.to_string(), PlatformDef {
-                name: meta.name,
-                supports_v6: false, // TODO: per-platform v6 support
-            });
-        }
-    }
-
-    /// Dispatch to the correct platform detection function
+    /// Dispatch to the correct platform detection function.
+    /// Returns "no" status for platforms without detection implementation.
     async fn detect_platform(client: &reqwest::Client, name: &str) -> Result<UnlockItem> {
         // Normalize to canonical name for case-insensitive matching
         let canonical = platforms::get_platform_meta(name)
@@ -99,7 +74,12 @@ impl UnlockChecker {
             "Claude" => Self::check_claude(client).await,
             "Copilot" => Self::check_copilot(client).await,
             "Gemini" => Self::check_gemini(client).await,
-            _ => anyhow::bail!("Unknown platform: {}", name),
+            other => Ok(UnlockItem {
+                name: other.to_string(),
+                status: UnlockStatus::No.as_str().to_string(),
+                region: String::new(),
+                info: "Not implemented".to_string(),
+            }),
         }
     }
 
@@ -108,22 +88,21 @@ impl UnlockChecker {
         let mut tasks = Vec::new();
 
         for name in platform_names {
-            // Case-insensitive lookup (name is already normalized by lib, but be safe)
-            let canonical = self.platforms.keys()
-                .find(|k| k.eq_ignore_ascii_case(name));
-            if canonical.is_some() {
+            // Validate platform exists in registry (case-insensitive)
+            if platforms::get_platform_meta(name).is_some() {
                 let client = self.client.clone();
                 let platform_name = name.clone();
                 let semaphore = self.semaphore.clone();
-                
+                let timeout = self.timeout;
+
                 // Acquire permit INSIDE spawn so all tasks are submitted immediately
                 tasks.push(tokio::spawn(async move {
                     let _permit = semaphore.acquire_owned().await.unwrap();
                     let result = tokio::time::timeout(
-                        Duration::from_secs(15),
+                        timeout,
                         Self::detect_platform(&client, &platform_name)
                     ).await;
-                    
+
                     match result {
                         Ok(Ok(item)) => item,
                         Ok(Err(e)) => UnlockItem {
@@ -152,7 +131,7 @@ impl UnlockChecker {
         let total = items.len() as u32;
         let ok_count = items.iter().filter(|i| i.status == "ok").count() as u32;
         let no_count = items.iter().filter(|i| i.status == "no").count() as u32;
-        let error_count = items.iter().filter(|i| 
+        let error_count = items.iter().filter(|i|
             i.status == "error" || i.status == "network_error" || i.status == "failed"
         ).count() as u32;
 

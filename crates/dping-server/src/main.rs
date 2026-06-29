@@ -523,11 +523,13 @@ async fn build_unlock_response(
 
     // Parse platform list
     let platform_names: Vec<String> = if platforms_param.is_empty() {
-        // Default: use config platforms or all supported
-        if state.config.unlock.platforms.is_empty() {
+        // Default: resolve from config platforms + groups, or all supported
+        let cfg_platforms = &state.config.unlock.platforms;
+        let cfg_groups = &state.config.unlock.platforms_groups;
+        if cfg_platforms.is_empty() && cfg_groups.is_empty() {
             crate::unlock::get_supported_platforms()
         } else {
-            state.config.unlock.platforms.clone()
+            dping::resolve_unlock_platforms(cfg_platforms, cfg_groups)
         }
     } else {
         platforms_param.split(',').map(|s| s.trim().to_string()).collect()
