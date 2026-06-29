@@ -4,6 +4,59 @@
 
 ---
 
+## 2026-06-30
+
+### 媒体解锁检测 + 平台注册表 + 代码清理
+
+**一、媒体解锁检测 (unlock 子命令)**
+
+1. 新增 `unlock` 子命令（原 `unlockcheck` 重命名），支持 120+ 平台的媒体解锁检测
+2. 服务端并发检测：修复 semaphore 获取位置（从循环外移入 spawn 内），实现真正的并发
+3. CLI 多 endpoint 并发：`probe_sequential` → `probe_parallel`
+4. 平台注册表 `unlock_platforms.rs`：每个平台标注 catalog（video/tv/music/anime/sports/gaming/ai）和 regions（global/hk/tw/jp/kr/na/sa/eu/af/sea/oceania）
+5. `--list-platform` 参数：列出所有支持平台，按目录和分区分组显示
+6. `--platform-group` 支持分类名（video, music, gaming, ai）和分区名（hk, na, sea）以及 "all"
+7. 平台名大小写不敏感，空格是名字的一部分
+8. CLI 参数优先级链：CLI > 配置文件 > 默认值
+
+**二、TUI 表格优化**
+
+1. `display_width` 修复：变体选择符 (U+FE00-FE0F) 和 ZWJ (U+200D) 计为 0 宽度
+2. `format_unlock_cell` 统一 5 列宽：有区域显示 "✅ SG"，无区域显示 "✅   "（补空格对齐）
+3. `truncate_to_width` CJK 感知截断（CJK=2列，ASCII=1列）
+4. 图例显示在表格底部
+
+**三、Clippy 清理（17 项）**
+
+1. `never_loop`：`for` 循环立即 `break` → `if let Some(first)`
+2. `useless_format`：`format!("type=unlock")` → `"type=unlock".to_string()`
+3. `unused_enumerate_index`：移除未使用的 `.enumerate()`
+4. `manual_clamp`：手动 clamp → `.clamp()`
+5. `single_match`：单分支 match → `if let`
+6. `while_let_loop`：`loop { match }` → `while let`
+7. `large_enum_variant`：`Probe(ProbeArgs)` → `Probe(Box<ProbeArgs>)`
+8. `redundant_field_names`：`target_ip: target_ip` → `target_ip`
+9. `dead_code`：未使用字段添加 `#[allow(dead_code)]`
+10. `wildcard_in_or_patterns`：`"native" | _` → `_`
+11. 其他：speedtest iterator 优化、unused imports 等
+
+**四、配置修复**
+
+1. YAML 锚点语法：`<<: *endpoint` → `endpoint: *endpoint`（`<<` 仅支持 mapping，不支持 sequence）
+2. 配置文件 `unlockcheck` → `unlock`（serde rename 同步更新）
+3. 测试文件注释修复（Hurl JSON body 中的 `#` 被当作注释）
+
+**五、新增文件**
+
+1. `src/unlock_platforms.rs` — 共享平台注册表（CLI 和 server 共用）
+2. `src/endpoint.rs` — endpoint 解析和过滤
+3. `crates/dping-server/src/unlock/mod.rs` — 服务端解锁检测模块
+4. `crates/dping-server/src/unlock/platforms.rs` — re-export lib 注册表
+5. `apitest/api-unlock.hurl` — unlock API 测试用例
+6. `vendor/MediaUnlockTest` — Go 项目参考（submodule）
+
+---
+
 ## 2026-06-29
 
 ### 大版本更新：代码审查修复 + httpload 探测 + 加密压缩 + UI 优化

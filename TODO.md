@@ -59,3 +59,17 @@
 - [x] P2: tcp_reuseport 实现 (SO_REUSEADDR)
 - [x] P2: httpcheck inet 参数支持 (IPv4/IPv6)
 - [x] P2: sslinfo 端口默认 443
+
+## Phase 8: Media Unlock Detection ✅
+- [x] unlock 子命令（原 unlockcheck 重命名）
+- [x] 服务端并发检测（semaphore spawn 内获取）
+- [x] CLI 多 endpoint 并发（probe_parallel）
+- [x] 平台注册表 120+ 平台（catalog + regions 元数据）
+- [x] --list-platform 列出所有平台（按目录、按分区）
+- [x] --platform-group 支持分类名和分区名
+- [x] 平台名大小写不敏感
+- [x] CLI > config > default 优先级链
+- [x] TUI 表格优化（CJK 截断、emoji 对齐、图例）
+- [x] Clippy 清理（17 项警告修复）
+- [x] YAML 锚点语法修复
+- [x] API 测试用例（api-unlock.hurl）
