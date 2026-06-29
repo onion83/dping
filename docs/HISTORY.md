@@ -6,6 +6,37 @@
 
 ## 2026-06-30
 
+### 重构 unlock 模块：拆分为 12 个分类文件，实现全部 124 个平台检测
+
+**拆分结构**（原 420 行 mod.rs → 14 个文件）：
+
+| 文件 | 平台数 | 内容 |
+|------|--------|------|
+| `video.rs` | 18 | Netflix, YouTube, TikTok, Disney+, Prime Video, Hulu, HBO Max, Paramount+, Peacock, Apple TV+, Discovery+, Crunchyroll, Funimation, Dazn, Tubi, Pluto TV, Roku Channel, Plex |
+| `ai.rs` | 5 | ChatGPT, Claude, Copilot, Gemini, Perplexity |
+| `music.rs` | 8 | Spotify, Apple Music, YouTube Music, Tidal, Deezer, Pandora, SoundCloud, Amazon Music |
+| `hk_tw.rs` | 17 | MyTVSuper, ViuTV, Hoy TV, TVBAnywhere, EncoreTVB, KKTV, LiTV, MyVideo, HamiVideo, FridayVideo, Catchplay, LineTV, Bahamut Anime, BiliBili, iQiYi, WeTV, Viu |
+| `japan.rs` | 19 | U-NEXT, Hulu Japan, Lemino, TVer, FOD, Telasa, D Anime Store, Abema, NHK+, Rakuten TV, Radiko, Karaoke@DAM, Music.jp, NicoNico, MGStage, AnimeFesta, Kancolle, Pretty Derby, PJSK |
+| `korea.rs` | 8 | Wavve, Tving, Coupang Play, Watcha, Naver TV, SOOP, Spotv Now, KOCOWA+ |
+| `europe.rs` | 13 | BBC iPlayer, ITVX, Channel 4, Sky Go, Sky Showtime, Canal+, Molotov, France TV, Rai Play, ZDF, Joyn, Viaplay, Setanta Sports |
+| `oceania.rs` | 8 | Stan, 10 Play, 7Plus, 9Now, ABC iView, Neon, ThreeNow, DocPlay |
+| `sports.rs` | 5 | ESPN+, NFL+, NBA TV, Optus Sports, Kayo Sports |
+| `gaming.rs` | 9 | Steam, Epic Games, EA Play, Xbox, PlayStation, Nintendo eShop, GOG, Roblox, NowGG |
+| `sea_sa.rs` | 9 | MeWatch, TrueID, AIS Play, Hotstar, MX Player, SonyLiv, JioCinema, Zee5, DSTV |
+| `tv.rs` | 5 | Sling TV, Fubo TV, Philo, DirecTV Stream, YouTube TV |
+| `helpers.rs` | — | `item()`, `extract_quoted()`, `extract_cf_loc()` 共享工具 |
+| `mod.rs` | — | `UnlockChecker` + `detect_platform()` 分发器 |
+
+**关键改动**：
+- `detect_platform()` match 全部 124 个平台（原仅 9 个）
+- 未实现平台返回 `no` + "Not implemented"（不再 `bail!`）
+- timeout 使用 `config.timeout` 替代硬编码
+- 修复 Crunchyroll 编译错误：`resp.text()` 消费 `resp` 后再调 `status()`
+
+**14 files changed, +1654 / -295 lines**
+
+---
+
 ### 复盘优化：修复 7 个问题
 
 1. **🔴 平台注册表丢失 YouTube 和 TikTok** — 原 9 个平台在新注册表中遗漏，已补回
