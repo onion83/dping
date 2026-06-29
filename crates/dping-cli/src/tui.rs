@@ -161,7 +161,7 @@ fn render_httpcheck_table(results: &[Value], col_width: usize) {
 }
 
 fn render_dns_table(results: &[Value], col_width: usize) {
-    for result in results {
+    if let Some(result) = results.first() {
         let content = result
             .get("data")
             .and_then(|d| d.get("content"))
@@ -170,10 +170,8 @@ fn render_dns_table(results: &[Value], col_width: usize) {
         let qtype = content.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
         print!("  ");
-        let cell = format!("{}", qtype);
-        print!("{:<width$}|", cell, width = col_width);
+        print!("{:<width$}|", qtype, width = col_width);
         println!("  qtype");
-        break;
     }
 
     print!("  ");
@@ -217,7 +215,7 @@ fn render_dns_table(results: &[Value], col_width: usize) {
 
 fn render_mtr_table(results: &[Value], col_width: usize) {
     // MTR reports are large, print first hub per endpoint
-    for result in results {
+    if let Some(result) = results.first() {
         let content = result
             .get("data")
             .and_then(|d| d.get("content"))
@@ -232,18 +230,25 @@ fn render_mtr_table(results: &[Value], col_width: usize) {
                     let cell = truncate_chars(&format!("{} ({:.1}ms)", host, avg), col_width - 4);
                     print!("{:<width$}|", cell, width = col_width);
                     println!("  first hop");
-                    break;
+                } else {
+                    print!("  ");
+                    print!("{:<width$}|", "N/A", width = col_width);
+                    println!("  first hop");
                 }
+            } else {
+                print!("  ");
+                print!("{:<width$}|", "N/A", width = col_width);
+                println!("  first hop");
             }
+        } else {
+            print!("  ");
+            print!("{:<width$}|", "N/A", width = col_width);
+            println!("  first hop");
         }
-        print!("  ");
-        print!("{:<width$}|", "N/A", width = col_width);
-        println!("  first hop");
-        break;
     }
 
     // Print JSON for detailed view
-    for (_i, result) in results.iter().enumerate() {
+    for result in results {
         let content = result
             .get("data")
             .and_then(|d| d.get("content"))
@@ -572,8 +577,31 @@ enum Align {
 /// Calculate display width of a string (CJK chars = 2 columns)
 fn display_width(s: &str) -> usize {
     s.chars().map(|c| {
-        if c.is_ascii() { 1 } else { 2 }
+        if c.is_ascii() { 1 }
+        // Variation selectors and ZWJ are zero-width in terminals
+        else if matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{200D}') { 0 }
+        else { 2 }
     }).sum()
+}
+
+/// Truncate string to fit within max display width, appending ".." if truncated
+fn truncate_to_width(s: &str, max_width: usize) -> String {
+    let dw = display_width(s);
+    if dw <= max_width {
+        return s.to_string();
+    }
+    let mut width = 0;
+    let mut result = String::new();
+    for c in s.chars() {
+        let cw = if c.is_ascii() { 1 } else { 2 };
+        if width + cw + 2 > max_width {
+            result.push_str("..");
+            return result;
+        }
+        result.push(c);
+        width += cw;
+    }
+    result
 }
 
 /// Pad a string to target display width with specified alignment
@@ -869,5 +897,162 @@ pub fn render_json_results(labels: &[String], endpoints: &[String], results: &[V
     let json_array = serde_json::Value::Array(enriched);
     let pretty = serde_json::to_string_pretty(&json_array)?;
     println!("{}", pretty);
+    Ok(())
+}
+
+/// Format unlock cell: icon only for errors, icon + region for ok
+fn format_unlock_cell(item: &Value) -> String {
+    let status = item.get("status").and_then(|v| v.as_str()).unwrap_or("unknown");
+    let region = item.get("region").and_then(|v| v.as_str()).unwrap_or("");
+
+    let icon = match status {
+        "ok" => "✅",
+        "no" => "❌",
+        "banned" => "🚫",
+        "restricted" => "⚠️",
+        "error" | "network_error" | "failed" => "❗️",
+        _ => "❓",
+    };
+
+    // Always format as "icon XX" (5 display columns) for alignment
+    // icon=2 cols + space=1 + region=2 cols = 5 cols total
+    if status == "ok" && !region.is_empty() {
+        let r = region.to_uppercase();
+        // Truncate region to 2 chars if needed
+        let r2 = if r.len() > 2 { &r[..2] } else { &r };
+        format!("{} {}", icon, r2)
+    } else {
+        format!("{}   ", icon)  // icon(2) + 3 spaces = 5 cols
+    }
+}
+
+/// Render unlock results as TUI view (horizontal comparison table)
+pub fn render_unlock_results(labels: &[String], results: &[Value]) -> anyhow::Result<()> {
+    println!("{}", "=".repeat(80).bright_cyan());
+    println!("{}", "  Action: unlock   Type: media unlock".bright_cyan());
+    println!("{}", "=".repeat(80).bright_cyan());
+
+    render_unlock_table(labels, results)?;
+
+    println!("{}", "=".repeat(80));
+    Ok(())
+}
+
+/// Render simple unlock results view (horizontal comparison table)
+pub fn render_simple_unlock_results(labels: &[String], results: &[Value]) -> anyhow::Result<()> {
+    println!("{}", "--- unlock ---".bright_cyan());
+    render_unlock_table(labels, results)?;
+    Ok(())
+}
+
+/// Shared table renderer for unlock results (vertical layout: endpoints as columns, platforms as rows)
+fn render_unlock_table(labels: &[String], results: &[Value]) -> anyhow::Result<()> {
+    // Max display width for label columns (7 CJK chars = 14 columns)
+    const MAX_LABEL_W: usize = 14;
+
+    // Collect platform names from the first successful result
+    let mut platform_names: Vec<String> = Vec::new();
+    for result in results {
+        if let Some(items) = result.get("data")
+            .and_then(|d| d.get("content"))
+            .and_then(|c| c.get("items"))
+            .and_then(|v| v.as_array())
+        {
+            platform_names = items.iter()
+                .filter_map(|item| item.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()))
+                .collect();
+            break;
+        }
+    }
+
+    if platform_names.is_empty() {
+        // No successful results, print error messages
+        for (i, result) in results.iter().enumerate() {
+            let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
+            let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+            if status != 200 {
+                println!("{} => ❗️", label.bright_black());
+            }
+        }
+        return Ok(());
+    }
+
+    // Column widths: content-driven, capped at MAX_LABEL_W
+    // Use max of content width and header width, then clamp
+    let label_width = {
+        let content_max = platform_names.iter().map(|n| display_width(n)).max().unwrap_or(10);
+        let header_w = display_width("platform");
+        content_max.max(header_w).clamp(8, MAX_LABEL_W)
+    };
+
+    let endpoint_w = {
+        let content_max = labels.iter().map(|l| display_width(l)).max().unwrap_or(10);
+        let header_w = display_width("label");
+        content_max.max(header_w).clamp(8, MAX_LABEL_W)
+    };
+
+    // Build per-endpoint platform maps
+    let mut endpoint_maps: Vec<std::collections::HashMap<String, Value>> = Vec::new();
+    let mut endpoint_errors: Vec<bool> = Vec::new();
+
+    for result in results {
+        let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+        if status != 200 {
+            endpoint_errors.push(true);
+            endpoint_maps.push(std::collections::HashMap::new());
+            continue;
+        }
+
+        endpoint_errors.push(false);
+        let content = result.get("data").and_then(|d| d.get("content")).cloned().unwrap_or_default();
+        let items = content.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+
+        let mut map = std::collections::HashMap::new();
+        for item in items {
+            if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                map.insert(name.to_string(), item.clone());
+            }
+        }
+        endpoint_maps.push(map);
+    }
+
+    // Calculate total width
+    let total_w = label_width + 3 + (endpoint_w + 3) * labels.len();
+    let sep = "─".repeat(total_w);
+
+    println!("{}", sep.bright_black());
+
+    // Header row: platform | label1 | label2 | ...
+    print!("{}", pad_str("platform", label_width, Align::Left));
+    for label in labels {
+        let display = truncate_to_width(label, endpoint_w);
+        print!(" | {}", pad_str(&display, endpoint_w, Align::Center));
+    }
+    println!();
+    println!("{}", sep.bright_black());
+
+    // Data rows: one per platform
+    for name in &platform_names {
+        let display_name = truncate_to_width(name, label_width);
+        print!("{}", pad_str(&display_name, label_width, Align::Left));
+
+        for (ep_idx, ep_map) in endpoint_maps.iter().enumerate() {
+            if endpoint_errors.get(ep_idx).copied().unwrap_or(false) {
+                // Endpoint error: just icon
+                print!(" | {}", pad_str("❗️", endpoint_w, Align::Center));
+            } else if let Some(item) = ep_map.get(name.as_str()) {
+                let cell = format_unlock_cell(item);
+                print!(" | {}", pad_str(&cell, endpoint_w, Align::Center));
+            } else {
+                print!(" | {}", pad_str("❓", endpoint_w, Align::Center));
+            }
+        }
+        println!();
+    }
+
+    // Legend
+    println!();
+    println!("图例： ✅ 可用  ❌ 不可用  🚫 封禁  ⚠️ 受限  ❗️ 错误  ❓ 未知");
+
     Ok(())
 }

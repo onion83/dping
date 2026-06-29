@@ -159,18 +159,15 @@ fn parse_x509_cert(
 
     // Extract SAN domains
     let mut domains: Vec<String> = Vec::new();
-    match parsed.subject_alternative_name() {
-        Ok(Some(san_ext)) => {
-            for name in &san_ext.value.general_names {
-                if let GeneralName::DNSName(dns) = name {
-                    let dns_string = dns.to_string();
-                    if !domains.contains(&dns_string) {
-                        domains.push(dns_string);
-                    }
+    if let Ok(Some(san_ext)) = parsed.subject_alternative_name() {
+        for name in &san_ext.value.general_names {
+            if let GeneralName::DNSName(dns) = name {
+                let dns_string = dns.to_string();
+                if !domains.contains(&dns_string) {
+                    domains.push(dns_string);
                 }
             }
         }
-        _ => {}
     }
     if domains.is_empty() {
         if let Some(cn) = parsed.subject().iter_common_name().next() {

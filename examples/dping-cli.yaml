@@ -1,19 +1,19 @@
 dping-cli:
   probe:
-    endpoint:
-    - "192.168.11.41|home,wz,cmc,ipv4,ipv6|梧州-移动"
-    - "192.168.11.42|home,wz,ctc,ipv4,ipv6|梧州-电信"
-    - "192.168.11.43|home,wz,cuc,ipv4,ipv6|梧州-联通"
-    - "v6.cmc.family.ning.zone|home,wz,cmc,ipv4,ipv6|梧州-移动 2"
-    - "192.168.66.203|office,sz,ctc,ipv4|深圳-电信 1"
-    - "192.168.66.205|office,sz,ctc,ipv4|深圳-电信 2"
-    - "122.8.150.177|idc,th,ctc,ipv4|泰国-华为云 1"
-    - "159.138.238.20|idc,th,ctc,ipv4|泰国-华为云 2"
-    - "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
-    - "sg6.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡6-bytevirt"
-    - "jp3.ning.zone|idc,jp,ctc,ipv4,ipv6日本3-bytevirt"
-    - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
-    #target: https://www.baidu.com
+    endpoint: &endpoint
+      - "192.168.11.41|home,wz,cmc,ipv4,ipv6|梧州-移动"
+      - "192.168.11.42|home,wz,ctc,ipv4,ipv6|梧州-电信"
+      - "192.168.11.43|home,wz,cuc,ipv4,ipv6|梧州-联通"
+      - "v6.cmc.family.ning.zone|family,wz,cmc,ipv4,ipv6|梧州-移动 2"
+      - "192.168.66.203|office,sz,ctc,ipv4|深圳-电信 1"
+      - "192.168.66.205|office,sz,ctc,ipv4|深圳-电信 2"
+      - "122.8.150.177|idc,th,ctc,ipv4|泰国-华为云 1"
+      - "159.138.238.20|idc,th,ctc,ipv4|泰国-华为云 2"
+      - "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
+      - "sg6.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡6-bytevirt"
+      - "jp3.ning.zone|idc,jp,ctc,ipv4,ipv6|日本3-bytevirt"
+      - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
+      #target: https://www.baidu.com
     type: ping
     ping-mode: native
     count: 5
@@ -45,3 +45,24 @@ dping-cli:
       - https://sjo-ca-us-ping.vultr.com/vultr.com.100MB.bin
       - https://nj-us-ping.vultr.com/vultr.com.100MB.bin
       - https://fl-us-ping.vultr.com/vultr.com.100MB.bin
+
+  unlock:
+    #当前支持的 9 个平台：Netflix, YouTube, TikTok, Disney+, Amazon Prime Video, ChatGPT, Claude, Copilot, Gemini
+    #待扩展（按记忆中的记录）：从 9 个扩展到 160+ 平台，按主题分组（global/ai/video/music/anime/sports/gaming）和地区分组（hk/tw/jp/kr/na/sa/eu/af/sea/oceania）
+    endpoint: *endpoint
+    tags:
+    - idc
+    coroutine: 10
+    timeout: 3
+    # 待检查，平台
+    platforms:
+    - Netflix
+    - YouTube
+    - TikTok
+    - Disney+
+    - Hulu
+    - Prime Video
+    # 待检查，平台分组
+    platforms-groups: [ AI, global ]
+  # 待检查，地域列表
+  #regeions: [ CN, JP, US ]

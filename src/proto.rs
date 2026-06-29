@@ -11,6 +11,7 @@ pub enum ProbeType {
     Dns,
     Mtr,
     Sslinfo,
+    Unlock,
 }
 
 impl ProbeType {
@@ -23,6 +24,7 @@ impl ProbeType {
             ProbeType::Dns => "dns",
             ProbeType::Mtr => "mtr",
             ProbeType::Sslinfo => "sslinfo",
+            ProbeType::Unlock => "unlock",
         }
     }
 }
@@ -87,6 +89,36 @@ pub struct HttploadContent {
     pub p99_mbps: f64,           // P99 speed in Mbps
 }
 
+/// Single media unlock test result
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlockItem {
+    /// Platform name (e.g., "Netflix", "TikTok", "ChatGPT")
+    pub name: String,
+    /// Unlock status: "ok", "no", "banned", "restricted", "error", "failed", "unexpected"
+    pub status: String,
+    /// Region code (e.g., "us", "jp", "hk") - empty if not applicable
+    pub region: String,
+    /// Additional information (e.g., "Originals Only", "VPN Blocked")
+    pub info: String,
+}
+
+/// Content for media unlock detection results
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlockContent {
+    /// List of unlock test results
+    pub items: Vec<UnlockItem>,
+    /// Total duration in milliseconds
+    pub duration_ms: u64,
+    /// Number of platforms tested
+    pub total: u32,
+    /// Number of platforms with status "ok"
+    pub ok_count: u32,
+    /// Number of platforms with status "no" (not supported)
+    pub no_count: u32,
+    /// Number of platforms with errors
+    pub error_count: u32,
+}
+
 /// Enum wrapping all possible probe content types
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -97,6 +129,7 @@ pub enum ProbeContent {
     Mtr(MtrContent),
     Sslinfo(SslinfoContent),
     Httpload(HttploadContent),
+    Unlock(UnlockContent),
 }
 
 /// Server information

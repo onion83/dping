@@ -152,12 +152,22 @@ pub async fn probe_sequential(endpoints: &[String], query: &str, enc_key: Option
     Ok(results)
 }
 
+/// Determine API path from query string (unlock uses /unlock, others use /probe)
+fn api_path_from_query(query: &str) -> &str {
+    if query.contains("type=unlock") {
+        "/unlock"
+    } else {
+        "/probe"
+    }
+}
+
 /// Single unencrypted GET request
 async fn probe_single_get(client: &reqwest::Client, endpoint: &str, query: &str, debug: bool) -> anyhow::Result<Value> {
-    let url = format!("http://{}/probe?{}", endpoint, query);
+    let path = api_path_from_query(query);
+    let url = format!("http://{}{}?{}", endpoint, path, query);
     
     if debug {
-        print_debug_request(endpoint, "GET", &format!("/probe?{}", query), None);
+        print_debug_request(endpoint, "GET", &format!("{}?{}", path, query), None);
     }
     
     let resp = client.get(&url)
@@ -186,14 +196,16 @@ async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str
     
     let is_encrypted = enc_key.is_some();
 
+    let path = api_path_from_query(query);
+
     if debug {
-        let original_params = format!("/probe?{}", query);
+        let original_params = format!("{}?{}", path, query);
         let encoded_params = serde_json::to_string_pretty(&params)?;
         print_debug_request(endpoint, "POST", &original_params, Some(&encoded_params));
     }
 
     // Build request
-    let mut req_builder = client.post(format!("http://{}/probe", endpoint))
+    let mut req_builder = client.post(format!("http://{}{}", endpoint, path))
         .header("User-Agent", get_client_version());
 
     let resp = if is_encrypted {
@@ -352,10 +364,7 @@ async fn run_tcp_speedtest_single(
             let total_start = Instant::now();
             let mut total_bytes: u64 = 0;
             for handle in handles {
-                match handle.await {
-                    Ok(Ok(bytes)) => total_bytes += bytes,
-                    _ => {}
-                }
+                if let Ok(Ok(bytes)) = handle.await { total_bytes += bytes; }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
             let dl_mbps = if elapsed > 0.0 {
@@ -379,10 +388,7 @@ async fn run_tcp_speedtest_single(
             let total_start = Instant::now();
             let mut total_bytes: u64 = 0;
             for handle in handles {
-                match handle.await {
-                    Ok(Ok(bytes)) => total_bytes += bytes,
-                    _ => {}
-                }
+                if let Ok(Ok(bytes)) = handle.await { total_bytes += bytes; }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
             let ul_mbps = if elapsed > 0.0 {
@@ -523,21 +529,16 @@ async fn run_udp_speedtest_single(
     let mut buf = vec![0u8; 65536];
     let mut received: u64 = 0;
 
-    loop {
-        match tokio::time::timeout(
-            Duration::from_secs(2),
-            socket.recv(&mut buf),
-        )
-        .await
-        {
-            Ok(Ok(n)) => {
-                received += n as u64;
-                // Exit on "DONE" marker sent by server
-                if n == 4 && &buf[..n] == b"DONE" {
-                    break;
-                }
-            }
-            _ => break,
+    while let Ok(Ok(n)) = tokio::time::timeout(
+        Duration::from_secs(2),
+        socket.recv(&mut buf),
+    )
+    .await
+    {
+        received += n as u64;
+        // Exit on "DONE" marker sent by server
+        if n == 4 && &buf[..n] == b"DONE" {
+            break;
         }
     }
 

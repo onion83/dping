@@ -22,3 +22,441 @@ dping-server:
       tcp-recv-buffer: 1048576
       tcp-send-buffer: 1048576
       tcp-nodelay: true
+
+  unlock:
+    coroutine: 10
+    timeout: 5
+    # # 待检查，平台 -- cli 才处理
+    # platforms:
+    # - Netflix
+    # - YouTube
+    # - TikTok
+    # - Disney+
+    # - Hulu
+    # - Prime Video
+    # # 待检查，平台分组
+    # platforms-groups: [ AI, media ]
+    # # 待检查，地域列表
+    # regeions: [ CN, JP, US ]
+
+  support-list:
+    # 平台列表 (按字母顺序，去重)
+    platforms:
+    - 10 Play
+    - 4GTV
+    - 7Plus
+    - A&E TV
+    - ABC iView
+    - Abema
+    - Acorn TV
+    - AIS Play
+    - Amazon Prime Video
+    - AMC+
+    - Amediateka
+    - AnimeFesta
+    - Anthropic Claude
+    - Apple
+    - Bahamut Anime
+    - BBC iPlayer
+    - Bilibili Anime
+    - Bing
+    - BritBox
+    - Canal+
+    - CatchPlay+
+    - CBC Gem
+    - Channel 4
+    - Channel 5
+    - Channel 9
+    - Clip TV
+    - Coupang Play
+    - Crave
+    - Crunchyroll
+    - CW TV
+    - D Anime Store
+    - Dazn
+    - DirecTV GO
+    - DirecTV Stream
+    - Discovery+
+    - Discovery+ UK
+    - Disney+
+    - DMM
+    - DMM TV
+    - Doc Play
+    - DSTV
+    - encoreTVB
+    - ErogameScape
+    - ESPN+
+    - Eurosport RO
+    - FOX
+    - France TV
+    - Friday Video
+    - Fubo TV
+    - FOD(Fuji TV)
+    - FXNOW
+    - Galaxy Play
+    - Google Gemini
+    - Google Play Store
+    - Hami Video
+    - Hotstar
+    - Hoy TV
+    - Hulu
+    - Hulu Japan
+    - ITVX
+    - iQiYi
+    - J:COM On Demand
+    - Joyn
+    - K+
+    - Kancolle
+    - Karaoke@DAM
+    - Kayo Sports
+    - KBS
+    - KKTV
+    - KOCOWA+
+    - Lemino
+    - LiTV
+    - LineTV
+    - Maori TV
+    - Max
+    - MeWatch
+    - MGM+
+    - MGStage
+    - Microsoft Copilot
+    - Molotov
+    - Mora
+    - Movistar Plus+
+    - Music.jp
+    - MX Player
+    - MyTVSuper
+    - MyVideo
+    - NBA TV
+    - NBC TV
+    - Neon TV
+    - Netflix
+    - Netflix CDN
+    - NFL+
+    - NHK+
+    - Niconico
+    - NLZIET
+    - NPO Start Plus
+    - Ofiii
+    - OpenAI ChatGPT
+    - Optus Sports
+    - ParamountPlus
+    - Panda TV
+    - Peacock TV
+    - Philo
+    - Pluto TV
+    - Pretty Derby Japan
+    - Princess Connect Re:Dive Japan
+    - Project Sekai: Colorful Stage
+    - Radiko
+    - Rai Play
+    - Rakuten Magazine
+    - Rakuten TV EU
+    - Rakuten TV JP
+    - Reddit
+    - SBS on Demand
+    - Setanta Sports
+    - SevenPlus
+    - Shudder
+    - Sky CH
+    - Sky DE
+    - Sky Go
+    - Sky Go NZ
+    - Sky Show Time
+    - Sling TV
+    - SOOP
+    - SonyLiv
+    - Spotify Registration
+    - Spotv Now
+    - Stan
+    - Starz
+    - Steam
+    - Tata Play
+    - Telasa
+    - Three Now
+    - TikTok
+    - TLC GO
+    - TNTSports
+    - TrueID
+    - Tubi TV
+    - Tving
+    - TVBAnywhere+
+    - TVer
+    - U-NEXT
+    - Video Land
+    - VideoMarket
+    - Viaplay
+    - Viu.com
+    - Viu.TV
+    - Watcha
+    - Wavve
+    - WeTV
+    - Wikipedia Editability
+    - Wowow
+    - Youtube CDN
+    - Youtube Premium
+    - ZDF
+    - Zee5
+    # 平台分组 (按主题)
+    platforms-groups:
+      # 全球性平台
+      global:
+      - Amazon Prime Video
+      - Apple
+      - Bilibili Anime
+      - Bing
+      - Dazn
+      - Disney+
+      - Google Play Store
+      - iQiYi
+      - Netflix
+      - Netflix CDN
+      - Reddit
+      - Spotify Registration
+      - Steam
+      - TikTok
+      - TVBAnywhere+
+      - Viu.com
+      - WeTV
+      - Wikipedia Editability
+      - Youtube CDN
+      - Youtube Premium
+      # AI 服务
+      ai:
+      - OpenAI ChatGPT
+      - Anthropic Claude
+      - Microsoft Copilot
+      - Google Gemini
+      # 视频流媒体
+      video:
+      - Amazon Prime Video
+      - Disney+
+      - Hulu
+      - Max
+      - Netflix
+      - ParamountPlus
+      - Peacock TV
+      - Apple
+      - HBO Max
+      - Discovery+
+      - Crunchyroll
+      - Dazn
+      - Tubi TV
+      - Pluto TV
+      # 音乐流媒体
+      music:
+      - Spotify Registration
+      - Apple Music
+      - YouTube Music
+      - SoundCloud
+      - Tidal
+      # 动漫平台
+      anime:
+      - Bilibili Anime
+      - Bahamut Anime
+      - AnimeFesta
+      - D Anime Store
+      - Crunchyroll
+      - Funimation
+      - Niconico
+      - iQiYi
+      # 体育直播
+      sports:
+      - Dazn
+      - ESPN+
+      - Hotstar
+      - NBA TV
+      - NFL+
+      - Sky Sports
+      - Optus Sports
+      - Kayo Sports
+      - Eurosport RO
+      - Setanta Sports
+      - TNTSports
+      # 游戏相关
+      gaming:
+      - Steam
+      - Epic Games
+      - PlayStation Network
+      - Xbox Live
+
+    # 地域列表
+    regeions:
+      # 香港
+      hk:
+      - Bahamut Anime
+      - Hoy TV
+      - Max
+      - MyTVSuper
+      - NBA TV
+      - SonyLiv
+      - Viu.TV
+      # 台湾
+      tw:
+      - 4GTV
+      - Bahamut Anime
+      - CatchPlay+
+      - Friday Video
+      - Hami Video
+      - KKTV
+      - LiTV
+      - LineTV
+      - Max
+      - MyVideo
+      - Ofiii
+      # 日本
+      jp:
+      - Abema
+      - AnimeFesta
+      - D Anime Store
+      - DMM
+      - DMM TV
+      - ErogameScape
+      - FOD(Fuji TV)
+      - Hulu Japan
+      - J:COM On Demand
+      - Kancolle
+      - Karaoke@DAM
+      - Lemino
+      - MGStage
+      - Mora
+      - Music.jp
+      - NHK+
+      - Niconico
+      - Pretty Derby Japan
+      - Princess Connect Re:Dive Japan
+      - Project Sekai: Colorful Stage
+      - Radiko
+      - Rakuten Magazine
+      - Rakuten TV JP
+      - Telasa
+      - TVer
+      - U-NEXT
+      - VideoMarket
+      - Watcha
+      - Wowow
+      # 韩国
+      kr:
+      - SOOP
+      - Coupang Play
+      - KBS
+      - Naver TV
+      - Panda TV
+      - Spotv Now
+      - Tving
+      - Watcha
+      - Wavve
+      # 北美
+      na:
+      - A&E TV
+      - Acorn TV
+      - AMC+
+      - BritBox
+      - CBC Gem
+      - Crave
+      - Crunchyroll
+      - CW TV
+      - DirecTV Stream
+      - Discovery+
+      - encoreTVB
+      - ESPN+
+      - FOX
+      - Fubo TV
+      - FXNOW
+      - Hotstar
+      - Hulu
+      - KOCOWA+
+      - MGM+
+      - Max
+      - NBC TV
+      - NFL+
+      - NBA TV
+      - ParamountPlus
+      - Peacock TV
+      - Philo
+      - Pluto TV
+      - Shudder
+      - Sling TV
+      - SonyLiv
+      - Starz
+      - TLC GO
+      - Tubi TV
+      - Viaplay
+      # 南美
+      sa:
+      - DirecTV GO
+      - Max
+      # 欧洲
+      eu:
+      - Rakuten TV EU
+      - Sky Show Time
+      - Viaplay
+      - TNTSports
+      - Eurosport RO
+      - Setanta Sports
+      - KOCOWA+
+      - Max
+      - SonyLiv
+      - BBC iPlayer
+      - BritBox
+      - ITVX
+      - Channel 4
+      - Channel 5
+      - Discovery+ UK
+      - Sky Go
+      - Canal+
+      - Molotov
+      - France TV
+      - Joyn
+      - Sky DE
+      - ZDF
+      - NLZIET
+      - Video Land
+      - NPO Start Plus
+      - Movistar Plus+
+      - Rai Play
+      - Sky CH
+      - Amediateka
+      # 非洲
+      af:
+      - DSTV
+      # 东南亚
+      sea:
+      - Max
+      - Hotstar
+      - NBA TV
+      - MeWatch
+      - CatchPlay+
+      - AIS Play
+      - TrueID
+      - Clip TV
+      - Galaxy Play
+      - K+
+      - Sooka
+      - Tata Play
+      - SonyLiv
+      - MX Player
+      - Zee5
+      # 大洋洲
+      oceania:
+      - 10 Play
+      - 7Plus
+      - ABC iView
+      - Acorn TV
+      - AMC+
+      - BritBox
+      - Channel 9
+      - Doc Play
+      - Kayo Sports
+      - KOCOWA+
+      - Maori TV
+      - NBA TV
+      - Neon TV
+      - Optus Sports
+      - ParamountPlus
+      - SBS on Demand
+      - Sky Go NZ
+      - SonyLiv
+      - Stan
+      - Three Now

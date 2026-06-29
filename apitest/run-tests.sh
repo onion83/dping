@@ -181,6 +181,15 @@ Tests SSL certificate inspection:
 - Validity period
 - IPv4 inet filter
 
+### Media Unlock Probe (`api-unlock.hurl`)
+Tests media unlock detection:
+- Default platform detection
+- Specific platform detection (Netflix, TikTok)
+- AI platform detection (ChatGPT, Claude, Copilot, Gemini)
+- Timeout handling
+- Invalid platform handling
+- POST method support
+
 ## Issues Found
 
 EOF

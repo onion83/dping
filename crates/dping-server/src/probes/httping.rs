@@ -165,7 +165,7 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         })),
         dns_server: dns_result.dns_server,
         resolve_ip: dns_result.resolve_ips.join(" "),
-        target_ip: target_ip,
+        target_ip,
         ping_mode: None,
         tcping_mode: None,
     })

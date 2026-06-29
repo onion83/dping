@@ -72,7 +72,7 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
 async fn do_ping(addr: &str, params: &ProbeParams) -> anyhow::Result<f64> {
     match params.ping_mode.as_str() {
         "os" => do_ping_system(addr, params).await,
-        "native" | _ => do_ping_native(addr, params).await,
+        _ => do_ping_native(addr, params).await,
     }
 }
 

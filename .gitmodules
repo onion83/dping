@@ -1,0 +1,3 @@
+[submodule "vendor/MediaUnlockTest"]
+	path = vendor/MediaUnlockTest
+	url = https://github.com/HsukqiLee/MediaUnlockTest.git

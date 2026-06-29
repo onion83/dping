@@ -1,5 +1,6 @@
 mod probes;
 mod speedtest;
+mod unlock;
 
 use axum::{
     body::{Body, Bytes},
@@ -149,6 +150,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = Router::new()
         .route("/probe", get(handle_probe).post(handle_probe_encrypted))
+        .route("/unlock", get(handle_unlock).post(handle_unlock_encrypted))
         .route("/health", get(handle_health))
         .fallback(|| async {
             // Reject any unregistered path to avoid info leakage
@@ -379,6 +381,204 @@ async fn parse_encrypted_body(
 
     serde_json::from_slice::<HashMap<String, String>>(&decrypted)
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid decrypted params: {}", e)))
+}
+
+/// Handle GET requests to /unlock
+async fn handle_unlock(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let response = build_unlock_response(&state, &headers, &params).await;
+
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        header::SERVER,
+        format!("dping-server/{}", state.config.version).parse().unwrap(),
+    );
+    (StatusCode::OK, resp_headers, Json(response))
+}
+
+/// Handle encrypted POST requests to /unlock
+async fn handle_unlock_encrypted(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    use dping::config::EncryptMode;
+
+    // Check if request is encrypted
+    let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or(""));
+    let is_encrypted = enc_header.map(|v| v == "chacha20").unwrap_or(false);
+
+    // Helper: build JSON error response as Body
+    let json_err = |status: u16, msg: &str| -> (StatusCode, HeaderMap, Body) {
+        let json = serde_json::json!({"status": status, "message": msg});
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        (StatusCode::from_u16(status).unwrap(), h, Body::from(json.to_string().into_bytes()))
+    };
+
+    // Validate encryption algorithm if X-Enc header is present
+    if let Some(algo) = enc_header {
+        if !algo.is_empty() && algo != "chacha20" {
+            return json_err(400, "Unsupported encryption algorithm");
+        }
+    }
+
+    // Validate encryption mode
+    match &state.config.probe_server.encrypt.require_enc {
+        EncryptMode::Yes => {
+            if !is_encrypted {
+                return json_err(403, "Encryption required");
+            }
+        }
+        EncryptMode::No => {
+            if is_encrypted {
+                return json_err(403, "Encryption not allowed");
+            }
+        }
+        EncryptMode::Follow => {
+            // Follow client: accept both
+        }
+    }
+
+    // Parse body based on encryption
+    let params: HashMap<String, String> = if is_encrypted {
+        match parse_encrypted_body(&state, &body).await {
+            Ok(p) => p,
+            Err((status, msg)) => {
+                return json_err(status.as_u16(), &msg);
+            }
+        }
+    } else {
+        match serde_json::from_slice::<HashMap<String, String>>(&body) {
+            Ok(p) => p,
+            Err(e) => {
+                return json_err(400, &format!("Invalid JSON: {}", e));
+            }
+        }
+    };
+
+    let response = build_unlock_response(&state, &headers, &params).await;
+
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        header::SERVER,
+        format!("dping-server/{}", state.config.version).parse().unwrap(),
+    );
+
+    // If request was encrypted, encrypt the response too (raw octet-stream)
+    if is_encrypted {
+        if let Some(ref enc_key) = state.config.probe_server.encrypt.key {
+            let response_json = serde_json::to_vec(&response).unwrap_or_default();
+            match crypto::encrypt_bytes(enc_key, &response_json) {
+                Ok(encrypted_data) => {
+                    resp_headers.insert("X-Enc", "chacha20".parse().unwrap());
+                    resp_headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+                    return (StatusCode::OK, resp_headers, Body::from(encrypted_data));
+                }
+                Err(e) => {
+                    let err_json = serde_json::json!({"status": 500, "message": format!("Response encryption failed: {}", e)});
+                    let mut err_headers = HeaderMap::new();
+                    err_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                    return (StatusCode::INTERNAL_SERVER_ERROR, err_headers, Body::from(err_json.to_string().into_bytes()));
+                }
+            }
+        }
+    }
+
+    // Unencrypted response: JSON
+    let response_json = serde_json::to_string(&response).unwrap_or_else(|_| {
+        r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
+    });
+    resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    (StatusCode::OK, resp_headers, Body::from(response_json.into_bytes()))
+}
+
+/// Build unlock response (shared by GET and POST handlers)
+async fn build_unlock_response(
+    state: &AppState,
+    headers: &HeaderMap,
+    params: &HashMap<String, String>,
+) -> ApiResponse {
+    use crate::unlock::UnlockChecker;
+    use dping::proto::ProbeContent;
+
+    let client_request: String = params.iter()
+        .map(|(k, v)| format!("{}={}", k, v))
+        .collect::<Vec<_>>()
+        .join("&");
+
+    let client_version = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("dping-client/unknown")
+        .to_string();
+
+    // Parse unlock parameters
+    let platforms_param = params.get("platforms").cloned().unwrap_or_default();
+    let coroutine: u32 = params.get("coroutine").and_then(|c| c.parse().ok()).unwrap_or(10).clamp(1, 100);
+    let timeout: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(15).clamp(5, 300);
+
+    // Parse platform list
+    let platform_names: Vec<String> = if platforms_param.is_empty() {
+        // Default: use config platforms or all supported
+        if state.config.unlock.platforms.is_empty() {
+            crate::unlock::get_supported_platforms()
+        } else {
+            state.config.unlock.platforms.clone()
+        }
+    } else {
+        platforms_param.split(',').map(|s| s.trim().to_string()).collect()
+    };
+
+    // Create unlock config
+    let unlock_config = dping::config::UnlockServerConfig {
+        coroutine,
+        timeout,
+        platforms: platform_names.clone(),
+        platforms_groups: Vec::new(),
+        regeions: Vec::new(),
+    };
+
+    // Execute unlock check
+    let (status, message, content) = match UnlockChecker::new(&unlock_config) {
+        Ok(checker) => {
+            match checker.check_platforms(&platform_names).await {
+                Ok(unlock_content) => {
+                    (200u16, "ok".to_string(), Some(ProbeContent::Unlock(unlock_content)))
+                }
+                Err(e) => {
+                    (500u16, format!("Error: {}", e), None)
+                }
+            }
+        }
+        Err(e) => {
+            (500u16, format!("Error: {}", e), None)
+        }
+    };
+
+    ApiResponse {
+        status,
+        message,
+        server: state.server_info.clone(),
+        client: ClientInfo {
+            request: format!("/unlock?{}", client_request),
+            version: client_version,
+        },
+        version: dping::proto::API_VERSION,
+        timestamp: chrono::Utc::now().timestamp(),
+        data: ApiData {
+            probe_type: "unlock".to_string(),
+            dns_server: String::new(),
+            resolve_ip: String::new(),
+            target_ip: String::new(),
+            ping_mode: None,
+            tcping_mode: None,
+            content,
+        },
+    }
 }
 
 /// Build ProbeParams from a parameter HashMap (shared by GET and POST handlers)

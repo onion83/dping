@@ -13,6 +13,8 @@ pub struct ServerConfig {
     pub probe_server: ProbeServerConfig,
     #[serde(default, rename = "speedtest")]
     pub speedtest_server: SpeedtestServerConfig,
+    #[serde(default, rename = "unlock")]
+    pub unlock: UnlockServerConfig,
 }
 
 fn default_server_name() -> String {
@@ -31,6 +33,7 @@ impl Default for ServerConfig {
             network: NetworkConfig::default(),
             probe_server: ProbeServerConfig::default(),
             speedtest_server: SpeedtestServerConfig::default(),
+            unlock: UnlockServerConfig::default(),
         }
     }
 }
@@ -88,6 +91,46 @@ impl Default for SpeedtestServerConfig {
             port: default_speedtest_ports(),
             data: default_data_type(),
             tweak: SocketTweak::default(),
+        }
+    }
+}
+
+/// Media unlock detection server configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlockServerConfig {
+    /// Number of concurrent coroutines for unlock tests
+    #[serde(default = "default_unlock_coroutine")]
+    pub coroutine: u32,
+    /// Timeout for each unlock test in seconds
+    #[serde(default = "default_unlock_timeout")]
+    pub timeout: u64,
+    /// List of platforms to test (e.g., ["Netflix", "TikTok", "ChatGPT"])
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    /// List of platform groups to test (e.g., ["AI", "media", "global"])
+    #[serde(default, rename = "platforms-groups")]
+    pub platforms_groups: Vec<String>,
+    /// List of regions to test (e.g., ["hk", "tw", "jp"])
+    #[serde(default, rename = "regeions")]
+    pub regeions: Vec<String>,
+}
+
+fn default_unlock_coroutine() -> u32 {
+    10
+}
+
+fn default_unlock_timeout() -> u64 {
+    15
+}
+
+impl Default for UnlockServerConfig {
+    fn default() -> Self {
+        Self {
+            coroutine: default_unlock_coroutine(),
+            timeout: default_unlock_timeout(),
+            platforms: Vec::new(),
+            platforms_groups: Vec::new(),
+            regeions: Vec::new(),
         }
     }
 }
@@ -151,6 +194,8 @@ pub struct ClientConfig {
     pub probe: ProbeClientConfig,
     #[serde(default)]
     pub speedtest: SpeedtestClientConfig,
+    #[serde(default, rename = "unlock")]
+    pub unlock: UnlockClientConfig,
 }
 
 /// Client-side encryption configuration
@@ -172,6 +217,8 @@ fn default_probe_endpoint() -> Vec<String> {
 pub struct ProbeClientConfig {
     #[serde(default = "default_probe_endpoint")]
     pub endpoint: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     #[serde(default)]
     pub target: Option<String>,
     #[serde(default = "default_probe_type")]
@@ -230,6 +277,7 @@ impl Default for ProbeClientConfig {
     fn default() -> Self {
         Self {
             endpoint: default_probe_endpoint(),
+            tags: Vec::new(),
             target: None,
             r#type: default_probe_type(),
             sequence: default_sequence(),
@@ -259,6 +307,8 @@ impl Default for ProbeClientConfig {
 pub struct SpeedtestClientConfig {
     #[serde(default)]
     pub endpoint: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     #[serde(default = "default_speedtest_port")]
     pub port: u16,
     #[serde(default = "default_speedtest_mode")]
@@ -291,6 +341,7 @@ impl Default for SpeedtestClientConfig {
     fn default() -> Self {
         Self {
             endpoint: vec![],
+            tags: Vec::new(),
             port: default_speedtest_port(),
             mode: default_speedtest_mode(),
             sequence: default_sequence(),
@@ -301,6 +352,54 @@ impl Default for SpeedtestClientConfig {
             dl_timeout: default_timeout(),
             ul_timeout: default_timeout(),
             tweak: SocketTweak::default(),
+        }
+    }
+}
+
+/// Client-side unlock check configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlockClientConfig {
+    /// Endpoint list for unlock check (supports addr|tags|label format)
+    #[serde(default)]
+    pub endpoint: Vec<String>,
+    /// Filter endpoints by tags
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Number of concurrent coroutines
+    #[serde(default = "default_unlock_coroutine")]
+    pub coroutine: u32,
+    /// Timeout for each test in seconds
+    #[serde(default = "default_unlock_timeout")]
+    pub timeout: u64,
+    /// List of platforms to test
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    /// List of platform groups to test
+    #[serde(default, rename = "platforms-groups")]
+    pub platforms_groups: Vec<String>,
+    /// List of regions to test
+    #[serde(default, rename = "regeions")]
+    pub regeions: Vec<String>,
+    /// Encryption key
+    #[serde(default)]
+    pub enc: Option<String>,
+    /// View mode
+    #[serde(default)]
+    pub view: Option<String>,
+}
+
+impl Default for UnlockClientConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: Vec::new(),
+            tags: Vec::new(),
+            coroutine: default_unlock_coroutine(),
+            timeout: default_unlock_timeout(),
+            platforms: Vec::new(),
+            platforms_groups: Vec::new(),
+            regeions: Vec::new(),
+            enc: None,
+            view: None,
         }
     }
 }

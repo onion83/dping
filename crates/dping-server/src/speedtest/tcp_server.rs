@@ -99,8 +99,8 @@ async fn send_data(stream: &mut TcpStream, use_random: bool) -> anyhow::Result<(
         while sent < total_bytes {
             let remaining = (total_bytes - sent) as usize;
             let to_send = std::cmp::min(CHUNK_SIZE, remaining);
-            for i in 0..to_send {
-                chunk[i] = rng.u8(..);
+            for byte in chunk.iter_mut().take(to_send) {
+                *byte = rng.u8(..);
             }
             stream.write_all(&chunk[..to_send]).await?;
             sent += to_send as u64;

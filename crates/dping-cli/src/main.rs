@@ -19,9 +19,11 @@ struct Cli {
 #[derive(Subcommand, Debug)]
 enum Commands {
     /// Run network probes (ping, tcping, httping, httpcheck, dns, mtr, sslinfo)
-    Probe(ProbeArgs),
+    Probe(Box<ProbeArgs>),
     /// Run speedtest
     Speedtest(SpeedtestArgs),
+    /// Run media unlock detection
+    Unlock(UnlockArgs),
 }
 
 #[derive(Parser, Debug)]
@@ -110,6 +112,10 @@ struct ProbeArgs {
     #[arg(long)]
     httpload_preset: Option<String>,
 
+    /// Filter endpoints by tags (comma-separated, AND logic)
+    #[arg(long, value_delimiter = ',')]
+    tags: Option<Vec<String>>,
+
     /// Encryption key for secure communication (optional)
     #[arg(long)]
     enc: Option<String>,
@@ -160,6 +166,57 @@ struct SpeedtestArgs {
     /// Execution order: order or parallel
     #[arg(long, default_value = "order")]
     sequence: String,
+
+    /// Filter endpoints by tags (comma-separated, AND logic)
+    #[arg(long, value_delimiter = ',')]
+    tags: Option<Vec<String>>,
+}
+
+#[derive(Parser, Debug)]
+struct UnlockArgs {
+    /// Probe server endpoint(s) (comma separated)
+    #[arg(long, value_delimiter = ',')]
+    endpoint: Vec<String>,
+
+    /// Platforms to check (comma separated, e.g., "Netflix,TikTok,ChatGPT")
+    #[arg(long)]
+    platform: Option<String>,
+
+    /// Platform groups: catalog (video,tv,music,anime,sports,gaming,ai), region (hk,tw,jp,kr,na,sa,eu,af,sea,oceania), or "all"
+    #[arg(long)]
+    platform_group: Option<String>,
+
+    /// Regions to check (comma separated, e.g., "hk,tw,jp")
+    #[arg(long)]
+    region: Option<String>,
+
+    /// Number of concurrent coroutines (default: 10)
+    #[arg(long)]
+    coroutine: Option<u32>,
+
+    /// Timeout for each test in seconds (default: 15)
+    #[arg(long)]
+    timeout: Option<u64>,
+
+    /// Filter endpoints by tags (comma-separated, AND logic)
+    #[arg(long, value_delimiter = ',')]
+    tags: Option<Vec<String>>,
+
+    /// Encryption key for secure communication (optional)
+    #[arg(long)]
+    enc: Option<String>,
+
+    /// View mode: simple (default), tui, or json
+    #[arg(long)]
+    view: Option<String>,
+
+    /// Enable debug output (print request/response details)
+    #[arg(long)]
+    debug: bool,
+
+    /// List all supported platforms grouped by catalog and region
+    #[arg(long)]
+    list_platform: bool,
 }
 
 /// Built-in httpload preset URLs (used as base, merged with config file presets)
@@ -275,21 +332,20 @@ async fn main() -> anyhow::Result<()> {
                 vec!["127.0.0.1:6666".to_string()]
             };
 
-            // Parse endpoints: split "addr|label" and auto-append port
-            let (endpoints, labels): (Vec<String>, Vec<String>) = raw_endpoints.into_iter().map(|ep| {
-                let (addr, label) = if let Some(pos) = ep.find('|') {
-                    (ep[..pos].to_string(), ep[pos + 1..].to_string())
-                } else {
-                    (ep.clone(), ep)
-                };
-                // Auto-append default port if missing
-                let addr = if !addr.contains(':') {
-                    format!("{}:6666", addr)
-                } else {
-                    addr
-                };
-                (addr, label)
-            }).unzip();
+            // Parse endpoints using public method (supports addr|tags|label format)
+            let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
+
+            // Resolve tags filter: CLI > config > empty
+            let tags_filter: Vec<String> = args.tags.clone()
+                .or_else(|| cfg_probe.map(|c| c.tags.clone()))
+                .unwrap_or_default();
+
+            // Filter endpoints by tags (AND logic)
+            let filtered = dping::filter_by_tags(&parsed, &tags_filter);
+
+            let (endpoints, labels): (Vec<String>, Vec<String>) = filtered.iter()
+                .map(|ep| (ep.addr.clone(), ep.label.clone()))
+                .unzip();
 
             // Resolve all params: CLI > config > default
             let probe_type_str = args.r#type.clone()
@@ -363,6 +419,7 @@ async fn main() -> anyhow::Result<()> {
                 load_type: args.load_type.clone(),
                 coroutine: args.coroutine,
                 httpload_preset: args.httpload_preset.clone(),
+                tags: args.tags.clone(),
                 enc: args.enc.clone(),
                 request_method: Some(request_method.clone()),
                 view: Some(view.clone()),
@@ -384,17 +441,162 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Commands::Speedtest(args) => {
-            let cfg_endpoints = client_config.as_ref().map(|c| c.speedtest.endpoint.clone()).unwrap_or_default();
-            let endpoints = if !args.endpoint.is_empty() {
+            let cfg_speedtest = client_config.as_ref().map(|c| &c.speedtest);
+            let raw_endpoints = if !args.endpoint.is_empty() {
                 args.endpoint.clone()
-            } else if !cfg_endpoints.is_empty() {
-                cfg_endpoints
+            } else if let Some(cfg) = cfg_speedtest {
+                if !cfg.endpoint.is_empty() {
+                    cfg.endpoint.clone()
+                } else {
+                    vec!["127.0.0.1:6667".to_string()]
+                }
             } else {
                 vec!["127.0.0.1:6667".to_string()]
             };
 
+            // Parse and filter endpoints by tags
+            let parsed = dping::parse_endpoints(&raw_endpoints, 6667);
+            let tags_filter: Vec<String> = args.tags.clone()
+                .or_else(|| cfg_speedtest.map(|c| c.tags.clone()))
+                .unwrap_or_default();
+            let filtered = dping::filter_by_tags(&parsed, &tags_filter);
+
+            let endpoints: Vec<String> = filtered.iter().map(|ep| ep.addr.clone()).collect();
+            let labels: Vec<String> = filtered.iter().map(|ep| ep.label.clone()).collect();
+
             let results = client::run_speedtest(&endpoints, &args).await?;
-            tui::render_speedtest_results(&endpoints, &results)?;
+            tui::render_speedtest_results(&labels, &results)?;
+        }
+        Commands::Unlock(args) => {
+            // --list-platform: print platform list and exit
+            if args.list_platform {
+                dping::unlock_platforms::print_platform_list();
+                return Ok(());
+            }
+
+            let cfg_unlock = client_config.as_ref().map(|c| &c.unlock);
+
+            // Resolve endpoints: CLI > config > default
+            let raw_endpoints = if !args.endpoint.is_empty() {
+                args.endpoint.clone()
+            } else if let Some(cfg) = cfg_unlock {
+                if !cfg.endpoint.is_empty() {
+                    cfg.endpoint.clone()
+                } else {
+                    vec!["127.0.0.1:6666".to_string()]
+                }
+            } else {
+                vec!["127.0.0.1:6666".to_string()]
+            };
+
+            // Parse endpoints and filter by tags
+            let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
+            let tags_filter: Vec<String> = args.tags.clone()
+                .or_else(|| cfg_unlock.map(|c| c.tags.clone()))
+                .unwrap_or_default();
+            let filtered = dping::filter_by_tags(&parsed, &tags_filter);
+
+            let endpoints: Vec<String> = filtered.iter().map(|ep| ep.addr.clone()).collect();
+            let labels: Vec<String> = filtered.iter().map(|ep| ep.label.clone()).collect();
+
+            // Get encryption key: CLI > config > probe config
+            let enc_key = args.enc.clone()
+                .or_else(|| cfg_unlock.and_then(|c| c.enc.clone()))
+                .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+
+            // Determine request method: if encryption is enabled, force POST
+            let use_encryption = enc_key.is_some();
+            let request_method = if use_encryption { "POST" } else { "GET" };
+
+            // Resolve view mode: CLI > config > default
+            let view = args.view.clone()
+                .or_else(|| cfg_unlock.and_then(|c| c.view.clone()))
+                .unwrap_or_else(|| "simple".into());
+
+            // Build unlock parameters: CLI > config > default
+            let coroutine = args.coroutine
+                .or_else(|| cfg_unlock.map(|c| c.coroutine))
+                .unwrap_or(10)
+                .clamp(1, 100);
+            let timeout = args.timeout
+                .or_else(|| cfg_unlock.map(|c| c.timeout))
+                .unwrap_or(15)
+                .clamp(5, 300);
+
+            // Build platforms list with deduplication
+            // CLI --platform and --platform-group override config; if both empty, use config
+            let cli_platforms: Vec<String> = if let Some(platform_str) = &args.platform {
+                platform_str.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+            } else {
+                Vec::new()
+            };
+            let cli_groups: Vec<String> = if let Some(group_str) = &args.platform_group {
+                group_str.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+            } else {
+                Vec::new()
+            };
+
+            let (platforms, platform_groups) = if !cli_platforms.is_empty() || !cli_groups.is_empty() {
+                // CLI overrides config
+                (cli_platforms, cli_groups)
+            } else if let Some(cfg) = cfg_unlock {
+                // Use config values
+                (cfg.platforms.clone(), cfg.platforms_groups.clone())
+            } else {
+                (Vec::new(), Vec::new())
+            };
+
+            // Resolve and deduplicate platforms
+            let resolved_platforms = if platforms.is_empty() && platform_groups.is_empty() {
+                dping::get_unlock_supported_platforms()
+            } else {
+                dping::resolve_unlock_platforms(&platforms, &platform_groups)
+            };
+
+            if resolved_platforms.is_empty() {
+                eprintln!("No platforms to check. Use --platform or --platform-group to specify.");
+                return Ok(());
+            }
+
+            // Build query string with proper URL encoding
+            let platforms_encoded = resolved_platforms.iter()
+                .map(|p| url::form_urlencoded::byte_serialize(p.as_bytes()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join(",");
+
+            let mut query_parts = vec![
+                "type=unlock".to_string(),
+                format!("platforms={}", platforms_encoded),
+                format!("coroutine={}", coroutine),
+                format!("timeout={}", timeout),
+            ];
+
+            // Region: CLI > config
+            let region_str = args.region.clone()
+                .or_else(|| cfg_unlock.and_then(|c| {
+                    if c.regeions.is_empty() { None } else { Some(c.regeions.join(",")) }
+                }));
+            if let Some(region) = &region_str {
+                let region_encoded: String = url::form_urlencoded::byte_serialize(region.as_bytes()).collect();
+                query_parts.push(format!("regeions={}", region_encoded));
+            }
+
+            let query_string = query_parts.join("&");
+
+            let results = client::probe_parallel(
+                &endpoints,
+                &query_string,
+                enc_key.as_deref(),
+                request_method,
+                args.debug,
+            ).await?;
+
+            // Render results
+            match view.as_str() {
+                "json" => tui::render_json_results(&labels, &endpoints, &results)?,
+                "tui" => tui::render_unlock_results(&labels, &results)?,
+                _ => tui::render_simple_unlock_results(&labels, &results)?,
+            }
         }
     }
 
