@@ -529,7 +529,7 @@ async fn build_unlock_response(
         if cfg_platforms.is_empty() && cfg_groups.is_empty() {
             crate::unlock::get_supported_platforms()
         } else {
-            dping::resolve_unlock_platforms(cfg_platforms, cfg_groups)
+            dping::resolve_unlock_platforms_compat(cfg_platforms, cfg_groups)
         }
     } else {
         platforms_param.split(',').map(|s| s.trim().to_string()).collect()

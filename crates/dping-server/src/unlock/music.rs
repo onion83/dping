@@ -1,26 +1,39 @@
 use dping::proto::UnlockItem;
 use super::UnlockStatus;
 use super::helpers::item;
+use serde_json;
 
-/// Spotify — check registration page availability
+/// Spotify — POST to signup API to check country availability (matches Go implementation)
 pub async fn check_spotify(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://www.spotify.com/").send().await?;
-    let final_url = resp.url().to_string();
+    let resp = client
+        .post("https://spclient.wg.spotify.com/signup/public/v1/account")
+        .header("Accept-Language", "en")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("birth_day=11&birth_month=11&birth_year=2000&collect_personal_info=undefined&creation_flow=&creation_point=https%3A%2F%2Fwww.spotify.com%2Fhk-en%2F&displayname=Gay%20Lord&gender=male&iagree=1&key=a1e486e2729f46d6bb368d6b2bcda326&platform=www&referrer=&send-email=0&thirdpartyemail=0&identifier_token=AgE6YTvEzkReHNfJpO114514")
+        .send().await?;
+
+    let status = resp.status();
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return Ok(item("Spotify", UnlockStatus::Banned, "", ""));
+    }
+
     let body = resp.text().await?;
 
-    if final_url.contains("/gb/") || body.contains("United Kingdom") {
-        return Ok(item("Spotify", UnlockStatus::Ok, "gb", ""));
-    }
-    // Extract region from URL path like /xx/
-    if let Some(seg) = final_url.split('/').filter(|s| !s.is_empty()).nth(3) {
-        if seg.len() == 2 && seg.chars().all(|c| c.is_ascii_alphabetic()) {
-            return Ok(item("Spotify", UnlockStatus::Ok, &seg.to_lowercase(), ""));
+    // Try to parse JSON response
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
+        let s = val.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
+        let country = val.get("country").and_then(|v| v.as_str()).unwrap_or("");
+        let launched = val.get("is_country_launched").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        if s == 320 {
+            return Ok(item("Spotify", UnlockStatus::No, "", ""));
+        }
+        if s == 311 && launched {
+            return Ok(item("Spotify", UnlockStatus::Ok, &country.to_lowercase(), ""));
         }
     }
-    if body.contains("Spotify is currently not available") {
-        return Ok(item("Spotify", UnlockStatus::No, "", "Not available"));
-    }
-    Ok(item("Spotify", UnlockStatus::Ok, "", ""))
+
+    Ok(item("Spotify", UnlockStatus::No, "", ""))
 }
 
 /// Apple Music — check accessibility

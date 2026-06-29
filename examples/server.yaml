@@ -56,6 +56,7 @@ dping-server:
     - AnimeFesta
     - Anthropic Claude
     - Apple
+    - Apple Music
     - Bahamut Anime
     - BBC iPlayer
     - Bilibili Anime
@@ -83,7 +84,8 @@ dping-server:
     - DMM TV
     - Doc Play
     - DSTV
-    - encoreTVB
+    - EncoreTVB
+    - Epic Games
     - ErogameScape
     - ESPN+
     - Eurosport RO
@@ -93,10 +95,12 @@ dping-server:
     - Fubo TV
     - FOD(Fuji TV)
     - FXNOW
+    - Funimation
     - Galaxy Play
     - Google Gemini
     - Google Play Store
     - Hami Video
+    - HBO Max
     - Hotstar
     - Hoy TV
     - Hulu
@@ -126,6 +130,7 @@ dping-server:
     - Movistar Plus+
     - Music.jp
     - MX Player
+    - Naver TV
     - MyTVSuper
     - MyVideo
     - NBA TV
@@ -135,7 +140,7 @@ dping-server:
     - Netflix CDN
     - NFL+
     - NHK+
-    - Niconico
+    - NicoNico
     - NLZIET
     - NPO Start Plus
     - Ofiii
@@ -145,6 +150,7 @@ dping-server:
     - Panda TV
     - Peacock TV
     - Philo
+    - PlayStation
     - Pluto TV
     - Pretty Derby Japan
     - Princess Connect Re:Dive Japan
@@ -165,8 +171,10 @@ dping-server:
     - Sky Go NZ
     - Sky Show Time
     - Sling TV
+    - Sooka
     - SOOP
     - SonyLiv
+    - SoundCloud
     - Spotify Registration
     - Spotv Now
     - Stan
@@ -175,6 +183,7 @@ dping-server:
     - Tata Play
     - Telasa
     - Three Now
+    - Tidal
     - TikTok
     - TLC GO
     - TNTSports
@@ -189,13 +198,16 @@ dping-server:
     - Viaplay
     - Viu.com
     - Viu.TV
+    - V2EX
     - Watcha
     - Wavve
     - WeTV
     - Wikipedia Editability
     - Wowow
-    - Youtube CDN
-    - Youtube Premium
+    - Xbox
+    - YouTube CDN
+    - YouTube Music
+    - YouTube Premium
     - ZDF
     - Zee5
     # 平台分组 (按主题)
@@ -220,8 +232,8 @@ dping-server:
       - Viu.com
       - WeTV
       - Wikipedia Editability
-      - Youtube CDN
-      - Youtube Premium
+      - YouTube CDN
+      - YouTube Premium
       # AI 服务
       ai:
       - OpenAI ChatGPT
@@ -259,7 +271,7 @@ dping-server:
       - D Anime Store
       - Crunchyroll
       - Funimation
-      - Niconico
+      - NicoNico
       - iQiYi
       # 体育直播
       sports:
@@ -268,7 +280,6 @@ dping-server:
       - Hotstar
       - NBA TV
       - NFL+
-      - Sky Sports
       - Optus Sports
       - Kayo Sports
       - Eurosport RO
@@ -278,8 +289,8 @@ dping-server:
       gaming:
       - Steam
       - Epic Games
-      - PlayStation Network
-      - Xbox Live
+      - PlayStation
+      - Xbox
 
     # 地域列表
     regeions:
@@ -323,7 +334,7 @@ dping-server:
       - Mora
       - Music.jp
       - NHK+
-      - Niconico
+      - NicoNico
       - Pretty Derby Japan
       - Princess Connect Re:Dive Japan
       - Project Sekai: Colorful Stage
@@ -359,7 +370,7 @@ dping-server:
       - CW TV
       - DirecTV Stream
       - Discovery+
-      - encoreTVB
+      - EncoreTVB
       - ESPN+
       - FOX
       - Fubo TV

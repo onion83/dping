@@ -4,25 +4,27 @@ use super::helpers::{item, extract_quoted};
 
 /// Netflix — 3-step: check title availability + extract region from redirect URL
 pub async fn check_netflix(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    // Step 1: Check a region-locked title
+    // Step 1: Check a region-locked title (81280792 = Lego)
     let url1 = "https://www.netflix.com/title/81280792";
     let resp1 = client.get(url1).send().await?;
     let status1 = resp1.status();
 
-    if status1 == reqwest::StatusCode::FORBIDDEN {
-        return Ok(item("Netflix", UnlockStatus::Banned, "", "Banned"));
-    }
-
-    // Step 2: Check Originals-only title
+    // Step 2: Check Originals-only title (70143836 = Breaking Bad)
     let url2 = "https://www.netflix.com/title/70143836";
     let resp2 = client.get(url2).send().await?;
     let status2 = resp2.status();
 
+    // Both 404 = Originals Only (restricted)
     if status1 == reqwest::StatusCode::NOT_FOUND && status2 == reqwest::StatusCode::NOT_FOUND {
         return Ok(item("Netflix", UnlockStatus::Restricted, "", "Originals Only"));
     }
 
-    // Step 3: Extract region from redirect URL
+    // Both 403 = Banned
+    if status1 == reqwest::StatusCode::FORBIDDEN && status2 == reqwest::StatusCode::FORBIDDEN {
+        return Ok(item("Netflix", UnlockStatus::Banned, "", "Banned"));
+    }
+
+    // Step 3: Extract region from redirect URL (80018499 = test title)
     let url3 = "https://www.netflix.com/title/80018499";
     let resp3 = client.get(url3).send().await?;
     let final_url = resp3.url().to_string();
@@ -39,6 +41,7 @@ pub async fn check_netflix(client: &reqwest::Client) -> anyhow::Result<UnlockIte
         }
     }
 
+    // If no region extracted, assume US
     Ok(item("Netflix", UnlockStatus::Ok, "us", ""))
 }
 
@@ -88,7 +91,7 @@ pub async fn check_tiktok(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     Ok(item("TikTok", UnlockStatus::No, "", "Region not detected"))
 }
 
-/// Disney+ — 4-step token exchange (simplified: check GraphQL inSupportedLocation + countryCode)
+/// Disney+ — 4-step token exchange (check GraphQL inSupportedLocation + countryCode)
 pub async fn check_disney_plus(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     // Step 1: Device registration
     let device_body = r#"{"deviceFamily":"browser","applicationRuntime":"chrome","deviceProfile":"windows","attributes":{}}"#;
@@ -100,34 +103,30 @@ pub async fn check_disney_plus(client: &reqwest::Client) -> anyhow::Result<Unloc
         .send().await?;
 
     let body1 = resp1.text().await?;
-    if body1.contains("403 ERROR") || body1.contains("forbidden") {
+    if body1.contains("403 ERROR") {
         return Ok(item("Disney+", UnlockStatus::No, "", "Region not supported"));
     }
 
     // Extract assertion
     let assertion = match extract_quoted(&body1, "\"assertion\":\"") {
         Some(a) => a,
-        None => return Ok(item("Disney+", UnlockStatus::No, "", "Device registration failed")),
+        None => return Ok(item("Disney+", UnlockStatus::Failed, "", "Device registration failed")),
     };
 
-    // Step 2: Token exchange
-    let token_body = format!("grant_type=urn:ietf:params:oauth:grant-type:token-exchange&latitude=0&longitude=0&platform=browser&subject_token={}&subject_token_type=urn:bamtech:params:oauth:token-type:device", assertion);
+    // Step 2: Token exchange (note: Go uses auth key without "Bearer" prefix here)
+    let token_body = format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&latitude=0&longitude=0&platform=browser&subject_token={}&subject_token_type=urn%3Abamtech%3Aparams%3Aoauth%3Atoken-type%3Adevice", assertion);
     let resp2 = client
         .post("https://disney.api.edge.bamgrid.com/token")
-        .header("authorization", "Bearer ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84")
+        .header("authorization", "ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84")
         .header("content-type", "application/x-www-form-urlencoded")
         .body(token_body)
         .send().await?;
 
+    let status2 = resp2.status();
     let body2 = resp2.text().await?;
-    if body2.contains("forbidden-location") || body2.contains("403") {
+    if body2.contains("forbidden-location") || status2 == reqwest::StatusCode::FORBIDDEN {
         return Ok(item("Disney+", UnlockStatus::No, "", "Forbidden location"));
     }
-
-    let access_token = match extract_quoted(&body2, "\"access_token\":\"") {
-        Some(t) => t,
-        None => return Ok(item("Disney+", UnlockStatus::Ok, "", "")),
-    };
 
     // Step 3: Check Disney+ homepage availability
     let resp3 = client.get("https://www.disneyplus.com/").send().await?;
@@ -136,16 +135,24 @@ pub async fn check_disney_plus(client: &reqwest::Client) -> anyhow::Result<Unloc
         return Ok(item("Disney+", UnlockStatus::No, "", "Preview only"));
     }
 
-    // Step 4: GraphQL query for inSupportedLocation + countryCode
-    let graphql_body = r#"{"query":"mutation refreshToken($input:RefreshTokenInput!){refreshToken(refreshToken:$input){activeSession{sessionId}}}", "variables":{"input":{"refreshToken":"dummy"}}}"#;
+    // Extract refresh_token from step 2 response
+    let refresh_token = extract_quoted(&body2, "\"refresh_token\":\"")
+        .unwrap_or_default();
+
+    // Step 4: GraphQL query using refresh_token from step 2
+    let graphql_body = format!(
+        r#"{{"query":"mutation refreshToken($input: RefreshTokenInput!) {{\n            refreshToken(refreshToken: $input) {{\n                activeSession {{\n                    sessionId\n                }}\n            }}\n        }}","variables":{{"input":{{"refreshToken":"{}"}}}}}}"#,
+        refresh_token
+    );
     let resp4 = client
         .post("https://disney.api.edge.bamgrid.com/graph/v1/device/graphql")
-        .header("authorization", format!("Bearer {}", access_token))
+        .header("authorization", "ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84")
         .header("content-type", "application/json")
         .body(graphql_body)
         .send().await?;
 
     let body4 = resp4.text().await?;
+
     if body4.contains("\"inSupportedLocation\":false") {
         return Ok(item("Disney+", UnlockStatus::No, "", "Not supported location"));
     }
@@ -154,41 +161,64 @@ pub async fn check_disney_plus(client: &reqwest::Client) -> anyhow::Result<Unloc
         return Ok(item("Disney+", UnlockStatus::Ok, &region.to_lowercase(), ""));
     }
 
-    // If we got this far, token exchange succeeded -> likely available
-    Ok(item("Disney+", UnlockStatus::Ok, "", ""))
+    Ok(item("Disney+", UnlockStatus::Unexpected, "", ""))
 }
 
-/// Amazon Prime Video — extract currentTerritory from page
+/// Amazon Prime Video — extract currentTerritory from page, handle redirects
 pub async fn check_prime_video(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let url = "https://www.primevideo.com/";
-    let resp = client.get(url).send().await?;
-    let body = resp.text().await?;
+    let resp = client.get("https://www.primevideo.com").send().await?;
+    let status = resp.status();
+    let mut body;
 
+    // Handle 3xx redirects by following the Location header
+    if status.is_redirection() {
+        let mut loc = resp.headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        if loc.starts_with('/') {
+            loc = format!("https://www.primevideo.com{}", loc);
+        }
+        let resp2 = client.get(&loc).send().await?;
+        body = resp2.text().await?;
+    } else {
+        body = resp.text().await?;
+    }
+
+    // If no currentTerritory found, try to follow storefront redirect links
+    if !body.contains("\"currentTerritory\":") {
+        // Find Amazon regional storefront links (https://www.amazon.xx/...)
+        let mut search_start = 0;
+        while let Some(pos) = body[search_start..].find("https://www.amazon.") {
+            let abs_pos = search_start + pos;
+            let rest = &body[abs_pos..];
+            // Find end of URL (quote, space, or >)
+            let end = rest.find(|c: char| c == '"' || c == '\'' || c == '>' || c == ' ')
+                .unwrap_or(rest.len());
+            let url_str = &rest[..end];
+            if url_str.contains("storefront") {
+                let store_url = url_str.replace("&amp;", "&");
+                if let Ok(resp3) = client.get(&store_url).send().await {
+                    body = resp3.text().await?;
+                }
+                break;
+            }
+            search_start = abs_pos + pos + 1;
+        }
+    }
+
+    // WAF block or Captcha check
     if body.contains("api-services-support@amazon.com") {
         return Ok(item("Amazon Prime Video", UnlockStatus::No, "", "WAF/Captcha"));
     }
 
+    // Extract the region
     if let Some(territory) = extract_quoted(&body, "\"currentTerritory\":\"") {
         return Ok(item("Amazon Prime Video", UnlockStatus::Ok, &territory.to_lowercase(), ""));
     }
 
-    // Fallback: check storefront redirect
-    if let Some(start) = body.find("storefront") {
-        let rest = &body[start..];
-        if let Some(href_start) = rest.find("href=\"") {
-            let href = &rest[href_start + 6..];
-            if let Some(end) = href.find('"') {
-                let store_url = &href[..end];
-                let resp2 = client.get(store_url).send().await?;
-                let body2 = resp2.text().await?;
-                if let Some(t) = extract_quoted(&body2, "\"currentTerritory\":\"") {
-                    return Ok(item("Amazon Prime Video", UnlockStatus::Ok, &t.to_lowercase(), ""));
-                }
-            }
-        }
-    }
-
-    Ok(item("Amazon Prime Video", UnlockStatus::Ok, "", ""))
+    Ok(item("Amazon Prime Video", UnlockStatus::No, "", ""))
 }
 
 /// Hulu (US) — POST login attempt, check error type
@@ -275,19 +305,20 @@ pub async fn check_discovery_plus(client: &reqwest::Client) -> anyhow::Result<Un
     }
 }
 
-/// Crunchyroll — check page for region
+/// Crunchyroll — POST auth/v1/token to check region (matches Go implementation)
 pub async fn check_crunchyroll(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://www.crunchyroll.com/").send().await?;
-    let success = resp.status().is_success();
+    let resp = client
+        .post("https://www.crunchyroll.com/auth/v1/token")
+        .header("Authorization", "Basic Y3Jfd2ViOg==")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("grant_type=client_id")
+        .send().await?;
+
     let body = resp.text().await?;
-    if let Some(region) = extract_quoted(&body, "\"countryCode\":\"") {
-        return Ok(item("Crunchyroll", UnlockStatus::Ok, &region.to_lowercase(), ""));
+    if body.contains("\"country\":\"US\"") {
+        return Ok(item("Crunchyroll", UnlockStatus::Ok, "", ""));
     }
-    if success {
-        Ok(item("Crunchyroll", UnlockStatus::Ok, "", ""))
-    } else {
-        Ok(item("Crunchyroll", UnlockStatus::No, "", ""))
-    }
+    Ok(item("Crunchyroll", UnlockStatus::No, "", ""))
 }
 
 /// Funimation — check accessibility

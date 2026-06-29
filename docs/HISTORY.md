@@ -6,6 +6,31 @@
 
 ## 2026-06-30
 
+### 修复 unlock 平台列表重复问题
+
+**问题**：`dping-cli unlock` 输出重复条目。PLATFORMS 数组中同一平台的规范名和别名（如 `ChatGPT` 和 `OpenAI ChatGPT`）都被标记为 "global" 区域，当使用 `platforms-groups: [global]` 时两者都被解析，导致重复检测。
+
+**修复**：
+- `PlatformMeta` 添加 `is_alias: bool` 字段
+- 新增 `platform_alias!` 宏标记别名条目（29 个）
+- `all_platform_names()`、`platforms_by_catalog()`、`platforms_by_region()` 过滤别名
+- 规范平台：179 个（`platform!`），别名：29 个（`platform_alias!`），总计 208 个条目
+- 别名仍可通过 `--platform "OpenAI ChatGPT"` 显式指定使用
+
+**修改文件**：`src/unlock_platforms.rs`
+
+### 代码清理：合并重复逻辑，删除死代码
+
+**unlock_platforms.rs**：
+- `resolve_platform_groups` 的 "all" 分支改用 `all_platform_names()` 过滤别名
+- 修复 clippy `needless_range_loop` 警告（levenshtein_distance 函数）
+- 删除关于已移除别名的过时注释
+
+**unlock/mod.rs**：
+- 删除 4 个死代码 case-variant 别名（`encoreTVB`、`Niconico`、`Youtube CDN`、`Youtube Premium`）
+  - `get_platform_meta` 已做大小写不敏感查找，这些 match arm 永远不会被命中
+- 合并别名区域注释
+
 ### 重构 unlock 模块：拆分为 12 个分类文件，实现全部 124 个平台检测
 
 **拆分结构**（原 420 行 mod.rs → 14 个文件）：
@@ -34,6 +59,73 @@
 - 修复 Crunchyroll 编译错误：`resp.text()` 消费 `resp` 后再调 `status()`
 
 **14 files changed, +1654 / -295 lines**
+
+---
+
+## 2026-06-30 (续)
+
+### 修复编译错误
+
+1. `remaining.rs` NLZIET: `extract_cf_loc` 是同步函数（接受 `&str`），修正为先 `client.get().send().await?.text().await?` 获取 body，再 `extract_cf_loc(&body)`
+2. `remaining_complex.rs` A&E TV: `resp2.text()` 消费 `resp2` 后再调 `resp2.status()` — 先 `let status2 = resp2.status()` 保存
+3. `na_more.rs`: 移除未使用的 `extract_quoted` 和 `extract_cf_loc` 导入
+
+---
+
+### CLI 平台名称输入验证
+
+**改进内容**：
+- `resolve_unlock_platforms()` 返回类型改为 `(Vec<String>, Vec<String>)`，包含无效平台名称列表
+- CLI 输入 `--platform` 时验证平台名称，输入无效名称会显示警告和相似平台建议
+- 使用 Levenshtein 距离算法实现模糊匹配（最大距离 3）
+- 示例：输入 `--platform Netflixx` 会提示 `Warning: unknown platform 'Netflixx'. Did you mean: Netflix?`
+- 服务器端使用 `resolve_unlock_platforms_compat()` 兼容 API，不验证输入
+
+**修改文件**：
+- `src/unlock_platforms.rs`：添加 `levenshtein_distance()` 和 `find_similar_platforms()` 函数
+- `src/lib.rs`：添加 `resolve_unlock_platforms_compat()` 兼容函数
+- `crates/dping-cli/src/main.rs`：添加无效平台名称警告和模糊匹配建议
+- `crates/dping-server/src/main.rs`：使用兼容 API
+
+---
+
+### 实现全部 Go MediaUnlockTest 平台，总计 207 个注册条目
+
+**新增实现文件**：
+- `na_more.rs` (30 个平台)：Acorn TV, BritBox, CBC Gem, Channel 9, CW TV, FXNOW, Shudder, FOX, TLC GO, AMC+, Bing, Clip TV, Crave, DMM, DMM TV, Google Play Store, J:COM On Demand, K+, KBS, Maori TV, Movistar Plus+, NBC TV, Panda TV, Reddit, SBS on Demand, Sky CH, Sky DE, Sooka, TataPlay, Wikipedia
+- `remaining.rs` (13 个平台)：Amediateka, DirecTV GO, Ofiii, Rakuten Magazine, Galaxy Play, ErogameScape, 4GTV, Channel 5, NLZIET, TNTSports, VideoLand, Wowow, VideoMarket
+- `remaining_complex.rs` (7 个平台)：Starz, MGM+, Eurosport RO, Mora, NPO Start Plus, Discovery+ UK, A&E TV
+- `extras.rs` (5 个平台)：Netflix CDN, YouTube CDN, YouTube Premium, Sky Go NZ, Princess Connect Re:Dive Japan
+- `misc.rs` (1 个平台)：V2EX
+
+**新增别名支持**（server.yaml 兼容）：
+- Spotify Registration → Spotify
+- Youtube CDN/Premium → YouTube CDN/Premium
+- Viu.TV/Viu.com → ViuTV/Viu
+- TVBAnywhere+ → TVBAnywhere
+- Tata Play → TataPlay
+- Pretty Derby Japan → Pretty Derby
+- Project Sekai: Colorful Stage → PJSK
+- Neon TV → Neon
+- Three Now → ThreeNow
+- Doc Play → DocPlay
+- Hami Video → HamiVideo
+- CatchPlay+ → Catchplay
+- ParamountPlus/Peacock TV/Tubi TV → Paramount+/Peacock/Tubi
+- encoreTVB → EncoreTVB
+- Bilibili Anime → BiliBili
+- Wikipedia Editability → Wikipedia
+- OpenAI ChatGPT/Anthropic Claude/Microsoft Copilot/Google Gemini → ChatGPT/Claude/Copilot/Gemini
+- Max → HBO Max
+- Apple → Apple TV+
+- Niconico → NicoNico
+
+**统计**：
+- 注册条目：207 个（含别名）
+- 实际检测函数：~120 个独立平台
+- server.yaml 列表：160 个平台
+
+**参考 Go 源码**：`/Users/onion/Rust/dping/vendor/MediaUnlockTest/pkg/providers/`
 
 ---
 

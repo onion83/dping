@@ -546,12 +546,26 @@ async fn main() -> anyhow::Result<()> {
                 (Vec::new(), Vec::new())
             };
 
-            // Resolve and deduplicate platforms
-            let resolved_platforms = if platforms.is_empty() && platform_groups.is_empty() {
-                dping::get_unlock_supported_platforms()
+            // Resolve and deduplicate platforms with validation
+            let (resolved_platforms, invalid_platforms) = if platforms.is_empty() && platform_groups.is_empty() {
+                (dping::get_unlock_supported_platforms(), Vec::new())
             } else {
                 dping::resolve_unlock_platforms(&platforms, &platform_groups)
             };
+
+            // Warn about invalid platform names with suggestions
+            if !invalid_platforms.is_empty() {
+                for invalid in &invalid_platforms {
+                    let suggestions = dping::unlock_platforms::find_similar_platforms(invalid);
+                    if suggestions.is_empty() {
+                        eprintln!("Warning: unknown platform '{}'", invalid);
+                    } else {
+                        eprintln!("Warning: unknown platform '{}'. Did you mean: {}?", 
+                            invalid, suggestions.join(", "));
+                    }
+                }
+                eprintln!("Use --list-platform to see all supported platforms.");
+            }
 
             if resolved_platforms.is_empty() {
                 eprintln!("No platforms to check. Use --platform or --platform-group to specify.");

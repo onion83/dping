@@ -13,12 +13,22 @@ pub fn get_unlock_supported_platforms() -> Vec<String> {
     unlock_platforms::all_platform_names().iter().map(|s| s.to_string()).collect()
 }
 
-/// Resolve platforms from individual names and group names, with deduplication
+/// Resolve platforms from individual names and group names, with deduplication.
+/// Returns (resolved_platforms, invalid_names).
 pub fn resolve_unlock_platforms(
     platforms: &[String],
     platform_groups: &[String],
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     unlock_platforms::resolve_platform_groups(platforms, platform_groups)
+}
+
+/// Resolve platforms from individual names and group names (legacy API).
+/// Invalid platform names are silently ignored.
+pub fn resolve_unlock_platforms_compat(
+    platforms: &[String],
+    platform_groups: &[String],
+) -> Vec<String> {
+    unlock_platforms::resolve_platform_groups_compat(platforms, platform_groups)
 }
 
 // Re-export commonly used types

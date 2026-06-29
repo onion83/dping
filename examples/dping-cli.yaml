@@ -54,7 +54,7 @@ dping-cli:
     endpoint: *endpoint
     tags:
     - idc
-    coroutine: 10
+    coroutine: 30
     timeout: 3
     # 指定平台（大小写不敏感，空格是名字的一部分）
     platforms:
@@ -64,6 +64,7 @@ dping-cli:
     - Disney+
     - Hulu
     - Amazon Prime Video
+    - V2EX
     # 平台分组（分类或分区名），与 platforms merge 去重
     platforms-groups: [ ai, global ]
   # 待检查，地域列表

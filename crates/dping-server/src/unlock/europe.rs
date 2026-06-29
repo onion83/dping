@@ -2,14 +2,27 @@ use dping::proto::UnlockItem;
 use super::UnlockStatus;
 use super::helpers::item;
 
-/// BBC iPlayer (UK) — check accessibility
+/// BBC iPlayer (UK) — check via mediaselector API (matches Go implementation)
 pub async fn check_bbc_iplayer(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://www.bbc.co.uk/iplayer").send().await?;
+    let resp = client
+        .get("https://open.live.bbc.co.uk/mediaselector/6/select/version/2.0/mediaset/pc/vpid/bbc_one_london/format/json/jsfunc/JS_callbacks0")
+        .send().await?;
+
+    let status = resp.status();
     let body = resp.text().await?;
-    if body.contains("not available in your location") || body.contains("outside the UK") {
-        return Ok(item("BBC iPlayer", UnlockStatus::No, "", "UK only"));
+
+    if status == reqwest::StatusCode::OK {
+        if body.contains("geolocation") {
+            return Ok(item("BBC iPlayer", UnlockStatus::No, "", "Geo-blocked"));
+        }
+        return Ok(item("BBC iPlayer", UnlockStatus::Ok, "", ""));
     }
-    Ok(item("BBC iPlayer", UnlockStatus::Ok, "gb", ""))
+
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return Ok(item("BBC iPlayer", UnlockStatus::No, "", ""));
+    }
+
+    Ok(item("BBC iPlayer", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
 }
 
 /// ITVX (UK) — check accessibility

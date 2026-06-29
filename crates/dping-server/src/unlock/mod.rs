@@ -12,6 +12,11 @@ pub mod sports;
 pub mod gaming;
 pub mod sea_sa;
 pub mod tv;
+pub mod misc;
+pub mod na_more;
+pub mod remaining;
+pub mod remaining_complex;
+pub mod extras;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -213,6 +218,101 @@ impl UnlockChecker {
             "JioCinema" => sea_sa::check_jiocinema(client).await,
             "Zee5" => sea_sa::check_zee5(client).await,
             "DSTV" => sea_sa::check_dstv(client).await,
+            // ── Misc ──
+            "V2EX" => misc::check_v2ex(client).await,
+            // ── NA More ──
+            "Acorn TV" => na_more::check_acorn_tv(client).await,
+            "BritBox" => na_more::check_britbox(client).await,
+            "CBC Gem" => na_more::check_cbc_gem(client).await,
+            "Channel 9" => na_more::check_channel9(client).await,
+            "CW TV" => na_more::check_cw_tv(client).await,
+            "FXNOW" => na_more::check_fxnow(client).await,
+            "Shudder" => na_more::check_shudder(client).await,
+            "FOX" => na_more::check_fox(client).await,
+            "TLC GO" => na_more::check_tlc_go(client).await,
+            "AMC+" => na_more::check_amc_plus(client).await,
+            "Bing" => na_more::check_bing(client).await,
+            "Clip TV" => na_more::check_cliptv(client).await,
+            "Crave" => na_more::check_crave(client).await,
+            "DMM" => na_more::check_dmm(client).await,
+            "DMM TV" => na_more::check_dmm_tv(client).await,
+            "Google Play Store" => na_more::check_google_play_store(client).await,
+            "J:COM On Demand" => na_more::check_j_com_on_demand(client).await,
+            "K+" => na_more::check_k_plus(client).await,
+            "KBS" => na_more::check_kbs(client).await,
+            "Maori TV" => na_more::check_maori_tv(client).await,
+            "Movistar Plus+" => na_more::check_movistar_plus(client).await,
+            "NBC TV" => na_more::check_nbc_tv(client).await,
+            "Panda TV" => na_more::check_panda_tv(client).await,
+            "Reddit" => na_more::check_reddit(client).await,
+            "SBS on Demand" => na_more::check_sbs_on_demand(client).await,
+            "Sky CH" => na_more::check_sky_ch(client).await,
+            "Sky DE" => na_more::check_sky_de(client).await,
+            "Sooka" => na_more::check_sooka(client).await,
+            "TataPlay" => na_more::check_tata_play(client).await,
+            "Wikipedia" => na_more::check_wikipedia(client).await,
+            // ── Remaining ──
+            "Amediateka" => remaining::check_amediateka(client).await,
+            "DirecTV GO" => remaining::check_directv_go(client).await,
+            "Ofiii" => remaining::check_ofiii(client).await,
+            "Rakuten Magazine" => remaining::check_rakuten_magazine(client).await,
+            "Galaxy Play" => remaining::check_galaxy_play(client).await,
+            "ErogameScape" => remaining::check_erogamescape(client).await,
+            "4GTV" => remaining::check_4gtv(client).await,
+            "Channel 5" => remaining::check_channel5(client).await,
+            "NLZIET" => remaining::check_nlziet(client).await,
+            "TNTSports" => remaining::check_tntsports(client).await,
+            "VideoLand" => remaining::check_videoland(client).await,
+            "Wowow" => remaining::check_wowow(client).await,
+            "VideoMarket" => remaining::check_video_market(client).await,
+            // ── Remaining Complex ──
+            "Starz" => remaining_complex::check_starz(client).await,
+            "MGM+" => remaining_complex::check_mgm_plus(client).await,
+            "Eurosport RO" => remaining_complex::check_eurosport_ro(client).await,
+            "Mora" => remaining_complex::check_mora(client).await,
+            "NPO Start Plus" => remaining_complex::check_npo_start_plus(client).await,
+            "Discovery+ UK" => remaining_complex::check_discovery_plus_uk(client).await,
+            "A&E TV" => remaining_complex::check_aetv(client).await,
+            // ── Extras ──
+            "Netflix CDN" => extras::check_netflix_cdn(client).await,
+            "YouTube CDN" => extras::check_youtube_cdn(client).await,
+            "YouTube Premium" => extras::check_youtube_premium(client).await,
+            "Sky Go NZ" => extras::check_sky_go_nz(client).await,
+            "Princess Connect Re:Dive Japan" => extras::check_princess_connect_jp(client).await,
+            // ── Aliases (server.yaml compatibility) ──
+            // get_platform_meta does case-insensitive lookup, so case variants
+            // like "encoreTVB", "Niconico", "Youtube CDN", "Youtube Premium"
+            // are handled by the canonical match arms above.
+            "Spotify Registration" => music::check_spotify(client).await,
+            "Viu.TV" => hk_tw::check_viutv(client).await,
+            "Viu.com" => hk_tw::check_viu(client).await,
+            "TVBAnywhere+" => hk_tw::check_tvb_anywhere(client).await,
+            "Tata Play" => na_more::check_tata_play(client).await,
+            "Pretty Derby Japan" => japan::check_pretty_derby(client).await,
+            "Project Sekai: Colorful Stage" => japan::check_pjsk(client).await,
+            "Neon TV" => oceania::check_neon(client).await,
+            "Three Now" => oceania::check_three_now(client).await,
+            "Doc Play" => oceania::check_docplay(client).await,
+            "Hami Video" => hk_tw::check_hami_video(client).await,
+            "CatchPlay+" => hk_tw::check_catchplay(client).await,
+            "ParamountPlus" => video::check_paramount_plus(client).await,
+            "Peacock TV" => video::check_peacock(client).await,
+            "Tubi TV" => video::check_tubi(client).await,
+            "Bilibili Anime" => hk_tw::check_bilibili(client).await,
+            "Wikipedia Editability" => na_more::check_wikipedia(client).await,
+            "OpenAI ChatGPT" => ai::check_chatgpt(client).await,
+            "Anthropic Claude" => ai::check_claude(client).await,
+            "Microsoft Copilot" => ai::check_copilot(client).await,
+            "Google Gemini" => ai::check_gemini(client).await,
+            "Max" => video::check_hbo_go_asia(client).await,
+            "Apple" => video::check_apple_tv(client).await,
+            "FOD(Fuji TV)" => japan::check_fod(client).await,
+            "Friday Video" => hk_tw::check_friday_video(client).await,
+            "Rakuten TV EU" => japan::check_rakuten_tv(client).await,
+            "Rakuten TV JP" => japan::check_rakuten_tv(client).await,
+            "SevenPlus" => oceania::check_7plus(client).await,
+            "Sky Show Time" => europe::check_sky_showtime(client).await,
+            "Video Land" => remaining::check_videoland(client).await,
             // ── Fallback ──
             other => Ok(helpers::item(other, UnlockStatus::No, "", "Not implemented")),
         }

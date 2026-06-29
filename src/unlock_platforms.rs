@@ -4,10 +4,12 @@
 /// - `name`: display name (matches detection function name)
 /// - `catalog`: content categories (video, tv, music, anime, sports, gaming, ai)
 /// - `regions`: geographic relevance (global, hk, tw, jp, kr, na, sa, eu, af, sea, oceania)
+/// - `is_alias`: if true, this is an alternate name for another platform (deduped in listings)
 pub struct PlatformMeta {
     pub name: &'static str,
     pub catalog: &'static [&'static str],
     pub regions: &'static [&'static str],
+    pub is_alias: bool,
 }
 
 macro_rules! platform {
@@ -16,6 +18,18 @@ macro_rules! platform {
             name: $name,
             catalog: &[$($cat),*],
             regions: &[$($reg),*],
+            is_alias: false,
+        }
+    };
+}
+
+macro_rules! platform_alias {
+    ($name:expr, [$($cat:expr),*], [$($reg:expr),*]) => {
+        PlatformMeta {
+            name: $name,
+            catalog: &[$($cat),*],
+            regions: &[$($reg),*],
+            is_alias: true,
         }
     };
 }
@@ -178,17 +192,158 @@ pub static PLATFORMS: &[PlatformMeta] = &[
     platform!("Copilot",            ["ai"],            ["global"]),
     platform!("Gemini",             ["ai"],            ["global"]),
     platform!("Perplexity",         ["ai"],            ["global"]),
+
+    // ── Misc ──
+    platform!("V2EX",               ["misc"],          ["global"]),
+
+    // ── Additional Platforms (na_more) ──
+    platform!("Acorn TV",           ["video"],         ["na", "eu", "oceania"]),
+    platform!("BritBox",            ["video"],         ["na", "eu", "oceania"]),
+    platform!("CBC Gem",            ["video"],         ["na"]),
+    platform!("Channel 9",          ["video", "tv"],   ["oceania"]),
+    platform!("CW TV",              ["video", "tv"],   ["na"]),
+    platform!("FXNOW",              ["video", "tv"],   ["na"]),
+    platform!("Shudder",            ["video"],         ["na"]),
+    platform!("FOX",                ["video", "tv"],   ["na"]),
+    platform!("TLC GO",             ["video", "tv"],   ["na"]),
+    platform!("AMC+",               ["video"],         ["na", "oceania"]),
+    platform!("Bing",               ["misc"],          ["global"]),
+    platform!("Clip TV",            ["video"],         ["sea"]),
+    platform!("Crave",              ["video"],         ["na"]),
+    platform!("DMM",                ["video"],         ["jp"]),
+    platform!("DMM TV",             ["video"],         ["jp"]),
+    platform!("Google Play Store",  ["misc"],          ["global"]),
+    platform!("J:COM On Demand",    ["video"],         ["jp"]),
+    platform!("K+",                 ["video"],         ["sea"]),
+    platform!("KBS",                ["video", "tv"],   ["kr"]),
+    platform!("Maori TV",           ["video", "tv"],   ["oceania"]),
+    platform!("Movistar Plus+",     ["video"],         ["eu"]),
+    platform!("NBC TV",             ["video", "tv"],   ["na"]),
+    platform!("Panda TV",           ["video"],         ["kr"]),
+    platform!("Reddit",             ["misc"],          ["global"]),
+    platform!("SBS on Demand",      ["video"],         ["oceania"]),
+    platform!("Sky CH",             ["video"],         ["eu"]),
+    platform!("Sky DE",             ["video"],         ["eu"]),
+    platform!("Sooka",              ["video"],         ["sea"]),
+    platform!("TataPlay",           ["video"],         ["sa"]),
+    platform!("Wikipedia",          ["misc"],          ["global"]),
+
+    // ── Remaining Platforms ──
+    platform!("A&E TV",             ["video", "tv"],   ["na"]),
+    platform!("4GTV",               ["video", "tv"],   ["tw"]),
+    platform!("Amediateka",         ["video"],         ["eu"]),
+    platform!("Channel 5",          ["video", "tv"],   ["eu"]),
+    platform!("DirecTV GO",         ["video"],         ["sa"]),
+    platform!("Discovery+ UK",      ["video"],         ["eu"]),
+    platform!("ErogameScape",       ["anime"],         ["jp"]),
+    platform!("Eurosport RO",       ["video", "sports"],["eu"]),
+    platform!("Galaxy Play",        ["video"],         ["sea"]),
+    platform!("MGM+",               ["video"],         ["na"]),
+    platform!("Mora",               ["music"],         ["jp"]),
+    platform!("NLZIET",             ["video", "tv"],   ["eu"]),
+    platform!("NPO Start Plus",     ["video", "tv"],   ["eu"]),
+    platform!("Ofiii",              ["video"],         ["tw"]),
+    platform!("Rakuten Magazine",   ["misc"],          ["jp"]),
+    platform!("Starz",              ["video"],         ["na"]),
+    platform!("TNTSports",          ["video", "sports"],["eu"]),
+    platform!("VideoLand",          ["video"],         ["eu"]),
+    platform!("VideoMarket",        ["video"],         ["jp"]),
+    platform!("Wowow",              ["video"],         ["jp"]),
+
+    // ── Extras ──
+    platform!("Netflix CDN",        ["video"],         ["global"]),
+    platform!("YouTube CDN",        ["video"],         ["global"]),
+    platform!("YouTube Premium",    ["video"],         ["global"]),
+    platform!("Sky Go NZ",          ["video", "tv"],   ["oceania"]),
+    platform!("Princess Connect Re:Dive Japan", ["anime", "gaming"], ["jp"]),
+
+    // ── Aliases (server.yaml compatibility) ──
+    platform_alias!("Spotify Registration", ["music"],       ["global"]),
+    platform_alias!("Viu.TV",             ["video", "tv"],   ["hk"]),
+    platform_alias!("Viu.com",            ["video"],         ["sea"]),
+    platform_alias!("TVBAnywhere+",       ["video", "tv"],   ["hk"]),
+    platform_alias!("Tata Play",          ["video"],         ["sa"]),
+    platform_alias!("Pretty Derby Japan", ["anime", "gaming"],["jp"]),
+    platform_alias!("Project Sekai: Colorful Stage", ["anime", "gaming"], ["jp"]),
+    platform_alias!("Neon TV",            ["video"],         ["oceania"]),
+    platform_alias!("Three Now",          ["video", "tv"],   ["oceania"]),
+    platform_alias!("Doc Play",           ["video"],         ["oceania"]),
+    platform_alias!("Hami Video",         ["video", "tv"],   ["tw"]),
+    platform_alias!("CatchPlay+",         ["video"],         ["tw", "sea"]),
+    platform_alias!("ParamountPlus",      ["video"],         ["na"]),
+    platform_alias!("Peacock TV",         ["video"],         ["na"]),
+    platform_alias!("Tubi TV",            ["video"],         ["na"]),
+    platform_alias!("Bilibili Anime",     ["video", "anime"],["sea", "tw"]),
+    platform_alias!("Wikipedia Editability", ["misc"],       ["global"]),
+    platform_alias!("OpenAI ChatGPT",     ["ai"],            ["global"]),
+    platform_alias!("Anthropic Claude",   ["ai"],            ["global"]),
+    platform_alias!("Microsoft Copilot",  ["ai"],            ["global"]),
+    platform_alias!("Google Gemini",      ["ai"],            ["global"]),
+    platform_alias!("Max",                ["video"],         ["na", "eu"]),
+    platform_alias!("Apple",              ["video"],         ["global"]),
+    // ── Additional server.yaml aliases ──
+    platform_alias!("FOD(Fuji TV)",       ["video", "tv"],   ["jp"]),
+    platform_alias!("Friday Video",       ["video"],         ["tw"]),
+    platform_alias!("Rakuten TV EU",      ["video"],         ["eu"]),
+    platform_alias!("Rakuten TV JP",      ["video"],         ["jp"]),
+    platform_alias!("SevenPlus",          ["video", "tv"],   ["oceania"]),
+    platform_alias!("Sky Show Time",      ["video"],         ["eu"]),
+    platform_alias!("Video Land",         ["video"],         ["eu"]),
 ];
 
 /// Known catalog names in display order
-pub const CATALOG_ORDER: &[&str] = &["video", "tv", "music", "anime", "sports", "gaming", "ai"];
+pub const CATALOG_ORDER: &[&str] = &["video", "tv", "music", "anime", "sports", "gaming", "ai", "misc"];
 
 /// Known region names in display order
 pub const REGION_ORDER: &[&str] = &["global", "hk", "tw", "jp", "kr", "na", "sa", "eu", "af", "sea", "oceania"];
 
-/// Get all platform names
+/// Calculate Levenshtein distance between two strings (for fuzzy matching)
+fn levenshtein_distance(s1: &str, s2: &str) -> usize {
+    let len1 = s1.len();
+    let len2 = s2.len();
+    let mut matrix = vec![vec![0; len2 + 1]; len1 + 1];
+
+    for (i, row) in matrix.iter_mut().enumerate().take(len1 + 1) {
+        row[0] = i;
+    }
+    for (j, val) in matrix[0].iter_mut().enumerate().take(len2 + 1) {
+        *val = j;
+    }
+
+    let s1_bytes = s1.as_bytes();
+    let s2_bytes = s2.as_bytes();
+
+    for i in 1..=len1 {
+        for j in 1..=len2 {
+            let cost = if s1_bytes[i - 1] == s2_bytes[j - 1] { 0 } else { 1 };
+            matrix[i][j] = (matrix[i - 1][j] + 1)
+                .min(matrix[i][j - 1] + 1)
+                .min(matrix[i - 1][j - 1] + cost);
+        }
+    }
+
+    matrix[len1][len2]
+}
+
+/// Find similar platform names for suggestions (case-insensitive, max distance 3)
+pub fn find_similar_platforms(name: &str) -> Vec<&'static str> {
+    let name_lower = name.to_lowercase();
+    let mut candidates: Vec<(&str, usize)> = PLATFORMS
+        .iter()
+        .map(|p| {
+            let dist = levenshtein_distance(&name_lower, &p.name.to_lowercase());
+            (p.name, dist)
+        })
+        .filter(|(_, dist)| *dist <= 3 && *dist > 0)
+        .collect();
+
+    candidates.sort_by_key(|(_, dist)| *dist);
+    candidates.iter().take(3).map(|(name, _)| *name).collect()
+}
+
+/// Get all canonical platform names (excluding aliases)
 pub fn all_platform_names() -> Vec<&'static str> {
-    PLATFORMS.iter().map(|p| p.name).collect()
+    PLATFORMS.iter().filter(|p| !p.is_alias).map(|p| p.name).collect()
 }
 
 /// Get platform metadata by name (case-insensitive)
@@ -196,35 +351,39 @@ pub fn get_platform_meta(name: &str) -> Option<&'static PlatformMeta> {
     PLATFORMS.iter().find(|p| p.name.eq_ignore_ascii_case(name))
 }
 
-/// Filter platforms by catalog tag
+/// Filter platforms by catalog tag (excludes aliases)
 pub fn platforms_by_catalog(catalog: &str) -> Vec<&'static PlatformMeta> {
     PLATFORMS.iter()
-        .filter(|p| p.catalog.contains(&catalog))
+        .filter(|p| !p.is_alias && p.catalog.contains(&catalog))
         .collect()
 }
 
-/// Filter platforms by region tag
+/// Filter platforms by region tag (excludes aliases)
 pub fn platforms_by_region(region: &str) -> Vec<&'static PlatformMeta> {
     PLATFORMS.iter()
-        .filter(|p| p.regions.contains(&region))
+        .filter(|p| !p.is_alias && p.regions.contains(&region))
         .collect()
 }
 
 /// Resolve platform group names to individual platform names.
 /// Groups are: "all", catalog names (video, music, ...), region names (hk, na, ...).
 /// Individual platform names are also accepted.
+///
+/// Returns (resolved_platforms, invalid_platforms) where invalid_platforms
+/// contains names that don't match any known platform.
 pub fn resolve_platform_groups(
     platforms: &[String],
     groups: &[String],
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     use std::collections::HashSet;
     let mut result = HashSet::new();
+    let mut invalid = Vec::new();
 
     for g in groups {
         let g_lower = g.to_lowercase();
         match g_lower.as_str() {
             "all" => {
-                for p in PLATFORMS { result.insert(p.name.to_string()); }
+                for name in all_platform_names() { result.insert(name.to_string()); }
             }
             cat if CATALOG_ORDER.contains(&cat) => {
                 for p in platforms_by_catalog(cat) { result.insert(p.name.to_string()); }
@@ -232,7 +391,9 @@ pub fn resolve_platform_groups(
             reg if REGION_ORDER.contains(&reg) => {
                 for p in platforms_by_region(reg) { result.insert(p.name.to_string()); }
             }
-            _ => {} // unknown group, ignore
+            _ => {
+                invalid.push(g.clone());
+            }
         }
     }
 
@@ -240,11 +401,22 @@ pub fn resolve_platform_groups(
         if let Some(meta) = get_platform_meta(p) {
             result.insert(meta.name.to_string());
         } else {
-            result.insert(p.clone());
+            invalid.push(p.clone());
         }
     }
 
-    result.into_iter().collect()
+    let mut sorted: Vec<String> = result.into_iter().collect();
+    sorted.sort();
+    (sorted, invalid)
+}
+
+/// Resolve platform group names to individual platform names (legacy API).
+/// Invalid platform names are silently ignored.
+pub fn resolve_platform_groups_compat(
+    platforms: &[String],
+    groups: &[String],
+) -> Vec<String> {
+    resolve_platform_groups(platforms, groups).0
 }
 
 /// Print all platforms grouped by catalog and region.
