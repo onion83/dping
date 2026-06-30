@@ -57,3 +57,23 @@ pub fn parse_method(value: Option<&str>) -> String {
     let upper = value.map(|s| s.to_uppercase());
     clamp_enum(upper.as_deref(), HTTP_METHODS, "GET").to_string()
 }
+
+// ===== Speedtest 协议常量 =====
+
+/// TCP 控制消息 magic（8 字节），用于在数据流尾部识别 RESULT/PROG 帧。
+pub const TCP_CTRL_MAGIC: &[u8; 8] = b"DPINGCTR";
+
+/// TCP 控制消息类型：周期性进度
+pub const CTRL_PROG: u8 = 1;
+/// TCP 控制消息类型：最终结果
+pub const CTRL_RESULT: u8 = 2;
+
+/// TCP 控制消息总长度: magic(8) + type(1) + u64(8) = 17 字节
+pub const TCP_CTRL_MSG_LEN: usize = 17;
+
+/// UDP 控制包前缀（文本，长度判别用）
+pub const UDP_CTRL_PROG: &str = "PROG";
+pub const UDP_CTRL_RESULT: &str = "RESULT";
+pub const UDP_CTRL_DONE: &[u8] = b"DONE";
+/// UDP 控制包最大长度阈值（短于此值视为控制包）
+pub const UDP_CTRL_MAX_LEN: usize = 64;

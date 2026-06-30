@@ -1,4 +1,23 @@
 dping-cli:
+  speedtest:
+    endpoint:
+    - "127.0.0.1:6667"
+    mode: tcp
+    bidir: dl
+    dl-concurrency: 5
+    ul-concurrency: 5
+    dl-timeout: 10
+    ul-timeout: 10
+    sequence: order
+    tweak:
+      tcp-recv-buffer: 1MB
+      tcp-send-buffer: 1MB
+      tcp-nodelay: true
+      tcp-packet-size: 64KB
+      udp-recv-buffer: 8MB
+      udp-send-buffer: 1MB
+      # 公网建议 1472 (MTU-safe)，>1472 会触发 IP 分片放大丢包率
+      udp-packet-size: 8KB
   probe:
     endpoint: &endpoint
       - "192.168.11.41|home,wz,cmc,ipv4,ipv6|梧州-移动"
@@ -13,7 +32,7 @@ dping-cli:
       - "sg6.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡6-bytevirt"
       - "jp3.ning.zone|idc,jp,ctc,ipv4,ipv6|日本3-bytevirt"
       - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
-      #target: https://www.baidu.com
+    #target: https://www.douyin.com
     type: ping
     ping-mode: native
     count: 5

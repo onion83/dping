@@ -322,6 +322,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ae3f5d315924270530207e2a68396c3cc547f6dca3fbdca317cfb1a51edb593"
 
 [[package]]
+name = "bytesize"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49e78e506b9d7633710dab98996f22f95f3d0f488e8f1aa162830556ed9fc14d"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
 name = "castaway"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -771,6 +780,7 @@ version = "2026.6.30"
 dependencies = [
  "anyhow",
  "base64",
+ "bytesize",
  "chacha20poly1305",
  "fastrand",
  "num_cpus",
@@ -785,6 +795,7 @@ name = "dping-cli"
 version = "2026.6.30"
 dependencies = [
  "anyhow",
+ "bytesize",
  "clap",
  "colored",
  "crossterm",
@@ -794,6 +805,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "serde_yaml",
+ "socket2",
  "tokio",
  "tracing",
  "tracing-subscriber",

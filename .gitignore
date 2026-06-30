@@ -1,5 +1,6 @@
 # Rust 编译产物
 /target
+**/target
 
 # IDE 配置
 /.vscode
@@ -23,3 +24,5 @@
 # 临时文件
 *.tmp
 *.temp
+
+/vendor

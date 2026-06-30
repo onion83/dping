@@ -22,3 +22,5 @@ crossterm.workspace = true
 url.workspace = true
 colored.workspace = true
 fastrand.workspace = true
+bytesize.workspace = true
+socket2.workspace = true

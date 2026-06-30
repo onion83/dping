@@ -155,11 +155,11 @@ struct SpeedtestArgs {
     #[arg(long, default_value = "5")]
     ul_concurrency: u32,
 
-    /// Download timeout in seconds
+    /// Download test duration in seconds (time-driven throughput test)
     #[arg(long, default_value = "10")]
     dl_timeout: u64,
 
-    /// Upload timeout in seconds
+    /// Upload test duration in seconds (time-driven throughput test)
     #[arg(long, default_value = "10")]
     ul_timeout: u64,
 
@@ -170,6 +170,14 @@ struct SpeedtestArgs {
     /// Filter endpoints by tags (comma-separated, AND logic)
     #[arg(long, value_delimiter = ',')]
     tags: Option<Vec<String>>,
+
+    /// TCP packet/chunk size (e.g. 64KB, 1MB, or raw bytes like 65536)
+    #[arg(long)]
+    tcp_packet_size: Option<String>,
+
+    /// UDP packet payload size (e.g. 1472 for MTU-safe, 8KB default)
+    #[arg(long)]
+    udp_packet_size: Option<String>,
 }
 
 #[derive(Parser, Debug)]
@@ -464,7 +472,44 @@ async fn main() -> anyhow::Result<()> {
             let endpoints: Vec<String> = filtered.iter().map(|ep| ep.addr.clone()).collect();
             let labels: Vec<String> = filtered.iter().map(|ep| ep.label.clone()).collect();
 
-            let results = client::run_speedtest(&endpoints, &args).await?;
+            // Resolve speedtest socket params: CLI > config > default
+            let params = {
+                use bytesize::ByteSize;
+                use dping::config::{SpeedtestParams, DEFAULT_TCP_PACKET_SIZE, DEFAULT_UDP_PACKET_SIZE};
+
+                let cfg_tweak = cfg_speedtest.map(|c| &c.tweak);
+
+                let tcp_packet_size = args.tcp_packet_size.as_deref()
+                    .and_then(|s| s.parse::<ByteSize>().ok())
+                    .or_else(|| cfg_tweak.and_then(|t| t.tcp_packet_size))
+                    .map(|s| s.as_u64() as usize)
+                    .unwrap_or(DEFAULT_TCP_PACKET_SIZE);
+
+                let udp_packet_size = args.udp_packet_size.as_deref()
+                    .and_then(|s| s.parse::<ByteSize>().ok())
+                    .or_else(|| cfg_tweak.and_then(|t| t.udp_packet_size))
+                    .map(|s| s.as_u64() as usize)
+                    .unwrap_or(DEFAULT_UDP_PACKET_SIZE);
+
+                // Buffer sizes come from config only (no CLI override)
+                let tcp_recv_buffer = cfg_tweak.and_then(|t| t.tcp_recv_buffer).map(|s| s.as_u64() as usize);
+                let tcp_send_buffer = cfg_tweak.and_then(|t| t.tcp_send_buffer).map(|s| s.as_u64() as usize);
+                let udp_recv_buffer = cfg_tweak.and_then(|t| t.udp_recv_buffer).map(|s| s.as_u64() as usize);
+                let udp_send_buffer = cfg_tweak.and_then(|t| t.udp_send_buffer).map(|s| s.as_u64() as usize);
+                let tcp_nodelay = cfg_tweak.and_then(|t| t.tcp_nodelay).unwrap_or(true);
+
+                SpeedtestParams {
+                    tcp_packet_size,
+                    udp_packet_size,
+                    tcp_recv_buffer,
+                    tcp_send_buffer,
+                    udp_recv_buffer,
+                    udp_send_buffer,
+                    tcp_nodelay,
+                }
+            };
+
+            let results = client::run_speedtest(&endpoints, &args, &params).await?;
             tui::render_speedtest_results(&labels, &results)?;
         }
         Commands::Unlock(args) => {

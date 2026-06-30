@@ -33,6 +33,6 @@ pub fn resolve_unlock_platforms_compat(
 
 // Re-export commonly used types
 pub use proto::{ApiResponse, ProbeType, ProbeContent};
-pub use config::{Config, ServerConfig, ClientConfig, ProbeServerConfig, UnlockClientConfig};
+pub use config::{Config, ServerConfig, ClientConfig, ProbeServerConfig, UnlockClientConfig, SocketTweak, SpeedtestParams};
 pub use target::{ParsedTarget, parse_target};
 pub use endpoint::{ParsedEndpoint, parse_endpoint, parse_endpoints, filter_by_tags, parse_tags};

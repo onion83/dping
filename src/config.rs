@@ -1,3 +1,4 @@
+use bytesize::ByteSize;
 use serde::{Deserialize, Serialize};
 
 /// Configuration priority: CLI args > Config file > Defaults
@@ -135,14 +136,78 @@ impl Default for UnlockServerConfig {
     }
 }
 
+/// Socket tuning parameters for speedtest.
+///
+/// All size fields accept human-readable strings (e.g. `"4KB"`, `"1MB"`) or
+/// plain integers (bytes). Uses `ByteSize` for parsing and display.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
 pub struct SocketTweak {
-    pub tcp_recv_buffer: Option<u32>,
-    pub tcp_send_buffer: Option<u32>,
+    pub tcp_recv_buffer: Option<ByteSize>,
+    pub tcp_send_buffer: Option<ByteSize>,
     pub tcp_nodelay: Option<bool>,
     pub tcp_reuseport: Option<bool>,
-    pub udp_recv_buffer: Option<u32>,
-    pub udp_send_buffer: Option<u32>,
+    pub tcp_packet_size: Option<ByteSize>,
+    pub udp_recv_buffer: Option<ByteSize>,
+    pub udp_send_buffer: Option<ByteSize>,
+    pub udp_packet_size: Option<ByteSize>,
+}
+
+/// Default TCP data chunk size (64 KiB).
+pub const DEFAULT_TCP_PACKET_SIZE: usize = 65536;
+/// Default UDP payload size (8 KiB, +4 bytes seq header = 8196 per packet).
+/// Note: values > 1472 will cause IP fragmentation on standard MTU networks.
+pub const DEFAULT_UDP_PACKET_SIZE: usize = 8192;
+
+/// Resolved speedtest socket parameters (CLI > config > default).
+///
+/// Produced by merging CLI args, config file values, and built-in defaults.
+/// Passed to both server and client speedtest functions at runtime.
+#[derive(Debug, Clone)]
+pub struct SpeedtestParams {
+    pub tcp_packet_size: usize,
+    pub udp_packet_size: usize,
+    pub tcp_recv_buffer: Option<usize>,
+    pub tcp_send_buffer: Option<usize>,
+    pub udp_recv_buffer: Option<usize>,
+    pub udp_send_buffer: Option<usize>,
+    pub tcp_nodelay: bool,
+}
+
+impl Default for SpeedtestParams {
+    fn default() -> Self {
+        Self {
+            tcp_packet_size: DEFAULT_TCP_PACKET_SIZE,
+            udp_packet_size: DEFAULT_UDP_PACKET_SIZE,
+            tcp_recv_buffer: None,
+            tcp_send_buffer: None,
+            udp_recv_buffer: None,
+            udp_send_buffer: None,
+            tcp_nodelay: true,
+        }
+    }
+}
+
+impl SpeedtestParams {
+    /// Build from a `SocketTweak` (config file), falling back to defaults
+    /// for any field that is `None`.
+    pub fn from_tweak(tweak: &SocketTweak) -> Self {
+        Self {
+            tcp_packet_size: tweak
+                .tcp_packet_size
+                .map(|s| s.as_u64() as usize)
+                .unwrap_or(DEFAULT_TCP_PACKET_SIZE),
+            udp_packet_size: tweak
+                .udp_packet_size
+                .map(|s| s.as_u64() as usize)
+                .unwrap_or(DEFAULT_UDP_PACKET_SIZE),
+            tcp_recv_buffer: tweak.tcp_recv_buffer.map(|s| s.as_u64() as usize),
+            tcp_send_buffer: tweak.tcp_send_buffer.map(|s| s.as_u64() as usize),
+            udp_recv_buffer: tweak.udp_recv_buffer.map(|s| s.as_u64() as usize),
+            udp_send_buffer: tweak.udp_send_buffer.map(|s| s.as_u64() as usize),
+            tcp_nodelay: tweak.tcp_nodelay.unwrap_or(true),
+        }
+    }
 }
 
 /// Encryption requirement mode

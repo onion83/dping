@@ -70,6 +70,8 @@ base64 = "0.22"
 zstd = "0.13"
 # Colored terminal output
 colored = "3.1.1"
+# Human-readable byte sizes (e.g. "4KB", "1MB") with serde support
+bytesize = { version = "2", features = ["serde"] }
 
 [dependencies]
 serde.workspace = true
@@ -81,6 +83,7 @@ chacha20poly1305.workspace = true
 base64.workspace = true
 fastrand.workspace = true
 zstd.workspace = true
+bytesize.workspace = true
 
 [profile.release]
 opt-level = "z"
