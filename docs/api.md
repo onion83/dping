@@ -1,8 +1,8 @@
 # dping API 文档
 
-> 最后更新：2026-06-27
+> 最后更新：2026-06-30
 > 版本：2.0.0（API 重构版）
-> CLI 版本：dping-cli 2026.6.27（probe 子命令）
+> CLI 版本：dping-cli 2026.6.30（probe 子命令）
 
 ## 目录
 
@@ -13,6 +13,9 @@
   - [通用响应格式](#通用响应格式)
   - [错误处理](#错误处理)
   - [API 端点](#api-端点)
+  - [健康检查](#健康检查)
+  - [媒体解锁检测](#媒体解锁检测)
+  - [探测 API](#探测-api)
 - [客户端](#客户端)
   - [命令行参数](#命令行参数)
   - [配置文件](#配置文件)
@@ -41,6 +44,7 @@ dping 是一个分布式网络拨测系统，采用 C/S 架构：
 | `sslinfo` | SSL 证书信息 | ✅ 已实现 |
 | `httpload` | HTTP 下载/上传测速 | ✅ 已实现（多协程，P95 Mbps） |
 | `speedtest` | 网络测速 | ✅ 已实现（独立端口） |
+| `unlock` | 媒体解锁检测 | ✅ 已实现（179 平台） |
 
 ---
 
@@ -191,6 +195,42 @@ GET /health
     "version": "2026.06.22"
 }
 ```
+
+---
+
+#### 媒体解锁检测
+
+```
+GET /unlock?platforms=<platforms>&coroutine=<n>&timeout=<n>
+```
+
+**请求参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `platforms` | `String` | 否 | 所有平台 | 逗号分隔的平台名列表 |
+| `coroutine` | `u32` | 否 | `10` | 并发协程数 |
+| `timeout` | `u64` | 否 | `10` | 单个平台超时（秒） |
+
+**响应示例**：
+
+```json
+{
+    "status": 200,
+    "message": "ok",
+    "server": { ... },
+    "client": { ... },
+    "data": {
+        "content": [
+            {"platform": "Netflix", "status": "ok", "region": "SG"},
+            {"platform": "YouTube", "status": "ok", "region": "SG"},
+            {"platform": "TikTok", "status": "no", "region": null}
+        ]
+    }
+}
+```
+
+**状态值**：`ok`（解锁）、`no`（不支持）、`banned`（被封）、`restricted`（受限）、`error`（错误）
 
 ---
 
