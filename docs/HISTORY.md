@@ -951,3 +951,15 @@ GET /?type=httping&target=https://www.qq.com              # 之前失败，现�
 - `d69a4b0` chore: 删除 docs/PLAN.md（已重命名为 PLAN_0.md）
 
 ---
+
+## 2026-06-30 (续)
+
+### 更新 README 文档
+
+**更新内容**：
+- 在 Features 部分添加 Media Unlock Detection 功能说明（179 平台、平台/地区分组、并发检测、加密通信）
+- 在 Quick Start 部分添加 unlock 命令示例（全部平台、指定平台、按地区、列出平台）
+- 更新 Project Structure 部分，添加 `unlock_platforms.rs` 和 `unlock/` 模块
+- 版本号更新到 2026.6.30
+
+**修改文件**：`README.md`、`Cargo.toml`、`Cargo.lock`
