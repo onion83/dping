@@ -6,7 +6,7 @@ use dping::params::*;
 
 /// dping-cli - Distributed Network Probing Client
 #[derive(Parser, Debug)]
-#[command(name = "dping-cli", version = "2026.6.25", about = "Distributed network probing client")]
+#[command(name = "dping-cli", version = env!("CARGO_PKG_VERSION"), about = "Distributed network probing client")]
 struct Cli {
     /// Configuration file (YAML)
     #[arg(short = 'c', long = "config")]
