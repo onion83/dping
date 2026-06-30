@@ -41,6 +41,15 @@ A high-performance distributed network probing tool written in Rust.
 - Formatted text output with statistics
 - Speedtest client with Mbps calculation
 
+### Media Unlock Detection
+- Check streaming service availability (Netflix, YouTube, TikTok, Disney+, etc.)
+- 179 supported platforms with regional filtering
+- Platform groups: video, tv, music, anime, sports, gaming, ai, misc
+- Region groups: global, hk, tw, jp, kr, na, sa, eu, af, sea, oceania
+- Concurrent detection with configurable parallelism
+- Encrypted communication support
+- JSON output for automation
+
 ## Quick Start
 
 ### Build
@@ -76,6 +85,18 @@ cargo build --release
 
 # Speedtest
 ./target/release/dping-cli speedtest --endpoint 127.0.0.1:6667 --mode tcp --bidir dl
+
+# Unlock check (all platforms)
+./target/release/dping-cli unlock --endpoint 127.0.0.1:6666
+
+# Unlock specific platforms
+./target/release/dping-cli unlock --endpoint 127.0.0.1:6666 --platform Netflix,TikTok,ChatGPT
+
+# Unlock by region
+./target/release/dping-cli unlock --endpoint 127.0.0.1:6666 --region hk,tw,jp
+
+# List all supported platforms
+./target/release/dping-cli unlock --list-platform
 ```
 
 ## Config Files
@@ -111,13 +132,15 @@ dping/
 │   ├── config.rs       # Server/client config types
 │   ├── proto.rs        # API protocol types
 │   ├── stats.rs        # Statistics (percentile, jitter)
-│   └── env_check.rs    # Environment detection
+│   ├── env_check.rs    # Environment detection
+│   └── unlock_platforms.rs # Media unlock platform registry (179 platforms)
 ├── crates/
 │   ├── dping-server/   # Server binary
 │   │   └── src/
 │   │       ├── main.rs
 │   │       ├── probes/ # 7 probe implementations (ping, tcping, httping, httpcheck, dns, mtr, sslinfo)
-│   │       └── speedtest/
+│   │       ├── speedtest/
+│   │       └── unlock/ # Media unlock detection (Netflix, YouTube, TikTok, etc.)
 │   └── dping-cli/      # Client binary
 │       └── src/
 │           ├── main.rs

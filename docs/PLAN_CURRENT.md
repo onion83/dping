@@ -7,6 +7,49 @@
 
 ## 更新日志
 
+### 2026-06-30
+- **媒体解锁检测（unlock）完整实现**：
+  - 全部 179 个规范平台检测实现（29 个别名通过 server.yaml 兼容）
+  - 新增 5 个检测模块：extras.rs, misc.rs, na_more.rs, remaining.rs, remaining_complex.rs
+  - 平台注册表 `PlatformMeta` 添加 `is_alias` 字段，`platform_alias!` 宏标记别名
+  - 修复 `dping-cli unlock` 输出重复条目：`all_platform_names()`、`platforms_by_catalog()`、`platforms_by_region()` 过滤别名
+  - CLI 平台名验证：Levenshtein 模糊匹配建议（距离 ≤ 3）
+  - 删除 4 个死代码 case-variant 别名（`get_platform_meta` 大小写不敏感查找已覆盖）
+  - server.yaml 平台列表一致性修复（168 个平台）
+  - 按 catalog 分组：video/tv/music/anime/sports/gaming/ai/misc
+  - 按 region 分组：global/hk/tw/jp/kr/na/sa/eu/af/sea/oceania
+
+**unlock 命令用法**：
+```bash
+# 检查所有平台（默认）
+dping-cli unlock --endpoint 127.0.0.1:6666
+
+# 指定平台
+dping-cli unlock --platform Netflix,TikTok,ChatGPT
+
+# 按分组
+dping-cli unlock --platform-group ai,global
+
+# 按地区
+dping-cli unlock --region hk,tw,jp
+
+# 列出所有支持的平台
+dping-cli unlock --list-platform
+
+# 并发 + 超时
+dping-cli unlock --coroutine 30 --timeout 10
+
+# 加密通信
+dping-cli unlock --enc dping-secret-key-2026
+
+# JSON 输出
+dping-cli unlock --view json
+```
+
+**API 端点**：
+- `GET /unlock?platforms=Netflix,TikTok&coroutine=5&timeout=10`
+- `POST /unlock`（JSON body 或加密 octet-stream）
+
 ### 2026-06-29
 - **大版本更新**：
   - 项目级代码审查修复 17 项（UDP speedtest bug、jitter 统计、handler 重复代码等）
