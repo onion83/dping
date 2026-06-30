@@ -4,6 +4,63 @@
 
 ---
 
+## 2026-07-01
+
+### feat(speedtest): 实现测速协议框架和CLI界面
+
+**变更内容**：
+
+1. **TCP 控制帧协议**：
+   - 新增 `TCP_CTRL_MAGIC`（8 字节 magic "DPINGCTR"）用于在数据流尾部识别控制帧
+   - 控制帧格式：magic(8) + type(1) + payload(8) = 17 字节
+   - 支持两种帧类型：`CTRL_PROG`（进度）和 `CTRL_RESULT`（最终结果）
+
+2. **UDP 控制包协议**：
+   - 文本协议：`PROG`（进度）、`RESULT`（结果）、`DONE`（结束）
+   - 控制包最大长度阈值 `UDP_CTRL_MAX_LEN = 64`（短于此值视为控制包）
+
+3. **Speedtest Server 重构**：
+   - `tcp_server.rs`：使用控制帧协议发送进度和结果
+   - `udp_server.rs`：使用控制包协议，支持 DONE 标记结束
+
+4. **CLI Speedtest 实现**：
+   - `client.rs`：实现 download/upload 测速流程，解析控制帧/包
+   - `tui.rs`：TUI 界面显示测速进度条和最终结果（Mbps、延迟、抖动）
+
+5. **配置系统扩展**：
+   - `SocketTweak`：socket 调优参数（packet_size、buffer_size、tcp_nodelay）
+   - `SpeedtestParams`：从 SocketTweak 构建，提供默认值
+   - `params.rs`：新增测速协议常量定义
+
+6. **依赖更新**：
+   - 新增 `bytesize`：人类可读的字节大小（如 "4KB"、"1MB"）
+   - 新增 `socket2`：高级 socket 操作
+
+7. **原型项目**：
+   - `poc/speedtest-dashboard`：概念性设计，不与项目代码相关
+
+8. **项目维护**：
+   - `.gitignore`：改用 `**/target` 匹配所有嵌套 target 目录
+   - `.gitmodules`：清理已删除的子模块条目
+
+**修改文件**（19 个文件，+4565/-651 行）：
+- `Cargo.toml`、`Cargo.lock`：新增 bytesize、socket2 依赖
+- `src/params.rs`：测速协议常量
+- `src/config.rs`：SocketTweak、SpeedtestParams
+- `src/lib.rs`：导出新类型
+- `crates/dping-server/src/speedtest/tcp_server.rs`：控制帧协议
+- `crates/dping-server/src/speedtest/udp_server.rs`：控制包协议
+- `crates/dping-cli/src/client.rs`：测速流程实现
+- `crates/dping-cli/src/tui.rs`：测速 UI
+- `crates/dping-cli/Cargo.toml`：新增依赖
+- `examples/server.yaml`、`examples/dping-cli.yaml`：配置示例更新
+- `poc/speedtest-dashboard/*`：原型项目（5 个文件）
+- `.gitignore`、`.gitmodules`：项目维护
+
+**提交记录**：`81bd6ed` feat(speedtest): 实现测速协议框架和CLI界面
+
+---
+
 ## 2026-06-30
 
 ### 修复 unlock 平台列表重复问题

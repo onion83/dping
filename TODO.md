@@ -27,12 +27,17 @@
 - [x] TCP speedtest server (tokio, multi-connection, data streaming)
 - [x] UDP speedtest server
 - [x] Socket tuning (nodelay, reuseport, buffer sizes)
+- [x] TCP 控制帧协议（magic + type + payload）
+- [x] UDP 控制包协议（PROG/RESULT/DONE 文本协议）
+- [x] SocketTweak 配置（packet_size、buffer_size、tcp_nodelay）
 
 ## Phase 5: Client ✅
 - [x] HTTP client (reqwest, multi-endpoint parallel/sequential)
 - [x] TUI/CLI display (formatted text output per probe type)
 - [x] Speedtest client (TCP/UDP, Mbps calculation)
 - [x] Result formatting per probe type
+- [x] Speedtest download/upload 流程实现
+- [x] Speedtest 进度条和结果 TUI 显示
 
 ## Phase 6: Polish (TODO)
 - [x] API tests (Hurl-based, 9 test files, 57+ assertions)
