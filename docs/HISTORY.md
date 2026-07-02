@@ -4,6 +4,38 @@
 
 ---
 
+## 2026-07-03
+
+### fix(speedtest): 修复配置文件读取 + debug 日志门控 + IPv6 自适应
+
+**变更文件**：
+- `src/config.rs`：`SpeedtestClientConfig` 添加 `#[serde(rename_all = "kebab-case")]`
+- `src/system_tuning.rs`：`SystemTuningGuard` 添加 `debug` 字段，所有调优日志门控
+- `crates/dping-cli/src/main.rs`：speedtest 配置合并逻辑（CLI > config > default）
+- `crates/dping-cli/src/client.rs`：`SpeedtestArgs` 字段改为 `Option<T>`，IPv6 hostname:port 修复
+- `crates/dping-cli/src/tui.rs`：TUI 标题新增 Conc/Timeout 字段
+- `crates/dping-server/src/main.rs`：`SystemTuningGuard::try_new(desired_buf, false)`
+
+**修复内容**：
+
+1. **配置文件读取 bug**：
+   - `SpeedtestClientConfig` 缺少 `serde(rename_all = "kebab-case")`，YAML 中 `dl-concurrency` 无法映射到 `dl_concurrency`，静默使用默认值 5
+   - `SpeedtestArgs` 的 `mode`/`bidir`/`dl_concurrency`/`ul_concurrency`/`dl_timeout`/`ul_timeout`/`sequence` 因 clap `default_value` 导致配置文件值被忽略
+   - 修复：改为 `Option<T>`，main.rs 实现 CLI > config > default 优先级
+
+2. **Debug 日志门控**：
+   - `SystemTuningGuard` 新增 `debug: bool`，所有 `[tuning]`/`[warn]` 消息默认隐藏
+   - `--debug` 时显示内核调优信息和最终配置参数
+
+3. **IPv6 自适应**：
+   - `v6.cmc.family.ning.zone:6667`（hostname:port）被 `endpoint.contains(':')` 误判为 bare IPv6
+   - 修复：添加 `endpoint.contains('.')` 检查区分 hostname:port vs bare IPv6
+
+4. **TUI 标题格式**：
+   - `Action: dping Type: speedtest` → `Model: probe Action: speedtest | Conc: 4/5 Timeout: 10/10s`
+
+---
+
 ## 2026-07-01
 
 ### feat(speedtest): 实现测速协议框架和CLI界面

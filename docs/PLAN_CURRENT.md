@@ -7,6 +7,21 @@
 
 ## 更新日志
 
+### 2026-07-03
+- **Speedtest 配置文件读取修复**：
+  - `SpeedtestClientConfig` 添加 `#[serde(rename_all = "kebab-case")]`，修复 YAML 中 `dl-concurrency` 等字段无法映射到 Rust `dl_concurrency`
+  - `SpeedtestArgs` 7 个字段从 clap `default_value` 改为 `Option<T>`，实现 CLI > config > default 优先级
+  - 新增 `[config]` debug 日志，`--debug` 时显示最终合并后的参数值
+- **Debug 日志门控**：
+  - `SystemTuningGuard` 添加 `debug: bool` 字段，所有 `[tuning]` 和 `[warn]` 消息默认隐藏
+  - 只有 `--debug` 时才显示内核调优信息
+- **IPv6 自适应**：
+  - 修复 `hostname:port` 被误判为 IPv6 地址的 bug（`endpoint.contains(':')` + `endpoint.contains('.')` 区分）
+  - 只有 AAAA 记录的域名（如 `v6.cmc.family.ning.zone`）自动解析为 IPv6 连接
+- **TUI 标题格式优化**：
+  - 从 `Action: dping Type: speedtest` 改为 `Model: probe Action: speedtest | Conc: dl/ul Timeout: dl/ul`
+  - 新增 `--debug` 输出最终合并的配置参数
+
 ### 2026-06-30
 - **媒体解锁检测（unlock）完整实现**：
   - 全部 179 个规范平台检测实现（29 个别名通过 server.yaml 兼容）
@@ -421,7 +436,7 @@ dping-cli:
     mode: tcp          # tcp、udp 默认：tcp
     sequence: order    # order： 按列表中服务器顺序执行，parallel: 并发执行，默认：order  
     data: zero         # 上行数据类型, 支持 "zero" 和 "random", 默认 "random"
-    bidir: dl          # dl: 下载, ul: 上传, both: 同时上传下载
+    bidir: dl          # dl: 下载, ul: 上传, both: 先下载再上传, pair: 上传+下载同时
     dl-concurrency: 5  # 每服务器，下载并发数
     ul-concurrency: 5  # 每服务器，上传并发数
     dl-timeout: 10     # 每服务器，下载最大时长(秒)

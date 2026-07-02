@@ -300,7 +300,7 @@ dping-cli speedtest --endpoint 127.0.0.1 --mode tcp [OPTIONS]
 |------|------|--------|
 | `--endpoint` | 服务器地址（可多个） | - |
 | `--mode` | 测速模式 | `tcp` |
-| `--bidir` | 测速方向 | `dl` |
+| `--bidir` | 测速方向：dl/ul/both/pair | `dl` |
 | `--dl-concurrency` | 下载并发数 | `5` |
 | `--ul-concurrency` | 上传并发数 | `5` |
 | `--dl-timeout` | 下载超时（秒） | `10` |

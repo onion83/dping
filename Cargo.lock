@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "dping"
-version = "2026.6.30"
+version = "2026.7.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "dping-cli"
-version = "2026.6.30"
+version = "2026.7.3"
 dependencies = [
  "anyhow",
  "bytesize",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "dping-server"
-version = "2026.6.30"
+version = "2026.7.3"
 dependencies = [
  "anyhow",
  "axum",

@@ -231,7 +231,7 @@ dping-cli:
     mode: tcp          # tcp、udp 默认：tcp
     sequence: order    # order： 按列表中服务器顺序执行，parallel: 并发执行，默认：order  
     data: zero         # 上行数据类型, 支持 "zero" 和 "random", 默认 "random"
-    bidir: dl          # dl: 下载, ul: 上传, both: 同时上传下载
+    bidir: dl          # dl: 下载, ul: 上传, both: 先下载再上传, pair: 上传+下载同时
     dl-concurrency: 5  # 每服务器，下载并发数
     ul-concurrency: 5  # 每服务器，上传并发数
     dl-timeout: 10     # 每服务器，下载最大时长(秒)

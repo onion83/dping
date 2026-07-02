@@ -140,32 +140,40 @@ struct SpeedtestArgs {
     endpoint: Vec<String>,
 
     /// Test mode: tcp or udp
-    #[arg(long, default_value = "tcp")]
-    mode: String,
+    #[arg(long)]
+    mode: Option<String>,
 
-    /// Direction: dl, ul, both
-    #[arg(long, default_value = "dl")]
-    bidir: String,
+    /// Direction: dl, ul, both, pair (both=dl then ul sequential; pair=ul+dl simultaneous)
+    #[arg(long)]
+    bidir: Option<String>,
 
     /// Download concurrency
-    #[arg(long, default_value = "5")]
-    dl_concurrency: u32,
+    #[arg(long)]
+    dl_concurrency: Option<u32>,
 
     /// Upload concurrency
-    #[arg(long, default_value = "5")]
-    ul_concurrency: u32,
+    #[arg(long)]
+    ul_concurrency: Option<u32>,
 
     /// Download test duration in seconds (time-driven throughput test)
-    #[arg(long, default_value = "10")]
-    dl_timeout: u64,
+    #[arg(long)]
+    dl_timeout: Option<u64>,
 
     /// Upload test duration in seconds (time-driven throughput test)
-    #[arg(long, default_value = "10")]
-    ul_timeout: u64,
+    #[arg(long)]
+    ul_timeout: Option<u64>,
 
     /// Execution order: order or parallel
-    #[arg(long, default_value = "order")]
-    sequence: String,
+    #[arg(long)]
+    sequence: Option<String>,
+
+    /// IP version for domain resolution: ipv4, ipv6 (affects domain name resolution only)
+    #[arg(long)]
+    inet: Option<String>,
+
+    /// Data pattern: random or zero (random avoids network compression optimization)
+    #[arg(long)]
+    data: Option<String>,
 
     /// Filter endpoints by tags (comma-separated, AND logic)
     #[arg(long, value_delimiter = ',')]
@@ -178,6 +186,10 @@ struct SpeedtestArgs {
     /// UDP packet payload size (e.g. 1472 for MTU-safe, 8KB default)
     #[arg(long)]
     udp_packet_size: Option<String>,
+
+    /// Enable debug output (print tuning diagnostics, etc.)
+    #[arg(long)]
+    debug: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -472,6 +484,52 @@ async fn main() -> anyhow::Result<()> {
             let endpoints: Vec<String> = filtered.iter().map(|ep| ep.addr.clone()).collect();
             let labels: Vec<String> = filtered.iter().map(|ep| ep.label.clone()).collect();
 
+            // Resolve all params: CLI > config > default
+            let mode = args.mode.clone()
+                .or_else(|| cfg_speedtest.map(|c| c.mode.clone()))
+                .unwrap_or_else(|| "tcp".into());
+            let bidir = args.bidir.clone()
+                .or_else(|| cfg_speedtest.map(|c| c.bidir.clone()))
+                .unwrap_or_else(|| "dl".into());
+            let dl_concurrency = args.dl_concurrency
+                .or_else(|| cfg_speedtest.map(|c| c.dl_concurrency))
+                .unwrap_or(5);
+            let ul_concurrency = args.ul_concurrency
+                .or_else(|| cfg_speedtest.map(|c| c.ul_concurrency))
+                .unwrap_or(5);
+            let dl_timeout = args.dl_timeout
+                .or_else(|| cfg_speedtest.map(|c| c.dl_timeout))
+                .unwrap_or(10);
+            let ul_timeout = args.ul_timeout
+                .or_else(|| cfg_speedtest.map(|c| c.ul_timeout))
+                .unwrap_or(10);
+            let sequence = args.sequence.clone()
+                .or_else(|| cfg_speedtest.map(|c| c.sequence.clone()))
+                .unwrap_or_else(|| "order".into());
+            let inet = args.inet.clone()
+                .or_else(|| cfg_speedtest.and_then(|c| c.inet.clone()));
+            let data = args.data.clone()
+                .or_else(|| cfg_speedtest.map(|c| c.data.clone()))
+                .unwrap_or_else(|| "random".to_string());
+
+            // Build resolved SpeedtestArgs for run_speedtest
+            let resolved_args = crate::SpeedtestArgs {
+                endpoint: args.endpoint.clone(),
+                mode: Some(mode.clone()),
+                bidir: Some(bidir.clone()),
+                dl_concurrency: Some(dl_concurrency),
+                ul_concurrency: Some(ul_concurrency),
+                dl_timeout: Some(dl_timeout),
+                ul_timeout: Some(ul_timeout),
+                sequence: Some(sequence),
+                inet: args.inet.clone(),
+                data: args.data.clone(),
+                tags: args.tags.clone(),
+                tcp_packet_size: args.tcp_packet_size.clone(),
+                udp_packet_size: args.udp_packet_size.clone(),
+                debug: args.debug,
+            };
+
             // Resolve speedtest socket params: CLI > config > default
             let params = {
                 use bytesize::ByteSize;
@@ -509,8 +567,17 @@ async fn main() -> anyhow::Result<()> {
                 }
             };
 
-            let results = client::run_speedtest(&endpoints, &args, &params).await?;
-            tui::render_speedtest_results(&labels, &results)?;
+            if args.debug {
+                tracing::info!("[config] mode={} bidir={} dl/ul_conc={}/{} dl/ul_timeout={}/{}s data={} inet={:?}",
+                    mode, bidir, dl_concurrency, ul_concurrency, dl_timeout, ul_timeout, data, inet);
+            }
+
+            let results = client::run_speedtest(&endpoints, &resolved_args, &params, inet.as_deref(), &data, args.debug).await?;
+            tui::render_speedtest_results(
+                &labels, &results, &mode, &bidir,
+                dl_concurrency, ul_concurrency,
+                dl_timeout, ul_timeout,
+            )?;
         }
         Commands::Unlock(args) => {
             // --list-platform: print platform list and exit

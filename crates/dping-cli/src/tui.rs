@@ -321,45 +321,69 @@ fn render_sslinfo_table(results: &[Value], col_width: usize) {
 pub fn render_speedtest_results(
     endpoints: &[String],
     results: &[SpeedtestResult],
+    mode: &str,
+    bidir: &str,
+    dl_concurrency: u32,
+    ul_concurrency: u32,
+    dl_timeout: u64,
+    ul_timeout: u64,
 ) -> anyhow::Result<()> {
+    let mode_upper = mode.to_uppercase();
+    let bidir_upper = bidir.to_uppercase();
+
     println!();
-    println!("{}", "=".repeat(80).bright_cyan());
-    println!("{}", "  Action: dping   Type: speedtest".bright_cyan());
-    println!("{}", "=".repeat(80).bright_cyan());
+    println!("{}", "=".repeat(100).bright_cyan());
+    println!("{}", format!(
+        "  Model: probe  Action: speedtest  | Mode: {} Bidir: {} Conc: {}/{} Timeout: {}/{}s",
+        mode_upper, bidir_upper, dl_concurrency, ul_concurrency, dl_timeout, ul_timeout
+    ).bright_cyan());
+    println!("{}", "=".repeat(100).bright_cyan());
 
     // 列宽：内容驱动，固定下限
     let dl_recv_w = results.iter()
         .map(|r| display_width(&format!("{:.2} Mbps", r.download_recv_mbps)))
-        .chain(std::iter::once(display_width("Download (recv)")))
-        .max().unwrap_or(14).max(14);
-    let dl_send_w = results.iter()
-        .map(|r| display_width(&fmt_opt_mbps(r.download_send_mbps)))
-        .chain(std::iter::once(display_width("Download (send)")))
-        .max().unwrap_or(14).max(14);
-    let ul_send_w = results.iter()
-        .map(|r| display_width(&format!("{:.2} Mbps", r.upload_send_mbps)))
-        .chain(std::iter::once(display_width("Upload (send)")))
+        .chain(std::iter::once(display_width("Download")))
         .max().unwrap_or(14).max(14);
     let ul_recv_w = results.iter()
         .map(|r| display_width(&fmt_opt_mbps(r.upload_recv_mbps)))
-        .chain(std::iter::once(display_width("Upload (recv)")))
+        .chain(std::iter::once(display_width("Upload")))
         .max().unwrap_or(14).max(14);
+    let dl_send_w = results.iter()
+        .map(|r| display_width(&format!("{:.2} Mbps", r.download_send_mbps)))
+        .chain(std::iter::once(display_width("Download")))
+        .max().unwrap_or(14).max(14);
+    let ul_send_w = results.iter()
+        .map(|r| display_width(&format!("{:.2} Mbps", r.upload_send_mbps)))
+        .chain(std::iter::once(display_width("Upload")))
+        .max().unwrap_or(14).max(14);
+    let jitter_w = 10;
+    let loss_w = 8;
 
     let label_w = endpoints.iter()
         .map(|e| display_width(e))
         .chain(std::iter::once(display_width("endpoint")))
         .max().unwrap_or(10).max(10);
 
-    let total_w = label_w + 3 + (dl_recv_w + 3) + (dl_send_w + 3) + (ul_send_w + 3) + (ul_recv_w + 3);
+    let total_w = label_w + 3 + (dl_recv_w + 3) + (ul_recv_w + 3) + (dl_send_w + 3) + (ul_send_w + 3) + (jitter_w + 3) + (loss_w + 3);
     let sep = "─".repeat(total_w);
     println!("{}", sep.bright_cyan());
 
-    // 表头
+    // 表头第一行：REAL / THEORY 分组
+    print!("{}", pad_str("", label_w, Align::Left));
+    print!(" | {}", pad_str("--------  REAL  --------", dl_recv_w + ul_recv_w + 3, Align::Center).bright_green());
+    print!(" | {}", pad_str("------  THEORY  ------", dl_send_w + ul_send_w + 3, Align::Center).bright_yellow());
+    print!(" | {}", pad_str("", jitter_w + loss_w + 6, Align::Center));
+    println!();
+
+    // 表头第二行：列名
     print!("{}", pad_str("endpoint", label_w, Align::Left));
-    print!(" | {}", pad_str("Download (recv)", dl_recv_w, Align::Center));
-    print!(" | {}", pad_str("Download (send)", dl_send_w, Align::Center));
-    print!(" | {}", pad_str("Upload (send)", ul_send_w, Align::Center));
-    println!(" | {}", pad_str("Upload (recv)", ul_recv_w, Align::Center));
+    print!(" | {}", pad_str("Download", dl_recv_w, Align::Center).bright_green());
+    print!(" | {}", pad_str("Upload", ul_recv_w, Align::Center).bright_green());
+    print!(" | {}", pad_str("Download", dl_send_w, Align::Center).bright_yellow());
+    print!(" | {}", pad_str("Upload", ul_send_w, Align::Center).bright_yellow());
+    print!(" | {}", pad_str("JITTER", jitter_w, Align::Center).bright_cyan());
+    print!(" | {}", pad_str("LOSS %", loss_w, Align::Center).bright_cyan());
+    println!();
     println!("{}", sep.bright_cyan());
 
     // 数据行
@@ -372,72 +396,41 @@ pub fn render_speedtest_results(
         let cell = format!("{:.2} Mbps", result.download_recv_mbps);
         print!(" | {}", pad_str(&cell, dl_recv_w, Align::Center).green());
 
-        // Download send (对比，无回报显示 N/A)
-        let cell = fmt_opt_mbps(result.download_send_mbps);
-        let dl_send_colored = if result.download_send_mbps > 0.0 {
-            pad_str(&cell, dl_send_w, Align::Center).yellow()
-        } else {
-            pad_str("N/A", dl_send_w, Align::Center).bright_black()
-        };
-        print!(" | {}", dl_send_colored);
-
-        // Upload send
-        let cell = format!("{:.2} Mbps", result.upload_send_mbps);
-        print!(" | {}", pad_str(&cell, ul_send_w, Align::Center));
-
         // Upload recv (权威，绿色)
         let cell = fmt_opt_mbps(result.upload_recv_mbps);
         let ul_recv_colored = if result.upload_recv_mbps > 0.0 {
             pad_str(&cell, ul_recv_w, Align::Center).green()
         } else {
-            pad_str("N/A", ul_recv_w, Align::Center).bright_black()
+            pad_str("-", ul_recv_w, Align::Center).bright_black()
         };
-        println!(" | {}", ul_recv_colored);
-    }
-    println!("{}", sep.bright_cyan());
+        print!(" | {}", ul_recv_colored);
 
-    // UDP 丢包统计行（仅当有丢包数据时显示）
-    let has_udp_stats = results.iter().any(|r| r.udp_total > 0);
-    if has_udp_stats {
-        println!();
-        println!("{}", "  UDP Packet Statistics:".bright_magenta());
-        let loss_w = results.iter()
-            .map(|r| display_width(&format!("{}/{}", r.udp_lost, r.udp_total)))
-            .chain(std::iter::once(display_width("lost/total")))
-            .max().unwrap_or(10).max(10);
-        let jit_w = results.iter()
-            .map(|r| display_width(&format!("{:.2} ms", r.udp_jitter_ms)))
-            .chain(std::iter::once(display_width("jitter")))
-            .max().unwrap_or(8).max(8);
-        let stat_total_w = label_w + 3 + (loss_w + 3) + (jit_w + 3) + (6 + 3);
-        let stat_sep = "─".repeat(stat_total_w);
-        println!("{}", stat_sep.bright_cyan());
-        print!("{}", pad_str("endpoint", label_w, Align::Left));
-        print!(" | {}", pad_str("lost/total", loss_w, Align::Center));
-        print!(" | {}", pad_str("jitter", jit_w, Align::Center));
-        println!(" | {}", pad_str("loss %", 6, Align::Center));
-        println!("{}", stat_sep.bright_cyan());
-        for (i, result) in results.iter().enumerate() {
-            let ep = endpoints.get(i).map(|s| s.as_str()).unwrap_or("unknown");
-            let label = truncate_to_width(ep, label_w);
-            print!("{}", pad_str(&label, label_w, Align::Left));
+        // Download send (对比，黄色)
+        let cell = format!("{:.2} Mbps", result.download_send_mbps);
+        print!(" | {}", pad_str(&cell, dl_send_w, Align::Center).yellow());
 
-            let loss_cell = format!("{}/{}", result.udp_lost, result.udp_total);
-            let loss_pct = if result.udp_total > 0 {
-                (result.udp_lost as f64 / result.udp_total as f64) * 100.0
-            } else { 0.0 };
-            let loss_colored = if loss_pct <= 1.0 {
-                pad_str(&loss_cell, loss_w, Align::Center).green()
-            } else if loss_pct <= 5.0 {
-                pad_str(&loss_cell, loss_w, Align::Center).yellow()
-            } else {
-                pad_str(&loss_cell, loss_w, Align::Center).red()
-            };
-            print!(" | {}", loss_colored);
+        // Upload send (对比，黄色)
+        let cell = format!("{:.2} Mbps", result.upload_send_mbps);
+        print!(" | {}", pad_str(&cell, ul_send_w, Align::Center).yellow());
 
+        // Jitter (有 UDP 数据时显示)
+        if result.udp_jitter_ms > 0.0 {
             let jit_cell = format!("{:.2} ms", result.udp_jitter_ms);
-            print!(" | {}", pad_str(&jit_cell, jit_w, Align::Center));
+            let jit_colored = if result.udp_jitter_ms <= 50.0 {
+                jit_cell.green()
+            } else if result.udp_jitter_ms <= 100.0 {
+                jit_cell.yellow()
+            } else {
+                jit_cell.red()
+            };
+            print!(" | {}", pad_str(&jit_colored.to_string(), jitter_w, Align::Center));
+        } else {
+            print!(" | {}", pad_str("-", jitter_w, Align::Center).bright_black());
+        }
 
+        // Loss % (有 UDP 数据时显示)
+        if result.udp_total > 0 {
+            let loss_pct = (result.udp_lost as f64 / result.udp_total as f64) * 100.0;
             let pct_cell = format!("{:.2}%", loss_pct);
             let pct_colored = if loss_pct <= 1.0 {
                 pct_cell.green()
@@ -446,13 +439,17 @@ pub fn render_speedtest_results(
             } else {
                 pct_cell.red()
             };
-            println!(" | {}", pad_str(&pct_colored.to_string(), 6, Align::Center));
+            print!(" | {}", pad_str(&pct_colored.to_string(), loss_w, Align::Center));
+        } else {
+            print!(" | {}", pad_str("-", loss_w, Align::Center).bright_black());
         }
-        println!("{}", stat_sep.bright_cyan());
+
+        println!();
     }
+    println!("{}", sep.bright_cyan());
 
     println!();
-    println!("{}", "图例: 绿色=接收方权威值, 黄色=发送方对比值, N/A=无服务端回报".bright_black());
+    println!("{}", "图例: 绿色=接收方权威值, 黄色=发送方对比值, - 无数据".bright_black());
     println!("{}", "=".repeat(80));
 
     Ok(())

@@ -3,6 +3,8 @@ dping-server:
   #version: "2026.6.25"
 
   network:
+    # 留空 [] = 自动检测：IPv6 可用时绑定 [::] 双栈，否则回退 0.0.0.0
+    # 指定 IP: ["0.0.0.0"] 仅 IPv4, ["::"] 双栈, ["0.0.0.0", "::"] 同时绑定
     bind-ip: []
     bind-interface: []
 
@@ -16,17 +18,20 @@ dping-server:
 
   speedtest:
     port:
-    - 0
+    - 6667
     data: "random"
     tweak:
       tcp-recv-buffer: 1MB
       tcp-send-buffer: 1MB
       tcp-nodelay: true
       tcp-packet-size: 64KB
-      udp-recv-buffer: 8MB
-      udp-send-buffer: 1MB
-      # 公网建议 1472 (MTU-safe)，>1472 会触发 IP 分片放大丢包率
-      udp-packet-size: 8KB
+      # LAN 高速测试建议 256MB，公网可降至 32-64MB
+      # Linux 需要: sysctl -w net.core.rmem_max=268435456 net.core.wmem_max=8388608
+      udp-recv-buffer: 256MB
+      udp-send-buffer: 8MB
+      # 公网建议 1400 (MTU-safe)，>1472 会触发 IP 分片放大丢包率
+      # 代码默认值已是 1400，此行可省略
+      #udp-packet-size: 1400
 
   unlock:
     coroutine: 10

@@ -155,9 +155,14 @@ pub struct SocketTweak {
 
 /// Default TCP data chunk size (64 KiB).
 pub const DEFAULT_TCP_PACKET_SIZE: usize = 65536;
-/// Default UDP payload size (8 KiB, +4 bytes seq header = 8196 per packet).
-/// Note: values > 1472 will cause IP fragmentation on standard MTU networks.
-pub const DEFAULT_UDP_PACKET_SIZE: usize = 8192;
+/// Default UDP payload size (1400 bytes, MTU-safe for 1500 MTU).
+/// Values > 1472 will cause IP fragmentation on standard MTU networks,
+/// dramatically increasing loss rate when any fragment is dropped.
+pub const DEFAULT_UDP_PACKET_SIZE: usize = 1400;
+/// Default UDP socket buffer size (64 MiB) — must be large enough to absorb bursts.
+/// On Linux, requires `sysctl -w net.core.rmem_max=67108864` and wmem_max likewise.
+/// On macOS, requires root or `sudo sysctl -w kern.ipc.maxsockbuf=67108864`.
+pub const DEFAULT_UDP_BUFFER_SIZE: usize = 64 * 1024 * 1024;
 
 /// Resolved speedtest socket parameters (CLI > config > default).
 ///
@@ -181,8 +186,8 @@ impl Default for SpeedtestParams {
             udp_packet_size: DEFAULT_UDP_PACKET_SIZE,
             tcp_recv_buffer: None,
             tcp_send_buffer: None,
-            udp_recv_buffer: None,
-            udp_send_buffer: None,
+            udp_recv_buffer: Some(DEFAULT_UDP_BUFFER_SIZE),
+            udp_send_buffer: Some(DEFAULT_UDP_BUFFER_SIZE),
             tcp_nodelay: true,
         }
     }
@@ -369,6 +374,7 @@ impl Default for ProbeClientConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub struct SpeedtestClientConfig {
     #[serde(default)]
     pub endpoint: Vec<String>,
@@ -382,6 +388,10 @@ pub struct SpeedtestClientConfig {
     pub sequence: String,
     #[serde(default = "default_data_type")]
     pub data: String,
+    /// IP version: ipv4, ipv6, or auto (for domain name resolution)
+    #[serde(default)]
+    pub inet: Option<String>,
+    /// Direction: dl (download only), ul (upload only), both (dl then ul sequential), pair (ul+dl simultaneous)
     #[serde(default = "default_bidir")]
     pub bidir: String,
     #[serde(default = "default_concurrency")]
@@ -411,6 +421,7 @@ impl Default for SpeedtestClientConfig {
             mode: default_speedtest_mode(),
             sequence: default_sequence(),
             data: default_data_type(),
+            inet: None,
             bidir: default_bidir(),
             dl_concurrency: default_concurrency(),
             ul_concurrency: default_concurrency(),

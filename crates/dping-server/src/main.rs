@@ -228,8 +228,22 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("dping-server v{} started", config.version);
     tracing::info!("Probe ports: {:?}", ports);
 
-    // Start speedtest servers
+    // Start speedtest servers (only if at least one port is non-zero)
     let speedtest_config = Arc::new(config.speedtest_server.clone());
+    let speedtest_enabled = speedtest_config.port.iter().any(|p| *p != 0);
+
+    // Auto-tune system UDP buffer limits when speedtest is enabled (restore on drop)
+    let _tuning_guard = if speedtest_enabled {
+        let desired_buf = speedtest_config
+            .tweak
+            .udp_recv_buffer
+            .map(|s| s.as_u64() as usize)
+            .unwrap_or(dping::config::DEFAULT_UDP_BUFFER_SIZE);
+        dping::system_tuning::SystemTuningGuard::try_new(desired_buf, false)
+    } else {
+        None
+    };
+
     let speedtest_bind_ips = config.network.bind_ip.clone();
     tokio::spawn(async move {
         if let Err(e) = speedtest::start_speedtest_servers(speedtest_config, speedtest_bind_ips).await {
@@ -240,6 +254,7 @@ async fn main() -> anyhow::Result<()> {
     // Wait for shutdown signal
     tokio::signal::ctrl_c().await?;
     tracing::info!("Shutting down...");
+    // _tuning_guard dropped here → restores original sysctl values
 
     Ok(())
 }

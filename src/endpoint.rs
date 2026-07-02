@@ -33,10 +33,33 @@ pub fn parse_endpoint(ep: &str, default_port: u16) -> ParsedEndpoint {
     };
 
     // Auto-append default port if missing
-    let addr = if !addr.is_empty() && !addr.contains(':') {
-        format!("{}:{}", addr, default_port)
-    } else {
+    let addr = if addr.is_empty() {
         addr
+    } else if let Ok(ip) = addr.parse::<std::net::IpAddr>() {
+        // Bare IP without port
+        if ip.is_ipv6() {
+            format!("[{}]:{}", ip, default_port)
+        } else {
+            format!("{}:{}", ip, default_port)
+        }
+    } else if addr.starts_with('[') {
+        // IPv6 with brackets: "[::1]" or "[::1]:6666"
+        if addr.contains("]:") {
+            addr // already has port
+        } else {
+            format!("{}:{}", addr, default_port)
+        }
+    } else if addr.contains(':') {
+        // Could be "1.2.3.4:6666" (IPv4 with port) or bare IPv6 "::1"
+        if addr.parse::<std::net::SocketAddr>().is_ok() {
+            addr // valid socket addr
+        } else {
+            // Likely bare IPv6 like "::1", add brackets + port
+            format!("[{}]:{}", addr, default_port)
+        }
+    } else {
+        // Bare IPv4 or hostname like "192.168.1.1" or "example.com"
+        format!("{}:{}", addr, default_port)
     };
 
     ParsedEndpoint { addr, tags, label }

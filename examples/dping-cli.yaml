@@ -1,23 +1,5 @@
 dping-cli:
-  speedtest:
-    endpoint:
-    - "127.0.0.1:6667"
-    mode: tcp
-    bidir: dl
-    dl-concurrency: 5
-    ul-concurrency: 5
-    dl-timeout: 10
-    ul-timeout: 10
-    sequence: order
-    tweak:
-      tcp-recv-buffer: 1MB
-      tcp-send-buffer: 1MB
-      tcp-nodelay: true
-      tcp-packet-size: 64KB
-      udp-recv-buffer: 8MB
-      udp-send-buffer: 1MB
-      # 公网建议 1472 (MTU-safe)，>1472 会触发 IP 分片放大丢包率
-      udp-packet-size: 8KB
+  #拨测
   probe:
     endpoint: &endpoint
       - "192.168.11.41|home,wz,cmc,ipv4,ipv6|梧州-移动"
@@ -28,7 +10,7 @@ dping-cli:
       - "192.168.66.205|office,sz,ctc,ipv4|深圳-电信 2"
       - "122.8.150.177|idc,th,ctc,ipv4|泰国-华为云 1"
       - "159.138.238.20|idc,th,ctc,ipv4|泰国-华为云 2"
-      - "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
+      #- "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
       - "sg6.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡6-bytevirt"
       - "jp3.ning.zone|idc,jp,ctc,ipv4,ipv6|日本3-bytevirt"
       - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
@@ -43,6 +25,7 @@ dping-cli:
       key: dping-secret-key-2026
       require-enc: yes
 
+    # http 测速
     httpload-preset:
       cn:
       #国内
@@ -65,6 +48,7 @@ dping-cli:
       - https://nj-us-ping.vultr.com/vultr.com.100MB.bin
       - https://fl-us-ping.vultr.com/vultr.com.100MB.bin
 
+  # 解锁测试
   unlock:
     # 注册表 124 个平台，其中 9 个有检测实现（Netflix/YouTube/TikTok/Disney+/Prime Video/ChatGPT/Claude/Copilot/Gemini）
     # 其余平台返回 "Not implemented"，使用 --list-platform 查看完整列表
@@ -88,3 +72,29 @@ dping-cli:
     platforms-groups: [ ai, global ]
   # 待检查，地域列表
   #regeions: [ CN, JP, US ]
+  # 端到端测试
+  speedtest:
+    endpoint:
+    - "192.168.11.41:6667"
+    mode: tcp
+    # Direction: dl (download), ul (upload), both (dl then ul), pair (ul+dl simultaneous)
+    bidir: both
+    data: "random"
+    dl-concurrency: 1
+    ul-concurrency: 1
+    dl-timeout: 10
+    ul-timeout: 10
+    sequence: order
+    tweak:
+      tcp-recv-buffer: 1MB
+      tcp-send-buffer: 1MB
+      tcp-nodelay: true
+      tcp-packet-size: 64KB
+      # LAN 高速测试建议 64MB，公网可降至 8-16MB
+      # macOS 需要 root: sudo sysctl -w kern.ipc.maxsockbuf=67108864
+      #              sudo sysctl -w net.inet.udp.recvspace=33554432
+      udp-recv-buffer: 64MB
+      udp-send-buffer: 8MB
+      # 公网建议 1400 (MTU-safe)，>1472 会触发 IP 分片放大丢包率
+      # 代码默认值已是 1400，此行可省略
+      #udp-packet-size: 1400

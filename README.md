@@ -85,6 +85,7 @@ cargo build --release
 
 # Speedtest
 ./target/release/dping-cli speedtest --endpoint 127.0.0.1:6667 --mode tcp --bidir dl
+# bidir: dl | ul | both (sequential) | pair (simultaneous)
 
 # Unlock check (all platforms)
 ./target/release/dping-cli unlock --endpoint 127.0.0.1:6666

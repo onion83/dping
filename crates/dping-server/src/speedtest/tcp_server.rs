@@ -20,11 +20,19 @@ pub async fn run_tcp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
 
     // Use socket2 for SO_REUSEPORT/SO_REUSEADDR support
     let listener = if config.tweak.tcp_reuseport == Some(true) {
+        let domain = if addr.is_ipv6() {
+            socket2::Domain::IPV6
+        } else {
+            socket2::Domain::IPV4
+        };
         let socket = socket2::Socket::new(
-            socket2::Domain::IPV4,
+            domain,
             socket2::Type::STREAM,
             Some(socket2::Protocol::TCP),
         )?;
+        if addr.is_ipv6() {
+            let _ = socket.set_only_v6(false); // dual-stack
+        }
         socket.set_reuse_address(true)?;
         socket.set_nonblocking(true)?;
         socket.bind(&addr.into())?;
