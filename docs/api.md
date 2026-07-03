@@ -1,8 +1,8 @@
 # dping API 文档
 
-> 最后更新：2026-06-30
+> 最后更新：2026-07-04
 > 版本：2.0.0（API 重构版）
-> CLI 版本：dping-cli 2026.6.30（probe 子命令）
+> CLI 版本：dping-cli 2026.7.4（probe 子命令）
 
 ## 目录
 
@@ -43,7 +43,7 @@ dping 是一个分布式网络拨测系统，采用 C/S 架构：
 | `mtr` | 路由跟踪 | ✅ 已实现 |
 | `sslinfo` | SSL 证书信息 | ✅ 已实现 |
 | `httpload` | HTTP 下载/上传测速 | ✅ 已实现（多协程，P95 Mbps） |
-| `speedtest` | 网络测速 | ✅ 已实现（独立端口） |
+| `speedtest` | 网络测速 | ✅ 已实现（独立端口 + iperf3 内置） |
 | `unlock` | 媒体解锁检测 | ✅ 已实现（179 平台） |
 
 ---
@@ -305,6 +305,43 @@ dping-cli speedtest --endpoint 127.0.0.1 --mode tcp [OPTIONS]
 | `--ul-concurrency` | 上传并发数 | `5` |
 | `--dl-timeout` | 下载超时（秒） | `10` |
 | `--ul-timeout` | 上传超时（秒） | `10` |
+
+**iperf3 内置服务器**：
+
+dping-server 内置 iperf3 服务器功能，无需额外安装 iperf3：
+
+| 特性 | 说明 |
+|------|------|
+| 平台支持 | linux-amd64, linux-arm64, macos-arm64 |
+| 运行时释放 | 二进制提取到 `$TMPDIR/dping-iperf3-v3.21/iperf3` |
+| 进程管理 | 进程组隔离，优雅关闭（SIGTERM → SIGKILL） |
+| 端口配置 | `iperf3.port: [5201, 5202]`，端口 0 禁用 |
+| IPv6 | 自动检测，不支持时降级到 IPv4 |
+
+**服务端配置**：
+
+```yaml
+server:
+  speedtest:
+    port: [6667]
+    iperf3:
+      port: [5201, 5202]  # 空数组或 [0] 禁用
+```
+
+**使用方式**：
+
+iperf3 服务器启动后，可使用标准 iperf3 客户端连接：
+
+```bash
+# 测试下载速度
+iperf3 -c <server-ip> -p 5201
+
+# 测试上传速度
+iperf3 -c <server-ip> -p 5201 -R
+
+# 双向测试
+iperf3 -c <server-ip> -p 5201 --bidir
+```
 
 ### 配置文件
 
@@ -888,6 +925,12 @@ dping-server:
       tcp_reuseport: true
       udp_recv_buffer: 4194304
       udp_send_buffer: 4194304
+    # iperf3 服务器配置（可选，需配合 iperf3 二进制使用）
+    iperf3:
+      port:
+        - 5201     # iperf3 默认端口
+        - 5202     # 多实例端口
+        # - 0      # 端口 0 表示禁用该实例
   
 ```
 
@@ -906,5 +949,5 @@ hurl api-ping.hurl
 
 ---
 
-> 文档生成时间：2026-06-25
-> 基于源码版本：2026.06.25
+> 文档生成时间：2026-07-04
+> 基于源码版本：2026.07.04
