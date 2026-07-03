@@ -430,41 +430,19 @@ pub async fn run_speedtest(
     let mut results = Vec::new();
 
     for endpoint in endpoints {
-        // Parse endpoint to socket address string, adding default port 6667 if needed.
-        // IPv6 bare addresses like "::1" need brackets + port → "[::1]:6667"
-        let addr = if let Ok(ip) = endpoint.parse::<std::net::IpAddr>() {
-            // Bare IP without port
-            if ip.is_ipv6() {
-                format!("[{}]:6667", ip)
-            } else {
-                format!("{}:6667", ip)
-            }
-        } else if endpoint.starts_with('[') {
-            // IPv6 with brackets: "[::1]" or "[::1]:6667"
-            if endpoint.contains("]:") {
-                endpoint.clone() // already has port
-            } else {
-                format!("{}:6667", endpoint) // "[::1]" → "[::1]:6667"
-            }
-        } else if endpoint.contains(':') {
-            // IPv4 with port "1.2.3.4:6667" or bare IPv6 "::1"
-            // Try parsing as SocketAddr; if it fails, check if it looks like
-            // a hostname:port (contains '.') vs bare IPv6.
-            if endpoint.parse::<std::net::SocketAddr>().is_ok() {
-                endpoint.clone()
-            } else if endpoint.contains('.') {
-                // hostname:port like "example.com:6667" — already formatted by parse_endpoints
-                // Extract hostname and port, then resolve DNS
-                let (host_part, port_str) = endpoint.rsplit_once(':').unwrap();
-                let port: u16 = port_str.parse().unwrap_or(6667);
-                resolve_endpoint_addr(host_part, port, inet, debug).await?
-            } else {
-                // Likely bare IPv6 like "::1", add brackets + default port
-                format!("[{}]:6667", endpoint)
-            }
+        // Use normalize_addr to get a consistent host:port string.
+        // If it's a hostname (not a raw IP), resolve DNS with inet filtering.
+        let normalized = dping::endpoint::normalize_addr(endpoint, 6667);
+        let addr = if let Ok(sa) = normalized.parse::<std::net::SocketAddr>() {
+            // Already a valid IP:port — no DNS needed
+            sa.to_string()
+        } else if normalized.contains('.') && !normalized.starts_with('[') {
+            // hostname:port — resolve DNS with inet filtering
+            let (host_part, port_str) = normalized.rsplit_once(':').unwrap();
+            let port: u16 = port_str.parse().unwrap_or(6667);
+            resolve_endpoint_addr(host_part, port, inet, debug).await?
         } else {
-            // Bare IPv4, hostname, or domain name: resolve and add port
-            resolve_endpoint_addr(endpoint, 6667, inet, debug).await?
+            normalized
         };
 
         if debug {
@@ -494,11 +472,7 @@ async fn resolve_endpoint_addr(
 ) -> anyhow::Result<String> {
     // If it's already an IP address, just add port
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return Ok(if ip.is_ipv6() {
-            format!("[{}]:{}", ip, default_port)
-        } else {
-            format!("{}:{}", ip, default_port)
-        });
+        return Ok(dping::endpoint::format_socket_addr(&ip.to_string(), default_port));
     }
 
     // Domain name: resolve with inet filtering

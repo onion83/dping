@@ -17,12 +17,7 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", params.target))?
         .clone();
 
-    // IPv6 地址需要加方括号
-    let addr_str = if target_ip.contains(':') {
-        format!("[{}]:{}", target_ip, params.port)
-    } else {
-        format!("{}:{}", target_ip, params.port)
-    };
+    let addr_str = dping::endpoint::format_socket_addr(&target_ip, params.port);
     let addr: SocketAddr = addr_str.parse()?;
 
     let mut results: Vec<Option<f64>> = Vec::with_capacity(params.count as usize);

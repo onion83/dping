@@ -33,6 +33,12 @@ dping-server:
       # 代码默认值已是 1400，此行可省略
       #udp-packet-size: 1400
 
+      # iperf3 server configuration
+      # Binary is embedded in dping-server for linux(amd64/arm64) and macos(arm64)
+      # Empty port list or port 0 means iperf3 server is disabled
+      # Ports are checked for availability before starting
+    iperf3:
+      port: []
   unlock:
     coroutine: 10
     timeout: 5

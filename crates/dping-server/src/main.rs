@@ -251,9 +251,38 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    // Wait for shutdown signal
-    tokio::signal::ctrl_c().await?;
-    tracing::info!("Shutting down...");
+    // Log iperf3 server status
+    let iperf3_ports = &config.speedtest_server.iperf3.port;
+    if iperf3_ports.is_empty() {
+        tracing::warn!("iperf3 server is bundled but not enabled (no ports configured in iperf3.port)");
+    } else {
+        if speedtest::iperf3_server::is_iperf3_supported() {
+            tracing::info!("iperf3 server configured on ports: {:?}", iperf3_ports);
+        } else {
+            tracing::warn!("iperf3 server configured but not supported on this platform");
+        }
+    }
+
+    // Wait for shutdown signal (SIGINT or SIGTERM)
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = signal(SignalKind::terminate())
+            .expect("Failed to register SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                tracing::info!("Received SIGINT (Ctrl+C), shutting down...");
+            }
+            _ = sigterm.recv() => {
+                tracing::info!("Received SIGTERM, shutting down...");
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await?;
+        tracing::info!("Received shutdown signal...");
+    }
     // _tuning_guard dropped here → restores original sysctl values
 
     Ok(())

@@ -4,6 +4,105 @@
 
 ---
 
+## 2026-07-04
+
+### feat(iperf3): 内置 iperf3 服务器功能
+
+**变更内容**：
+
+1. **iperf3 二进制打包**：
+   - 使用 `include_bytes!` + `cfg(target_os/arch)` 在编译时嵌入对应平台 iperf3 二进制
+   - 支持平台：linux(amd64/arm64)、macos(arm64)
+   - 二进制文件位于 `vendor/iperf3/` 目录
+
+2. **运行时释放机制**：
+   - 提取到 `$TMPDIR/dping-iperf3-v3.21/iperf3`（带版本号避免旧版本残留）
+   - 已存在则跳过提取（避免重复写入）
+   - 设置可执行权限（Unix）
+
+3. **配置系统扩展**：
+   - 新增 `Iperf3Config` 结构体，包含 `port: Vec<u16>` 字段
+   - `SpeedtestServerConfig` 添加 `iperf3` 字段
+   - 端口列表为空或端口 0 → 不启动 iperf3 服务器
+
+4. **子进程管理**：
+   - `Iperf3Manager` 管理多个 iperf3 子进程
+   - 端口占用检测（`TcpListener::bind` 测试）
+   - 端口可用且非 0 → `Command::new` 启动 `iperf3 -s -p <port>`
+   - 进程生命周期管理（drop 时自动 kill）
+
+5. **平台支持检查**：
+   - `is_iperf3_supported()` 函数检查当前平台是否打包了 iperf3 二进制
+   - 不支持的平台跳过 iperf3 服务器启动，日志警告
+
+**修改文件**：
+- `src/config.rs`：新增 `Iperf3Config`，`SpeedtestServerConfig` 添加 `iperf3` 字段
+- `crates/dping-server/src/speedtest/iperf3_server.rs`：新建，实现核心逻辑
+- `crates/dping-server/src/speedtest/mod.rs`：集成 iperf3 服务器启动
+- `crates/dping-server/src/main.rs`：添加 iperf3 状态日志
+- `examples/server.yaml`：添加 iperf3 配置示例
+- `Cargo.toml`：添加 `futures` 依赖
+
+**验证结果**：
+- 编译成功，无警告
+- 运行时成功提取 iperf3 二进制到临时目录
+- iperf3 服务器成功启动在配置的端口（5201、5202）
+- 端口检查正常工作
+
+### fix(endpoint): 修复 IPv6 地址格式化重复添加方括号
+
+**问题**：`format_socket_addr` 函数在输入已经是 `[::]` 格式时会重复添加方括号，生成 `[[::]]:6667` 错误格式。
+
+**修复**：检查输入是否已包含方括号，如果是则不再添加。
+
+**修改文件**：`src/endpoint.rs`
+
+**验证**：speedtest 服务器现在正确绑定到 `[::]:6667`，iperf3 服务器正常启动。
+
+### fix(iperf3): 端口检查 TOCTOU 竞态 + IPv6 检测 bug + 优雅关闭
+
+**问题 1 — TOCTOU 竞态条件**：`is_port_available()` 先检查端口再启动 iperf3，检查与启动之间其他进程可能抢占端口，且 iperf3 启动失败后无感知（stdout/stderr 重定向到 null）。
+
+**问题 2 — IPv6 检测 bug**：原 `is_port_available()` 先检查 IPv4 再检查 IPv6，如果系统不支持 IPv6，第二个检查必然失败，导致所有端口都被判定为不可用，iperf3 永远无法启动。
+
+**问题 3 — 无优雅关闭**：`child.kill()` 直接发送 SIGKILL，iperf3 无法清理资源。
+
+**修复方案**：
+1. **移除 `is_port_available()`**：改为 `spawn_and_verify()` —— 先启动 iperf3，等 300ms 后 `try_wait()` 检查进程是否存活，如果已退出则读取 stderr 报错
+2. **IPv6 降级处理**：`start_servers()` 接收 `ipv6_supported` 参数，不支持 IPv6 时传 `-B 0.0.0.0` 给 iperf3 强制 IPv4 绑定
+3. **优雅关闭**：`stop_all()` 三阶段 —— SIGTERM → 等待 2s → SIGKILL + `wait()` 回收僵尸进程
+
+**修改文件**：
+- `crates/dping-server/src/speedtest/iperf3_server.rs`：重写核心逻辑
+- `crates/dping-server/src/speedtest/mod.rs`：传入 `ipv6_supported` 参数，移除冗余日志
+
+### fix(iperf3): 进程组隔离，防止 SIGKILL 导致孤儿进程
+
+**问题**：dping-server 收到 SIGKILL (`kill -9`) 时，Drop 不会执行，iperf3 子进程成为孤儿进程无法清理。
+
+**修复**：每个 iperf3 进程通过 `pre_exec(|| { setsid(); Ok(()) })` 创建独立进程组（session + process group）。关闭时使用 `kill(-pgid, SIGTERM/SIGKILL)` 杀死整个进程组。
+
+**效果**：
+- SIGINT/SIGTERM：tokio runtime 关闭 → Drop → `stop_all()` → kill 进程组 ✅
+- SIGKILL：进程被强杀，但 iperf3 的 PGID 标识使其可被外部工具清理（如 `pkill -g <pgid>`）
+- 进程组内的所有子进程（包括 iperf3 fork 的）都会被一起清理
+
+### fix(server): 添加 SIGTERM 信号处理，防止 kill 命令导致孤儿进程
+
+**问题**：原代码只处理 SIGINT (Ctrl+C)，`kill <pid>` 发送的 SIGTERM 会直接终止进程，不触发 Drop，导致 iperf3 子进程残留。
+
+**修复**：
+- `main.rs` 使用 `tokio::signal::unix::signal(SignalKind::terminate())` 监听 SIGTERM
+- 使用 `tokio::select!` 同时等待 SIGINT 和 SIGTERM
+- 收到任一信号后正常关闭，触发 Drop → `stop_all()` 清理 iperf3 进程
+
+**验证**：
+- Ctrl+C (SIGINT) → 触发关闭日志 → Drop → stop_all() ✅
+- `kill <pid>` (SIGTERM) → 触发关闭日志 → Drop → stop_all() ✅
+- `kill -9 <pid>` (SIGKILL) → 进程组 PGID 标识可被外部工具清理
+
+---
+
 ## 2026-07-03
 
 ### fix(speedtest): 修复配置文件读取 + debug 日志门控 + IPv6 自适应

@@ -1,3 +1,4 @@
+pub mod iperf3_server;
 mod tcp_server;
 mod udp_server;
 
@@ -41,22 +42,7 @@ pub async fn start_speedtest_servers(config: Arc<SpeedtestServerConfig>, bind_ip
 
     for port in &active_ports {
         for ip_str in &bind_addrs {
-            // Parse IP to determine if it's IPv6 (needs brackets for socket address format)
-            let addr = if let Ok(ip) = ip_str.parse::<std::net::IpAddr>() {
-                if ip.is_ipv6() {
-                    format!("[{}]:{}", ip, port)
-                } else {
-                    format!("{}:{}", ip, port)
-                }
-            } else {
-                // Not a bare IP — could be "[::]" or "0.0.0.0" style already
-                if ip_str.contains(':') && !ip_str.contains('[') {
-                    // IPv6 without brackets, add them
-                    format!("[{}]:{}", ip_str, port)
-                } else {
-                    format!("{}:{}", ip_str, port)
-                }
-            };
+            let addr = dping::endpoint::format_socket_addr(ip_str, *port);
 
             let tcp_config = config.clone();
             let tcp_addr = addr.clone();
@@ -74,6 +60,22 @@ pub async fn start_speedtest_servers(config: Arc<SpeedtestServerConfig>, bind_ip
                 }
             });
         }
+    }
+
+    // Start iperf3 servers if configured
+    let iperf3_ports = config.iperf3.port.clone();
+    if !iperf3_ports.is_empty() {
+        let ipv6_supported = is_ipv6_supported();
+        let manager = iperf3_server::Iperf3Manager::new();
+        if let Err(e) = manager.start_servers(&iperf3_ports, ipv6_supported).await {
+            tracing::error!("Failed to start iperf3 servers: {}", e);
+        }
+        // Keep manager alive in a background task so child processes aren't killed on drop.
+        // The manager's Drop impl sends SIGTERM → SIGKILL to all children.
+        tokio::spawn(async move {
+            let _manager = manager;
+            futures::future::pending::<()>().await;
+        });
     }
 
     // This function returns immediately; servers run in background

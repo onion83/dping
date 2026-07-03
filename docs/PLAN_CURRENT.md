@@ -7,6 +7,21 @@
 
 ## 更新日志
 
+### 2026-07-04
+- **内置 iperf3 服务器功能**：
+  - 使用 `include_bytes!` 打包平台特定 iperf3 二进制文件（linux-amd64/arm64、macos-arm64）
+  - 运行时释放到临时目录（`$TMPDIR/dping-iperf3-v3.21/iperf3`），带版本号避免旧版本残留
+  - 配置系统扩展：`SpeedtestServerConfig` 新增 `iperf3` 字段，支持端口列表配置
+  - 子进程管理：端口占用检测、自动启动 `iperf3 -s -p <port>` 子进程
+  - 平台支持检查：不支持的平台跳过 iperf3 服务器启动，日志警告
+  - 配置示例：`iperf3.port: [5201, 5202]`
+- **iperf3 进程管理修复**（4 个 bug）：
+  1. **TOCTOU 竞态**：移除 `is_port_available()`，改为 `spawn_and_verify()` — spawn 后 300ms 检查进程存活状态
+  2. **IPv6 检测 bug**：不支持 IPv6 时传 `-B 0.0.0.0` 给 iperf3，避免所有端口被跳过
+  3. **进程组隔离**：`pre_exec(|| setsid())` 创建独立进程组，`kill(-pgid, SIGTERM/SIGKILL)` 杀死整个进程组
+  4. **SIGTERM 处理**：`tokio::select!` 同时监听 SIGINT 和 SIGTERM，确保 `kill <pid>` 也能触发优雅关闭
+- **优雅关闭**：三阶段 — SIGTERM → 等待 2s → SIGKILL + `wait()` 回收僵尸进程
+
 ### 2026-07-03
 - **Speedtest 配置文件读取修复**：
   - `SpeedtestClientConfig` 添加 `#[serde(rename_all = "kebab-case")]`，修复 YAML 中 `dl-concurrency` 等字段无法映射到 Rust `dl_concurrency`

@@ -59,7 +59,7 @@ fastrand = "2"
 # Low-level libc bindings
 libc = "0.2"
 # Async ICMP ping library (replaces hand-rolled libc raw sockets)
-surge-ping = "0.8"
+surge-ping = "0.9.0"
 # X.509 certificate parsing
 x509-parser = "0.18"
 # Encryption (ChaCha20-Poly1305 AEAD)
@@ -72,6 +72,8 @@ zstd = "0.13"
 colored = "3.1.1"
 # Human-readable byte sizes (e.g. "4KB", "1MB") with serde support
 bytesize = { version = "2", features = ["serde"] }
+# Async utilities
+futures = "0.3"
 
 [dependencies]
 serde.workspace = true

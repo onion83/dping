@@ -47,6 +47,16 @@
 - [ ] NAT test placeholder (stub only)
 - [ ] Environment check stderr output separation
 
+## Phase 9: iperf3 Server Integration ✅
+- [x] iperf3 binary packaging (include_bytes! + cfg target_os/arch)
+- [x] Runtime extraction to temp directory (versioned path)
+- [x] Configuration system (Iperf3Config, port list)
+- [x] Port availability check
+- [x] Subprocess management (Iperf3Manager)
+- [x] Platform support detection (is_iperf3_supported)
+- [x] Configuration examples (server.yaml)
+- [x] Documentation (HISTORY.md, PLAN_CURRENT.md)
+
 ## Phase 7: Code Review Fixes ✅
 - [x] P0: SSL 证书解析假数据 → x509-parser
 - [x] P0: DNS CNAME 未提取 → generic RecordType lookup

@@ -81,12 +81,7 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         let scheme = parsed.scheme();
         let path = parsed.path();
         let query = parsed.query().map(|q| format!("?{}", q)).unwrap_or_default();
-        // IPv6 addresses need brackets in URLs
-        let host_str = if target_ip.contains(':') {
-            format!("[{}]", target_ip)
-        } else {
-            target_ip.clone()
-        };
+        let host_str = dping::endpoint::ipv6_bracket(&target_ip);
         let port_str = if port == 80 || port == 443 {
             String::new()
         } else {

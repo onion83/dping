@@ -76,6 +76,8 @@ pub struct SpeedtestServerConfig {
     pub data: String,
     #[serde(default)]
     pub tweak: SocketTweak,
+    #[serde(default)]
+    pub iperf3: Iperf3Config,
 }
 
 fn default_speedtest_ports() -> Vec<u16> {
@@ -92,6 +94,7 @@ impl Default for SpeedtestServerConfig {
             port: default_speedtest_ports(),
             data: default_data_type(),
             tweak: SocketTweak::default(),
+            iperf3: Iperf3Config::default(),
         }
     }
 }
@@ -133,6 +136,20 @@ impl Default for UnlockServerConfig {
             platforms_groups: Vec::new(),
             regeions: Vec::new(),
         }
+    }
+}
+
+/// iperf3 server configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Iperf3Config {
+    /// List of ports for iperf3 servers. Empty or 0 means disabled.
+    #[serde(default)]
+    pub port: Vec<u16>,
+}
+
+impl Default for Iperf3Config {
+    fn default() -> Self {
+        Self { port: Vec::new() }
     }
 }
 
