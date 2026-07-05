@@ -180,7 +180,7 @@ build-all: setup build-linux build-macos build-windows
 	@ls -lh $(DIST_DIR)
 
 # 发布: 编译 server-linux-amd64 + server-linux-arm64 + macos-arm64 + 创建稳定链接 + Ansible 部署
-# 稳定链接不含版本号，供本地 fish function dping 别名使用
+# Ansible 会自动从 Cargo.toml 读取版本号，从 vps.ini 读取各主机架构
 dist: server-linux-amd64 server-linux-arm64 macos-arm64
 	@echo "$(BLUE)创建稳定链接 (不带版本号，供本地别名使用)...$(RESET)"
 	ln -sf $(NAME)-macos-arm64-$(VERSION) $(DIST_DIR)/$(NAME)
@@ -189,12 +189,6 @@ dist: server-linux-amd64 server-linux-arm64 macos-arm64
 	@echo "$(BLUE)产物清单:$(RESET)"
 	@ls -lh $(DIST_DIR)/
 	@echo ""
-	@echo "$(BLUE)执行 Ansible 部署 (AMD64)...$(RESET)"
-	ansible-playbook -i $(ANSIBLE_INVENTORY) $(ANSIBLE_PLAYBOOK) \
-		-e dping_version=$(VERSION) \
-		-e dping_arch=amd64
-	@echo "$(BLUE)执行 Ansible 部署 (ARM64)...$(RESET)"
-	ansible-playbook -i $(ANSIBLE_INVENTORY) $(ANSIBLE_PLAYBOOK) \
-		-e dping_version=$(VERSION) \
-		-e dping_arch=arm64
+	@echo "$(BLUE)执行 Ansible 部署...$(RESET)"
+	ansible-playbook -i $(ANSIBLE_INVENTORY) $(ANSIBLE_PLAYBOOK)
 	@echo "$(GREEN)部署完成$(RESET)"
