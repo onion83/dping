@@ -16,6 +16,8 @@ pub struct ServerConfig {
     pub speedtest_server: SpeedtestServerConfig,
     #[serde(default, rename = "unlock")]
     pub unlock: UnlockServerConfig,
+    #[serde(default, rename = "shell")]
+    pub shell: ShellServerConfig,
 }
 
 fn default_server_name() -> String {
@@ -35,6 +37,7 @@ impl Default for ServerConfig {
             probe_server: ProbeServerConfig::default(),
             speedtest_server: SpeedtestServerConfig::default(),
             unlock: UnlockServerConfig::default(),
+            shell: ShellServerConfig::default(),
         }
     }
 }
@@ -135,6 +138,31 @@ impl Default for UnlockServerConfig {
             platforms: Vec::new(),
             platforms_groups: Vec::new(),
             regeions: Vec::new(),
+        }
+    }
+}
+
+/// Shell command execution server configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellServerConfig {
+    /// Enable or disable shell command execution (default: false)
+    #[serde(default)]
+    pub enable: bool,
+    /// Maximum command execution timeout in seconds (default: 30)
+    #[serde(default)]
+    pub timeout: Option<u64>,
+    /// User to run shell commands as (default: root)
+    /// Only works when dping-server runs as root
+    #[serde(default)]
+    pub user: Option<String>,
+}
+
+impl Default for ShellServerConfig {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            timeout: None,
+            user: None,
         }
     }
 }

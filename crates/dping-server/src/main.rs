@@ -1,4 +1,5 @@
 mod probes;
+mod shell;
 mod speedtest;
 mod unlock;
 
@@ -47,6 +48,7 @@ struct Cli {
 struct AppState {
     config: ServerConfig,
     server_info: ServerInfo,
+    shell_manager: shell::ShellManager,
 }
 
 #[tokio::main]
@@ -134,6 +136,8 @@ async fn main() -> anyhow::Result<()> {
 
     let (lan_v4, lan_v6, wan_v4, wan_v6) = detect_network_info().await;
 
+    let shell_manager = shell::ShellManager::new();
+
     let state = AppState {
         config: config.clone(),
         server_info: ServerInfo {
@@ -144,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
             lan_ipv4: lan_v4,
             lan_ipv6: lan_v6,
         },
+        shell_manager: shell_manager.clone(),
     };
 
     let app_state = Arc::new(state);
@@ -151,6 +156,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/probe", get(handle_probe).post(handle_probe_encrypted))
         .route("/unlock", get(handle_unlock).post(handle_unlock_encrypted))
+        .route("/shell", get(handle_shell).post(handle_shell_encrypted))
         .route("/health", get(handle_health))
         .fallback(|| async {
             // Reject any unregistered path to avoid info leakage
@@ -261,6 +267,15 @@ async fn main() -> anyhow::Result<()> {
         } else {
             tracing::warn!("iperf3 server configured but not supported on this platform");
         }
+    }
+
+    // Keep ShellManager alive in a background task so its Drop (process cleanup)
+    // is triggered when the tokio runtime shuts down.
+    if config.shell.enable {
+        tokio::spawn(async move {
+            let _shell_manager = shell_manager;
+            futures::future::pending::<()>().await;
+        });
     }
 
     // Wait for shutdown signal (SIGINT or SIGTERM)
@@ -711,6 +726,219 @@ async fn build_probe_response(
             ping_mode: probe_result.ping_mode,
             tcping_mode: probe_result.tcping_mode,
             content: probe_result.content,
+        },
+    }
+}
+
+/// Handle GET requests to /shell
+async fn handle_shell(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let response = build_shell_response(&state, &headers, &params).await;
+
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        header::SERVER,
+        format!("dping-server/{}", state.config.version).parse().unwrap(),
+    );
+    (StatusCode::OK, resp_headers, Json(response))
+}
+
+/// Handle encrypted POST requests to /shell
+async fn handle_shell_encrypted(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    use dping::config::EncryptMode;
+
+    // Check if request is encrypted
+    let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or(""));
+    let is_encrypted = enc_header.map(|v| v == "chacha20").unwrap_or(false);
+
+    // Helper: build JSON error response as Body
+    let json_err = |status: u16, msg: &str| -> (StatusCode, HeaderMap, Body) {
+        let json = serde_json::json!({"status": status, "message": msg});
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+        (StatusCode::from_u16(status).unwrap(), h, Body::from(json.to_string().into_bytes()))
+    };
+
+    // Validate encryption algorithm if X-Enc header is present
+    if let Some(algo) = enc_header {
+        if !algo.is_empty() && algo != "chacha20" {
+            return json_err(400, "Unsupported encryption algorithm");
+        }
+    }
+
+    // Validate encryption mode
+    match &state.config.probe_server.encrypt.require_enc {
+        EncryptMode::Yes => {
+            if !is_encrypted {
+                return json_err(403, "Encryption required");
+            }
+        }
+        EncryptMode::No => {
+            if is_encrypted {
+                return json_err(403, "Encryption not allowed");
+            }
+        }
+        EncryptMode::Follow => {
+            // Follow client: accept both
+        }
+    }
+
+    // Parse body based on encryption
+    let params: HashMap<String, String> = if is_encrypted {
+        match parse_encrypted_body(&state, &body).await {
+            Ok(p) => p,
+            Err((status, msg)) => {
+                return json_err(status.as_u16(), &msg);
+            }
+        }
+    } else {
+        match serde_json::from_slice::<HashMap<String, String>>(&body) {
+            Ok(p) => p,
+            Err(e) => {
+                return json_err(400, &format!("Invalid JSON: {}", e));
+            }
+        }
+    };
+
+    let response = build_shell_response(&state, &headers, &params).await;
+
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        header::SERVER,
+        format!("dping-server/{}", state.config.version).parse().unwrap(),
+    );
+
+    // If request was encrypted, encrypt the response too (raw octet-stream)
+    if is_encrypted {
+        if let Some(ref enc_key) = state.config.probe_server.encrypt.key {
+            let response_json = serde_json::to_vec(&response).unwrap_or_default();
+            match crypto::encrypt_bytes(enc_key, &response_json) {
+                Ok(encrypted_data) => {
+                    resp_headers.insert("X-Enc", "chacha20".parse().unwrap());
+                    resp_headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+                    return (StatusCode::OK, resp_headers, Body::from(encrypted_data));
+                }
+                Err(e) => {
+                    let err_json = serde_json::json!({"status": 500, "message": format!("Response encryption failed: {}", e)});
+                    let mut err_headers = HeaderMap::new();
+                    err_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                    return (StatusCode::INTERNAL_SERVER_ERROR, err_headers, Body::from(err_json.to_string().into_bytes()));
+                }
+            }
+        }
+    }
+
+    // Unencrypted response: JSON
+    let response_json = serde_json::to_string(&response).unwrap_or_else(|_| {
+        r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
+    });
+    resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    (StatusCode::OK, resp_headers, Body::from(response_json.into_bytes()))
+}
+
+/// Build shell response (shared by GET and POST handlers)
+async fn build_shell_response(
+    state: &AppState,
+    headers: &HeaderMap,
+    params: &HashMap<String, String>,
+) -> ApiResponse {
+    use dping::proto::ProbeContent;
+
+    let client_request: String = params.iter()
+        .map(|(k, v)| format!("{}={}", k, v))
+        .collect::<Vec<_>>()
+        .join("&");
+
+    let client_version = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("dping-client/unknown")
+        .to_string();
+
+    // Check if shell is enabled
+    if !state.config.shell.enable {
+        return ApiResponse {
+            status: 403,
+            message: "Shell command execution is disabled on this server".to_string(),
+            server: state.server_info.clone(),
+            client: ClientInfo {
+                request: format!("/shell?{}", client_request),
+                version: client_version,
+            },
+            version: dping::proto::API_VERSION,
+            timestamp: chrono::Utc::now().timestamp(),
+            data: ApiData {
+                probe_type: "shell".to_string(),
+                dns_server: String::new(),
+                resolve_ip: String::new(),
+                target_ip: String::new(),
+                ping_mode: None,
+                tcping_mode: None,
+                content: None,
+            },
+        };
+    }
+
+    // Get command from params
+    let command = params.get("command").cloned().unwrap_or_default();
+    if command.is_empty() {
+        return ApiResponse {
+            status: 400,
+            message: "Missing 'command' parameter".to_string(),
+            server: state.server_info.clone(),
+            client: ClientInfo {
+                request: format!("/shell?{}", client_request),
+                version: client_version,
+            },
+            version: dping::proto::API_VERSION,
+            timestamp: chrono::Utc::now().timestamp(),
+            data: ApiData {
+                probe_type: "shell".to_string(),
+                dns_server: String::new(),
+                resolve_ip: String::new(),
+                target_ip: String::new(),
+                ping_mode: None,
+                tcping_mode: None,
+                content: None,
+            },
+        };
+    }
+
+    // Execute command via ShellManager (with process group isolation & timeout)
+    let (status, message, content) = match state.shell_manager.execute_command(&state.config.shell, &command, &state.server_info.hostname).await {
+        Ok(shell_content) => {
+            (200u16, "ok".to_string(), Some(ProbeContent::Shell(shell_content)))
+        }
+        Err(e) => {
+            (500u16, format!("Error: {}", e), None)
+        }
+    };
+
+    ApiResponse {
+        status,
+        message,
+        server: state.server_info.clone(),
+        client: ClientInfo {
+            request: format!("/shell?{}", client_request),
+            version: client_version,
+        },
+        version: dping::proto::API_VERSION,
+        timestamp: chrono::Utc::now().timestamp(),
+        data: ApiData {
+            probe_type: "shell".to_string(),
+            dns_server: String::new(),
+            resolve_ip: String::new(),
+            target_ip: String::new(),
+            ping_mode: None,
+            tcping_mode: None,
+            content,
         },
     }
 }

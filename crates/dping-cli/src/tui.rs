@@ -1161,3 +1161,85 @@ fn render_unlock_table(labels: &[String], results: &[Value]) -> anyhow::Result<(
 
     Ok(())
 }
+
+/// Render simple shell results view
+pub fn render_simple_shell_results(labels: &[String], results: &[Value]) -> anyhow::Result<()> {
+    println!("{}", "--- shell ---".bright_cyan());
+
+    for (i, result) in results.iter().enumerate() {
+        let label = labels.get(i).map(|s| s.as_str()).unwrap_or("unknown");
+        let status = result.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+        let message = result.get("message").and_then(|v| v.as_str()).unwrap_or("");
+
+        if status != 200 {
+            println!("{} {} => ❗️ {}", "^".bright_yellow(), label.bright_red(), message);
+            continue;
+        }
+
+        // Get items (execution results)
+        let content = result.get("data").and_then(|d| d.get("content"));
+        let items = content.and_then(|c| c.get("items")).and_then(|v| v.as_array());
+
+        if let Some(items) = items {
+            if items.is_empty() {
+                // Single server result (no items, content itself is the result)
+                let stdout = content.and_then(|c| c.get("stdout")).and_then(|v| v.as_str()).unwrap_or("");
+                let stderr = content.and_then(|c| c.get("stderr")).and_then(|v| v.as_str()).unwrap_or("");
+                let exit_code = content.and_then(|c| c.get("exit_code")).and_then(|v| v.as_i64()).unwrap_or(-1);
+                let duration_ms = content.and_then(|c| c.get("duration_ms")).and_then(|v| v.as_u64()).unwrap_or(0);
+
+                render_shell_item(label, stdout, stderr, exit_code, duration_ms);
+            } else {
+                // Multiple server results
+                for item in items {
+                    let stdout = item.get("stdout").and_then(|v| v.as_str()).unwrap_or("");
+                    let stderr = item.get("stderr").and_then(|v| v.as_str()).unwrap_or("");
+                    let exit_code = item.get("exit_code").and_then(|v| v.as_i64()).unwrap_or(-1);
+                    let duration_ms = item.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+
+                    render_shell_item(label, stdout, stderr, exit_code, duration_ms);
+                }
+            }
+        } else {
+            println!("{} => (no output)", label.bright_black());
+        }
+    }
+
+    Ok(())
+}
+
+/// Render a single shell item (shared by single and multi-server results)
+fn render_shell_item(label: &str, stdout: &str, stderr: &str, exit_code: i64, duration_ms: u64) {
+    // Add yellow ^ before label for alignment
+    if exit_code == 0 {
+        println!("{} {} {}", "^".bright_yellow(), label.bright_green(), format!("[{}ms]", duration_ms).bright_black());
+    } else {
+        println!("{} {} ❌ {}", "^".bright_yellow(), label.bright_red(), format!("[{}ms]", duration_ms).bright_black());
+    }
+    
+    // Display stdout with indentation and blank lines
+    if !stdout.is_empty() {
+        println!();
+        print!("  {}", stdout.replace('\n', "\n  "));
+        if !stdout.ends_with('\n') {
+            println!();
+        }
+        println!();
+    }
+    
+    // Display stderr with indentation
+    if !stderr.is_empty() {
+        eprintln!("  {}", stderr.bright_red().replace('\n', "\n  "));
+    }
+    
+    // Display non-zero exit code
+    if exit_code != 0 {
+        println!("  exit code: {}", exit_code.to_string().bright_red());
+    }
+}
+
+/// Render TUI shell results view (detailed)
+pub fn render_shell_results(labels: &[String], results: &[Value]) -> anyhow::Result<()> {
+    // For now, delegate to simple view
+    render_simple_shell_results(labels, results)
+}

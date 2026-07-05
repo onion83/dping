@@ -4,6 +4,177 @@
 
 ---
 
+## 2026-07-06
+
+### feat(shell): 添加跨平台支持架构
+
+**变更内容**：
+
+1. **模块重构** (`crates/dping-server/src/shell/`):
+   - 将 shell 模块拆分为平台特定的实现
+   - `mod.rs`: 条件编译入口，根据平台选择实现
+   - `unix.rs`: Unix 特定实现（libc 进程组管理、用户切换）
+   - `windows.rs`: Windows 特定实现（cmd.exe、进程管理）
+
+2. **跨平台架构**:
+   - Unix: 使用 `libc` 进行进程组管理（`setsid`、`kill(-pgid)`）和用户切换（`setuid`/`setgid`）
+   - Windows: 使用 `cmd.exe /c` 执行命令，进程管理使用 Tokio
+   - 统一的 `ShellManager` 接口，平台特定实现透明
+
+3. **依赖管理** (`crates/dping-server/Cargo.toml`):
+   - Unix: `libc` 依赖
+   - Windows: 预留 `windows` crate 支持
+
+### fix(shell): 修复结果视图显示 "localhost" 而不是正确标签的 bug
+
+**变更内容**：
+
+1. **客户端修复** (`crates/dping-cli/src/tui.rs`):
+   - 在多服务器渲染分支中，使用客户端的 `label` 参数（包含正确的服务器名称如 "梧州-移动"）代替服务器返回的 `endpoint`
+
+2. **服务器端修复** (`crates/dping-server/src/shell/mod.rs`):
+   - `execute_command` 函数添加 `hostname` 参数
+   - 使用传入的 `hostname` 设置 `ShellItem.endpoint`，而不是硬编码的 "localhost"
+
+### fix(shell): 修复 Linux 下 shell 命令挂起问题
+
+**问题**：在 Linux 服务器上执行 shell 命令（如 `id`）时，进程挂起不返回。
+
+**根因**：`std::env::set_var` 在 `fork()` 后的多线程程序（tokio runtime）中会导致死锁。
+- tokio 是多线程运行时，`pre_exec` 内部使用 `fork()`
+- `fork()` 只复制调用线程，其他线程持有的 Rust 环境锁不会被释放
+- `std::env::set_var` 尝试获取该锁 → 永久死锁
+- macOS 不受影响是因为底层进程创建机制不同
+
+**修复** (`crates/dping-server/src/shell/unix.rs`):
+1. 使用 `libc::setenv` 替代 `std::env::set_var`（glibc 的锁在 fork 后会正确重置）
+2. stdin 重定向到 `/dev/null`（防止子进程继承输入管道导致等待）
+3. `setsid()` 移到用户切换之前（仍以 root 身份创建新会话）
+
+### feat(shell): 改进 shell 输出格式
+
+**变更内容** (`crates/dping-cli/src/tui.rs`):
+
+1. **黄色 `^` 对齐标记**：每个服务器 label 前加黄色 `^` 符号，便于视觉对齐
+2. **执行时间灰色显示**：`[23ms]` 使用灰色，减少视觉干扰
+3. **成功/错误区分**：成功时不显示图标，错误时显示红色 label 和 ❌
+4. **输出格式优化**：stdout 前后加空行，缩进显示，提升可读性
+5. **代码重构**：抽取 `render_shell_item()` 函数，消除单/多服务器的重复代码
+
+### feat(shell): 添加用户切换功能，支持以指定用户身份运行命令
+
+**变更内容**：
+
+1. **配置系统** (`src/config.rs`):
+   - `ShellServerConfig` 添加 `user: Option<String>` 字段
+   - 支持配置 shell 命令的执行用户（默认继承 dping-server 进程身份）
+
+2. **用户切换** (`crates/dping-server/src/shell/mod.rs`):
+   - 在 `pre_exec` 中使用 `libc::getpwnam` 获取用户信息
+   - 使用 `libc::setgid` 和 `libc::setuid` 切换用户身份
+   - 需要 dping-server 以 root 身份运行才能切换用户
+
+3. **示例配置** (`examples/server.yaml`):
+   - 添加 `user` 配置示例
+
+### refactor(shell): 移除 sudo 依赖，添加进程组隔离和子进程清理
+
+**变更内容**：
+
+1. **移除 sudo 依赖**：
+   - 删除 `build_command()` 和 `get_current_user()` 函数
+   - 命令直接以 `sh -c` 执行，继承 dping-server 进程身份
+   - 移除 `ShellServerConfig.user` 字段，不再需要用户切换
+
+2. **进程组隔离**（参照 iperf3 模式）：
+   - 每个 shell 命令通过 `pre_exec(|| { setsid(); Ok(()) })` 创建独立进程组
+   - 子进程的 PID 即其 PGID，可通过 `kill(-pgid, SIGTERM)` 杀死整个进程树
+
+3. **执行超时**：
+   - `ShellServerConfig` 新增 `timeout` 字段（默认 30 秒）
+   - 超时后自动 SIGTERM → SIGKILL 杀死进程组
+
+4. **子进程清理（Drop 机制）**：
+   - 新增 `ShellManager` 结构体，全局追踪活跃的 shell 进程组
+   - `Drop` 实现：发送 SIGTERM → 等待 500ms → SIGKILL 回收残留进程
+   - 通过 `tokio::spawn(async { let _ = manager; pending().await })` 保活到 runtime 关闭
+   - 服务器收到 SIGINT/SIGTERM 正常退出时，ShellManager 自动清理所有子进程
+
+**修改文件**：
+- `crates/dping-server/src/shell/mod.rs`：重写为 ShellManager 架构
+- `crates/dping-server/src/main.rs`：集成 ShellManager 到 AppState
+- `src/config.rs`：ShellServerConfig 移除 user，添加 timeout
+- `examples/server.yaml`：更新示例配置
+
+---
+
+### feat(shell): 远程 Shell 命令批量执行功能
+
+**变更内容**：
+
+1. **配置系统扩展**：
+   - 新增 `ShellServerConfig` 结构体：`enable` (bool, 默认 false)、`user` (String, 默认 "root")
+   - `ServerConfig` 添加 `shell` 字段
+   - 服务器端可通过配置文件控制是否启用 shell 功能
+
+2. **协议定义扩展**：
+   - 新增 `ShellItem` 结构体：`endpoint`、`command`、`stdout`、`stderr`、`exit_code`、`duration_ms`
+   - 新增 `ShellContent` 结构体：`command`、`items`、`total`、`success_count`、`fail_count`
+   - `ProbeContent` enum 添加 `Shell(ShellContent)` 变体
+
+3. **服务器端实现**：
+   - 新建 `crates/dping-server/src/shell/mod.rs` 模块
+   - `execute_command()` 函数执行 shell 命令，支持 `sudo -u <user>` 切换用户
+   - 注册 `/shell` 路由，支持 GET 和 POST（加密）请求
+   - 安全检查：未启用时返回 403 Forbidden
+
+4. **CLI 子命令**：
+   - 新增 `Shell(ShellArgs)` 子命令
+   - 参数：`command` (位置参数)、`--endpoint`、`--tags`、`--enc`、`--view`、`--debug`
+   - 支持向多个服务器批量发送命令并收集结果
+
+5. **结果渲染**：
+   - `render_simple_shell_results()`：简单视图，显示每个服务器的执行结果
+   - `render_shell_results()`：TUI 视图（当前委托给简单视图）
+
+**使用示例**：
+```bash
+# 执行单个命令
+dping-cli shell "uname -a"
+
+# 指定服务器端点
+dping-cli shell "df -h" --endpoint 192.168.1.1:6666,192.168.1.2:6666
+
+# 使用加密
+dping-cli shell "uptime" --enc dping-secret-key-2026
+
+# JSON 输出
+dping-cli shell "free -m" --view json
+```
+
+**服务器端配置** (`server.yaml`)：
+```yaml
+dping-server:
+  shell:
+    enable: true      # 默认 false，需显式启用
+    user: root        # 执行命令的用户，默认 root
+```
+
+**修改文件**：
+- `src/config.rs`：新增 `ShellServerConfig`
+- `src/proto.rs`：新增 `ShellItem`、`ShellContent`，`ProbeContent` 添加 `Shell` 变体
+- `crates/dping-server/src/shell/mod.rs`：新建，shell 命令执行逻辑
+- `crates/dping-server/src/main.rs`：注册 `/shell` 路由，添加处理函数
+- `crates/dping-cli/src/main.rs`：新增 `Shell` 子命令
+- `crates/dping-cli/src/tui.rs`：添加 shell 结果渲染函数
+- `examples/server.yaml`：已有 shell 配置示例
+
+**验证结果**：
+- 编译成功，无警告
+- 服务器端和 CLI 端均通过编译检查
+
+---
+
 ## 2026-07-04
 
 ### feat(iperf3): 内置 iperf3 服务器功能

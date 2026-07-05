@@ -7,6 +7,17 @@
 
 ## 更新日志
 
+### 2026-07-06
+- **远程 Shell 命令批量执行功能**：
+  - 新增 `/shell` API 端点，支持 GET 和 POST（加密）请求
+  - 配置系统：`ShellServerConfig` 包含 `enable` (默认 false)、`timeout` (默认 30s) 和 `user` (可选)
+  - 安全机制：未启用时返回 403 Forbidden
+  - 进程管理：`ShellManager` + `setsid()` 进程组隔离，服务器退出自动清理子进程
+  - 用户切换：支持配置 `user` 字段指定执行用户（需要 dping-server 以 root 运行）
+  - CLI 子命令：`dping-cli shell "命令"` 支持批量执行到多个服务器
+  - 结果渲染：简单视图显示每个服务器的标签、stdout/stderr/exit_code
+  - 使用场景：批量服务器管理、状态检查、配置部署
+
 ### 2026-07-04
 - **内置 iperf3 服务器功能**：
   - 使用 `include_bytes!` 打包平台特定 iperf3 二进制文件（linux-amd64/arm64、macos-arm64）

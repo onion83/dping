@@ -24,6 +24,8 @@ enum Commands {
     Speedtest(SpeedtestArgs),
     /// Run media unlock detection
     Unlock(UnlockArgs),
+    /// Execute shell command on remote servers
+    Shell(ShellArgs),
 }
 
 #[derive(Parser, Debug)]
@@ -237,6 +239,32 @@ struct UnlockArgs {
     /// List all supported platforms grouped by catalog and region
     #[arg(long)]
     list_platform: bool,
+}
+
+#[derive(Parser, Debug)]
+struct ShellArgs {
+    /// Command to execute on remote servers
+    command: String,
+
+    /// Probe server endpoint(s) (comma separated)
+    #[arg(long, value_delimiter = ',')]
+    endpoint: Vec<String>,
+
+    /// Filter endpoints by tags (comma-separated, AND logic)
+    #[arg(long, value_delimiter = ',')]
+    tags: Option<Vec<String>>,
+
+    /// Encryption key for secure communication (optional)
+    #[arg(long)]
+    enc: Option<String>,
+
+    /// View mode: simple (default), tui, or json
+    #[arg(long)]
+    view: Option<String>,
+
+    /// Enable debug output (print request/response details)
+    #[arg(long)]
+    debug: bool,
 }
 
 /// Built-in httpload preset URLs (used as base, merged with config file presets)
@@ -722,6 +750,58 @@ async fn main() -> anyhow::Result<()> {
                 "json" => tui::render_json_results(&labels, &endpoints, &results)?,
                 "tui" => tui::render_unlock_results(&labels, &results)?,
                 _ => tui::render_simple_unlock_results(&labels, &results)?,
+            }
+        }
+        Commands::Shell(args) => {
+            // Resolve endpoints: CLI > config > default
+            let raw_endpoints = if !args.endpoint.is_empty() {
+                args.endpoint.clone()
+            } else if let Some(cfg) = client_config.as_ref().map(|c| &c.probe) {
+                if !cfg.endpoint.is_empty() {
+                    cfg.endpoint.clone()
+                } else {
+                    vec!["127.0.0.1:6666".to_string()]
+                }
+            } else {
+                vec!["127.0.0.1:6666".to_string()]
+            };
+
+            // Parse endpoints and filter by tags
+            let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
+            let tags_filter: Vec<String> = args.tags.clone().unwrap_or_default();
+            let filtered = dping::filter_by_tags(&parsed, &tags_filter);
+
+            let endpoints: Vec<String> = filtered.iter().map(|ep| ep.addr.clone()).collect();
+            let labels: Vec<String> = filtered.iter().map(|ep| ep.label.clone()).collect();
+
+            // Get encryption key: CLI > config
+            let enc_key = args.enc.clone()
+                .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+
+            // Determine request method: if encryption is enabled, force POST
+            let use_encryption = enc_key.is_some();
+            let request_method = if use_encryption { "POST" } else { "GET" };
+
+            // Resolve view mode: CLI > config > default
+            let view = args.view.clone().unwrap_or_else(|| "simple".into());
+
+            // Build query string
+            let command_encoded: String = url::form_urlencoded::byte_serialize(args.command.as_bytes()).collect();
+            let query_string = format!("command={}", command_encoded);
+
+            let results = client::probe_parallel(
+                &endpoints,
+                &query_string,
+                enc_key.as_deref(),
+                request_method,
+                args.debug,
+            ).await?;
+
+            // Render results
+            match view.as_str() {
+                "json" => tui::render_json_results(&labels, &endpoints, &results)?,
+                "tui" => tui::render_shell_results(&labels, &results)?,
+                _ => tui::render_simple_shell_results(&labels, &results)?,
             }
         }
     }

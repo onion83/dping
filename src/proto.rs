@@ -102,6 +102,38 @@ pub struct UnlockItem {
     pub info: String,
 }
 
+/// Single shell command execution result per server
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellItem {
+    /// Server endpoint (e.g., "192.168.1.1:6666")
+    pub endpoint: String,
+    /// The command that was executed
+    pub command: String,
+    /// Standard output
+    pub stdout: String,
+    /// Standard error
+    pub stderr: String,
+    /// Process exit code (-1 if failed to execute)
+    pub exit_code: i32,
+    /// Execution duration in milliseconds
+    pub duration_ms: u64,
+}
+
+/// Content for shell command execution results
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellContent {
+    /// The command that was executed
+    pub command: String,
+    /// Per-server execution results
+    pub items: Vec<ShellItem>,
+    /// Total number of servers
+    pub total: u32,
+    /// Number of servers with exit_code == 0
+    pub success_count: u32,
+    /// Number of servers with exit_code != 0
+    pub fail_count: u32,
+}
+
 /// Content for media unlock detection results
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnlockContent {
@@ -130,6 +162,7 @@ pub enum ProbeContent {
     Sslinfo(SslinfoContent),
     Httpload(HttploadContent),
     Unlock(UnlockContent),
+    Shell(ShellContent),
 }
 
 /// Server information

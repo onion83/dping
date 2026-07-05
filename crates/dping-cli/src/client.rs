@@ -153,10 +153,15 @@ pub async fn probe_sequential(endpoints: &[String], query: &str, enc_key: Option
     Ok(results)
 }
 
-/// Determine API path from query string (unlock uses /unlock, others use /probe)
+/// Determine API path from query string
+/// - unlock: /unlock
+/// - shell: /shell (has command= parameter without type=)
+/// - others: /probe
 fn api_path_from_query(query: &str) -> &str {
     if query.contains("type=unlock") {
         "/unlock"
+    } else if query.contains("command=") && !query.contains("type=") {
+        "/shell"
     } else {
         "/probe"
     }

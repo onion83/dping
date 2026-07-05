@@ -1,8 +1,8 @@
 # dping API 文档
 
-> 最后更新：2026-07-04
+> 最后更新：2026-07-06
 > 版本：2.0.0（API 重构版）
-> CLI 版本：dping-cli 2026.7.4（probe 子命令）
+> CLI 版本：dping-cli 2026.7.6（probe 子命令 + shell 子命令）
 
 ## 目录
 
@@ -231,6 +231,68 @@ GET /unlock?platforms=<platforms>&coroutine=<n>&timeout=<n>
 ```
 
 **状态值**：`ok`（解锁）、`no`（不支持）、`banned`（被封）、`restricted`（受限）、`error`（错误）
+
+---
+
+#### Shell 命令执行
+
+```
+GET /shell?command=<command>
+POST /shell (JSON body: {"command": "<command>"})
+```
+
+**请求参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `command` | `String` | 是 | - | 要执行的 shell 命令 |
+
+**响应示例**：
+
+```json
+{
+    "status": 200,
+    "message": "ok",
+    "server": { ... },
+    "client": { ... },
+    "data": {
+        "type": "shell",
+        "content": {
+            "command": "uname -a",
+            "items": [
+                {
+                    "endpoint": "localhost",
+                    "command": "uname -a",
+                    "stdout": "Linux server 5.15.0-91-generic #101-Ubuntu SMP ...\n",
+                    "stderr": "",
+                    "exit_code": 0,
+                    "duration_ms": 12
+                }
+            ],
+            "total": 1,
+            "success_count": 1,
+            "fail_count": 0
+        }
+    }
+}
+```
+
+**安全说明**：
+- 默认禁用，需在 `server.yaml` 中显式启用 `shell.enable: true`
+- 命令以 dping-server 进程身份执行（无 sudo 依赖）
+- 支持配置 `user` 字段指定执行用户（需要 dping-server 以 root 运行）
+- 每个命令在独立进程组（setsid）中运行，服务器退出时自动清理
+- 支持执行超时（默认 30 秒）
+- 支持加密通信（POST + X-Enc: chacha20）
+
+**服务器端配置** (`server.yaml`)：
+```yaml
+dping-server:
+  shell:
+    enable: true      # 默认 false，需显式启用
+    timeout: 30       # 命令超时（秒），默认 30
+    user: "nobody"    # 可选：指定执行用户（需 root 权限）
+```
 
 ---
 

@@ -487,3 +487,7 @@ dping-server:
         - SonyLiv
         - Stan
         - Three Now
+  shell:
+    enable: true
+    # timeout: 30  # max command execution time in seconds (default: 30)
+    # user: "nobody"  # run commands as this user (requires dping-server to run as root)

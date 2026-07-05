@@ -50,6 +50,15 @@ A high-performance distributed network probing tool written in Rust.
 - Encrypted communication support
 - JSON output for automation
 
+### Shell Command Execution
+- Execute shell commands on remote servers via API
+- Batch command execution across multiple endpoints
+- Process group isolation (setsid) — server exit auto-kills all children
+- Configurable command timeout (default 30s)
+- User switching support (run commands as specific user)
+- Security: disabled by default, explicit enable required
+- Encrypted communication support
+
 ## Quick Start
 
 ### Build
@@ -98,6 +107,12 @@ cargo build --release
 
 # List all supported platforms
 ./target/release/dping-cli unlock --list-platform
+
+# Shell command execution
+./target/release/dping-cli shell "uname -a" --endpoint 127.0.0.1:6666
+
+# Shell with encryption
+./target/release/dping-cli shell "df -h" --endpoint 127.0.0.1:6666 --enc dping-secret-key-2026
 ```
 
 ## Config Files
@@ -140,6 +155,7 @@ dping/
 │   │   └── src/
 │   │       ├── main.rs
 │   │       ├── probes/ # 7 probe implementations (ping, tcping, httping, httpcheck, dns, mtr, sslinfo)
+│   │       ├── shell/  # Shell command execution
 │   │       ├── speedtest/
 │   │       └── unlock/ # Media unlock detection (Netflix, YouTube, TikTok, etc.)
 │   └── dping-cli/      # Client binary
