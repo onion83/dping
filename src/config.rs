@@ -18,6 +18,8 @@ pub struct ServerConfig {
     pub unlock: UnlockServerConfig,
     #[serde(default, rename = "shell")]
     pub shell: ShellServerConfig,
+    #[serde(default, rename = "remote")]
+    pub remote: RemoteServerConfig,
 }
 
 fn default_server_name() -> String {
@@ -38,34 +40,53 @@ impl Default for ServerConfig {
             speedtest_server: SpeedtestServerConfig::default(),
             unlock: UnlockServerConfig::default(),
             shell: ShellServerConfig::default(),
+            remote: RemoteServerConfig::default(),
         }
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkConfig {
+    /// Default port for probe/unlock/shell/remote (default: [6666])
+    #[serde(default = "default_network_ports")]
+    pub port: Vec<u16>,
     #[serde(default, rename = "bind-ip")]
     pub bind_ip: Vec<String>,
     #[serde(default, rename = "bind-interface")]
     pub bind_interface: Vec<String>,
 }
 
+fn default_network_ports() -> Vec<u16> {
+    vec![6666]
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            port: default_network_ports(),
+            bind_ip: Vec::new(),
+            bind_interface: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeServerConfig {
-    #[serde(default = "default_probe_ports")]
-    pub port: Vec<u16>,
+    /// Enable or disable probe server (default: true)
+    #[serde(default = "default_true")]
+    pub enable: bool,
     #[serde(default)]
     pub encrypt: EncryptConfig,
 }
 
-fn default_probe_ports() -> Vec<u16> {
-    vec![6666]
+fn default_true() -> bool {
+    true
 }
 
 impl Default for ProbeServerConfig {
     fn default() -> Self {
         Self {
-            port: default_probe_ports(),
+            enable: true,
             encrypt: EncryptConfig::default(),
         }
     }
@@ -73,6 +94,9 @@ impl Default for ProbeServerConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeedtestServerConfig {
+    /// Enable or disable speedtest server (default: true)
+    #[serde(default = "default_true")]
+    pub enable: bool,
     #[serde(default = "default_speedtest_ports")]
     pub port: Vec<u16>,
     #[serde(default = "default_data_type")]
@@ -94,6 +118,7 @@ fn default_data_type() -> String {
 impl Default for SpeedtestServerConfig {
     fn default() -> Self {
         Self {
+            enable: true,
             port: default_speedtest_ports(),
             data: default_data_type(),
             tweak: SocketTweak::default(),
@@ -105,6 +130,9 @@ impl Default for SpeedtestServerConfig {
 /// Media unlock detection server configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnlockServerConfig {
+    /// Enable or disable unlock detection server (default: true)
+    #[serde(default = "default_true")]
+    pub enable: bool,
     /// Number of concurrent coroutines for unlock tests
     #[serde(default = "default_unlock_coroutine")]
     pub coroutine: u32,
@@ -133,6 +161,7 @@ fn default_unlock_timeout() -> u64 {
 impl Default for UnlockServerConfig {
     fn default() -> Self {
         Self {
+            enable: true,
             coroutine: default_unlock_coroutine(),
             timeout: default_unlock_timeout(),
             platforms: Vec::new(),
@@ -167,17 +196,95 @@ impl Default for ShellServerConfig {
     }
 }
 
+/// Remote file transfer server configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteServerConfig {
+    /// Enable or disable remote file transfer (default: false)
+    #[serde(default)]
+    pub enable: bool,
+    /// Encryption configuration (TODO)
+    #[serde(default)]
+    pub encrypt: EncryptConfig,
+    /// GET (download) configuration
+    #[serde(default)]
+    pub get: RemoteGetConfig,
+    /// PUT (upload) configuration
+    #[serde(default)]
+    pub put: RemotePutConfig,
+}
+
+impl Default for RemoteServerConfig {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            encrypt: EncryptConfig::default(),
+            get: RemoteGetConfig::default(),
+            put: RemotePutConfig::default(),
+        }
+    }
+}
+
+/// Remote GET (download) configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteGetConfig {
+    /// Enable or disable GET (download) (default: true)
+    #[serde(default = "default_true")]
+    pub enable: bool,
+    /// Exclude patterns (rsync-like glob): paths/URLs that are blocked
+    #[serde(default)]
+    pub filter: Vec<String>,
+}
+
+impl Default for RemoteGetConfig {
+    fn default() -> Self {
+        Self {
+            enable: true,
+            filter: Vec::new(),
+        }
+    }
+}
+
+/// Remote PUT (upload) configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemotePutConfig {
+    /// Enable or disable PUT (upload) (default: true)
+    #[serde(default = "default_true")]
+    pub enable: bool,
+    /// Overwrite existing files (default: false, auto-rename with timestamp)
+    #[serde(default)]
+    pub overwrite: bool,
+    /// Exclude patterns (rsync-like glob): destination paths that are blocked
+    #[serde(default)]
+    pub filter: Vec<String>,
+}
+
+impl Default for RemotePutConfig {
+    fn default() -> Self {
+        Self {
+            enable: true,
+            overwrite: false,
+            filter: Vec::new(),
+        }
+    }
+}
+
 /// iperf3 server configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Iperf3Config {
-    /// List of ports for iperf3 servers. Empty or 0 means disabled.
+    /// Enable or disable iperf3 server (default: false)
+    #[serde(default)]
+    pub enable: bool,
+    /// List of ports for iperf3 servers.
     #[serde(default)]
     pub port: Vec<u16>,
 }
 
 impl Default for Iperf3Config {
     fn default() -> Self {
-        Self { port: Vec::new() }
+        Self {
+            enable: false,
+            port: Vec::new(),
+        }
     }
 }
 
@@ -311,6 +418,8 @@ pub struct ClientConfig {
     pub speedtest: SpeedtestClientConfig,
     #[serde(default, rename = "unlock")]
     pub unlock: UnlockClientConfig,
+    #[serde(default)]
+    pub remote: RemoteClientConfig,
 }
 
 /// Client-side encryption configuration
@@ -521,6 +630,102 @@ impl Default for UnlockClientConfig {
             regeions: Vec::new(),
             enc: None,
             view: None,
+        }
+    }
+}
+
+/// Client-side remote file transfer configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteClientConfig {
+    /// GET (download) configuration
+    #[serde(default)]
+    pub get: RemoteGetClientConfig,
+    /// PUT (upload) configuration
+    #[serde(default)]
+    pub put: RemotePutClientConfig,
+}
+
+impl Default for RemoteClientConfig {
+    fn default() -> Self {
+        Self {
+            get: RemoteGetClientConfig::default(),
+            put: RemotePutClientConfig::default(),
+        }
+    }
+}
+
+/// Client-side remote GET (download) configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteGetClientConfig {
+    /// Endpoint list for download (supports addr|tags|label format)
+    #[serde(default)]
+    pub endpoint: Vec<String>,
+    /// Filter endpoints by tags (only effective for endpoints with tags)
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Endpoint selector: random or order (default: random)
+    #[serde(default = "default_selector")]
+    pub selector: String,
+    /// Remote source path (URL or server-local path)
+    #[serde(rename = "src-path", default)]
+    pub src_path: Option<String>,
+    /// Local destination directory
+    #[serde(rename = "dst-path", default)]
+    pub dst_path: Option<String>,
+}
+
+impl Default for RemoteGetClientConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: Vec::new(),
+            tags: Vec::new(),
+            selector: default_selector(),
+            src_path: None,
+            dst_path: None,
+        }
+    }
+}
+
+/// Client-side remote PUT (upload) configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemotePutClientConfig {
+    /// Endpoint list for upload (supports addr|tags|label format)
+    #[serde(default)]
+    pub endpoint: Vec<String>,
+    /// Filter endpoints by tags (only effective for endpoints with tags)
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Endpoint selector: random or order (default: random)
+    #[serde(default = "default_selector")]
+    pub selector: String,
+    /// Upload sequence: parallel (default) or order
+    #[serde(default = "default_put_sequence")]
+    pub sequence: String,
+    /// Local source file path
+    #[serde(rename = "src-path", default)]
+    pub src_path: Option<String>,
+    /// Remote destination path
+    #[serde(rename = "dst-path", default)]
+    pub dst_path: Option<String>,
+}
+
+fn default_put_sequence() -> String {
+    "parallel".into()
+}
+
+fn default_selector() -> String {
+    "random".into()
+}
+
+impl Default for RemotePutClientConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: Vec::new(),
+            tags: Vec::new(),
+            selector: default_selector(),
+            sequence: default_put_sequence(),
+            src_path: None,
+            dst_path: None,
         }
     }
 }

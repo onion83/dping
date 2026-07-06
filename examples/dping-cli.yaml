@@ -10,11 +10,11 @@ dping-cli:
       #- "192.168.66.205|office,sz,ctc,ipv4|深圳-电信 2"
       - "192.168.66.201|office,sz,ctc,ipv4|深圳-电信 1"
       - "192.168.66.202|office,sz,ctc,ipv4|深圳-电信 2"
-      - "122.8.150.177|idc,th,ctc,ipv4|泰国-华为云 1"
-      - "159.138.238.20|idc,th,ctc,ipv4|泰国-华为云 2"
+      - "122.8.150.177|idc,th,free,ctc,ipv4|泰国-华为云 1"
+      - "159.138.238.20|idc,th,free,ctc,ipv4|泰国-华为云 2"
       #- "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
-      - "sg6.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡6-bytevirt"
-      - "jp3.ning.zone|idc,jp,ctc,ipv4,ipv6|日本3-bytevirt"
+      - "sg6.ning.zone|idc,sg,ctc,free,ipv4,ipv6|新加坡6-bytevirt"
+      - "jp3.ning.zone|idc,jp,ctc,free,ipv4,ipv6|日本3-bytevirt"
       - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
     #target: https://www.douyin.com
     type: ping
@@ -25,7 +25,7 @@ dping-cli:
     view: simple
     encrypt:
       key: dping-secret-key-2026
-      require-enc: yes
+      require-enc: follow
 
     # http 测速
     httpload-preset:
@@ -62,16 +62,15 @@ dping-cli:
     coroutine: 30
     timeout: 3
     # 指定平台（大小写不敏感，空格是名字的一部分）
+    # 见 @docs/unlock-check-platforms.md 定义
     platforms:
     - Netflix
     - YouTube
     - TikTok
     - Disney+
-    - Hulu
-    - Amazon Prime Video
     - V2EX
     # 平台分组（分类或分区名），与 platforms merge 去重
-    platforms-groups: [ ai, global ]
+    platforms-groups: [ ai ]
   # 待检查，地域列表
   #regeions: [ CN, JP, US ]
   # 端到端测试
@@ -100,3 +99,31 @@ dping-cli:
       # 公网建议 1400 (MTU-safe)，>1472 会触发 IP 分片放大丢包率
       # 代码默认值已是 1400，此行可省略
       #udp-packet-size: 1400
+      # 远程文件传输
+  remote:
+    get:
+      endpoint: *endpoint
+      #endpoint:
+      #- "127.0.0.1"
+      #- "sg6.ning.zone"
+      # Endpoint selector: random (default) or order
+      selector: random
+      # Filter endpoints by tags (AND logic)
+      tags: [ idc, free ]
+      # 默认下载源（CLI 参数优先）
+      #src-path: https://example.com/file.bin
+      # 默认下载目录（CLI 参数优先）
+      #dst-path: /tmp
+    put:
+      endpoint: *endpoint
+      #- jp3.ning.zone
+      #- sg6.ning.zone
+      #selector: random
+      tags: [ home ]
+      sequence: parallel # 多目标并行上传 parallel,order
+      # 默认上传源文件（CLI 参数优先）
+      src-path: /tmp/vultr.com.100MB.bin
+      # 默认目标路径（CLI 参数优先，支持目录或文件路径）
+      # 目录: /tmp → 保留原文件名
+      # 文件: /tmp/123.bin → 最终文件为 /tmp/123.bin
+      dst-path: /tmp

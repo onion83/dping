@@ -79,11 +79,8 @@ impl Iperf3Manager {
     /// Start iperf3 servers on configured ports.
     /// `ipv6_supported`: if false, binds iperf3 to 0.0.0.0 (IPv4-only) instead of [::] (dual-stack).
     pub async fn start_servers(&self, ports: &[u16], ipv6_supported: bool) -> Result<()> {
-        // Filter out port 0
-        let active_ports: Vec<u16> = ports.iter().copied().filter(|p| *p != 0).collect();
-
-        if active_ports.is_empty() {
-            tracing::info!("iperf3 server disabled (all ports are 0 or empty)");
+        if ports.is_empty() {
+            tracing::info!("iperf3 server disabled (no ports configured)");
             return Ok(());
         }
 
@@ -107,7 +104,7 @@ impl Iperf3Manager {
         {
             let binary_path = extract_iperf3_binary()?;
 
-            for port in active_ports {
+            for &port in ports {
                 match self.spawn_and_verify(&binary_path, port, ipv6_supported).await {
                     Ok(child) => {
                         self.processes.lock().unwrap().insert(port, child);

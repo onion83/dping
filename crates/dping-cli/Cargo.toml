@@ -24,3 +24,7 @@ colored.workspace = true
 fastrand.workspace = true
 bytesize.workspace = true
 socket2.workspace = true
+globset.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+indicatif.workspace = true

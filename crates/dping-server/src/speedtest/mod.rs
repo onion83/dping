@@ -19,12 +19,12 @@ fn is_ipv6_supported() -> bool {
 }
 
 /// Start speedtest servers on configured ports (non-blocking spawn)
-/// Port 0 means disabled — skip that port entirely.
+/// Both speedtest and iperf3 use `enable` field to control activation.
 /// `bind_ips`: if empty, tries IPv6 dual-stack [::] first, falls back to 0.0.0.0.
 pub async fn start_speedtest_servers(config: Arc<SpeedtestServerConfig>, bind_ips: Vec<String>) -> anyhow::Result<()> {
     let active_ports: Vec<u16> = config.port.iter().copied().filter(|p| *p != 0).collect();
     if active_ports.is_empty() {
-        tracing::info!("Speedtest server disabled (all ports are 0)");
+        tracing::info!("Speedtest server disabled (no active ports)");
         return Ok(());
     }
 
@@ -62,20 +62,24 @@ pub async fn start_speedtest_servers(config: Arc<SpeedtestServerConfig>, bind_ip
         }
     }
 
-    // Start iperf3 servers if configured
-    let iperf3_ports = config.iperf3.port.clone();
-    if !iperf3_ports.is_empty() {
-        let ipv6_supported = is_ipv6_supported();
-        let manager = iperf3_server::Iperf3Manager::new();
-        if let Err(e) = manager.start_servers(&iperf3_ports, ipv6_supported).await {
-            tracing::error!("Failed to start iperf3 servers: {}", e);
+    // Start iperf3 servers if enabled
+    if config.iperf3.enable {
+        let iperf3_ports = config.iperf3.port.clone();
+        if iperf3_ports.is_empty() {
+            tracing::warn!("iperf3 is enabled but no ports configured");
+        } else {
+            let ipv6_supported = is_ipv6_supported();
+            let manager = iperf3_server::Iperf3Manager::new();
+            if let Err(e) = manager.start_servers(&iperf3_ports, ipv6_supported).await {
+                tracing::error!("Failed to start iperf3 servers: {}", e);
+            }
+            // Keep manager alive in a background task so child processes aren't killed on drop.
+            // The manager's Drop impl sends SIGTERM → SIGKILL to all children.
+            tokio::spawn(async move {
+                let _manager = manager;
+                futures::future::pending::<()>().await;
+            });
         }
-        // Keep manager alive in a background task so child processes aren't killed on drop.
-        // The manager's Drop impl sends SIGTERM → SIGKILL to all children.
-        tokio::spawn(async move {
-            let _manager = manager;
-            futures::future::pending::<()>().await;
-        });
     }
 
     // This function returns immediately; servers run in background

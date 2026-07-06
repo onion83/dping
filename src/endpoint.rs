@@ -133,6 +133,7 @@ pub fn parse_endpoints(endpoints: &[String], default_port: u16) -> Vec<ParsedEnd
 /// - If `tags_filter` is empty, returns all endpoints (no filtering).
 /// - If non-empty, an endpoint must contain ALL specified tags (AND logic).
 /// - Tags are case-insensitive.
+/// - Endpoints without tags are always included (tags filter has no effect on them).
 pub fn filter_by_tags<'a>(
     endpoints: &'a [ParsedEndpoint],
     tags_filter: &[String],
@@ -147,6 +148,10 @@ pub fn filter_by_tags<'a>(
 
     endpoints.iter()
         .filter(|ep| {
+            // If endpoint has no tags, always include it (tags filter doesn't apply)
+            if ep.tags.is_empty() {
+                return true;
+            }
             let ep_tags_lower: Vec<String> = ep.tags.iter()
                 .map(|t| t.to_lowercase())
                 .collect();

@@ -1,4 +1,5 @@
 mod probes;
+mod remote;
 mod shell;
 mod speedtest;
 mod unlock;
@@ -8,7 +9,7 @@ use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Json},
-    routing::get,
+    routing::{get, put},
     Router,
 };
 use clap::Parser;
@@ -31,8 +32,8 @@ struct Cli {
     #[arg(short = 'c', long = "config")]
     config: Option<String>,
 
-    #[arg(long = "probe-port", value_delimiter = ',')]
-    probe_server_port: Option<Vec<u16>>,
+    #[arg(short = 'p', long = "port", value_delimiter = ',')]
+    network_port: Option<Vec<u16>>,
 
     #[arg(long = "speedtest-port", value_delimiter = ',')]
     speedtest_server_port: Option<Vec<u16>>,
@@ -105,8 +106,8 @@ async fn main() -> anyhow::Result<()> {
     };
 
     // CLI overrides
-    if let Some(ports) = cli.probe_server_port {
-        config.probe_server.port = ports;
+    if let Some(ports) = cli.network_port {
+        config.network.port = ports;
     }
     if let Some(ports) = cli.speedtest_server_port {
         config.speedtest_server.port = ports;
@@ -158,6 +159,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/unlock", get(handle_unlock).post(handle_unlock_encrypted))
         .route("/shell", get(handle_shell).post(handle_shell_encrypted))
         .route("/health", get(handle_health))
+        .route("/remote/get", get(remote::handle_remote_get))
+        .route("/remote/put", put(remote::handle_remote_put))
         .fallback(|| async {
             // Reject any unregistered path to avoid info leakage
             (StatusCode::FORBIDDEN, "403 Forbidden")
@@ -165,10 +168,10 @@ async fn main() -> anyhow::Result<()> {
         .with_state(app_state);
 
     // Bind to configured ports and IPs
-    let ports = if config.probe_server.port.is_empty() {
+    let ports = if config.network.port.is_empty() {
         vec![6666u16]
     } else {
-        config.probe_server.port.clone()
+        config.network.port.clone()
     };
 
     // Build bind addresses: if bind_ip is empty, try [::] dual-stack first, fallback to 0.0.0.0
@@ -234,9 +237,9 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("dping-server v{} started", config.version);
     tracing::info!("Probe ports: {:?}", ports);
 
-    // Start speedtest servers (only if at least one port is non-zero)
+    // Start speedtest servers if enabled
     let speedtest_config = Arc::new(config.speedtest_server.clone());
-    let speedtest_enabled = speedtest_config.port.iter().any(|p| *p != 0);
+    let speedtest_enabled = speedtest_config.enable;
 
     // Auto-tune system UDP buffer limits when speedtest is enabled (restore on drop)
     let _tuning_guard = if speedtest_enabled {
@@ -258,12 +261,14 @@ async fn main() -> anyhow::Result<()> {
     });
 
     // Log iperf3 server status
-    let iperf3_ports = &config.speedtest_server.iperf3.port;
-    if iperf3_ports.is_empty() {
-        tracing::warn!("iperf3 server is bundled but not enabled (no ports configured in iperf3.port)");
+    let iperf3_config = &config.speedtest_server.iperf3;
+    if !iperf3_config.enable {
+        tracing::info!("iperf3 server is disabled (enable: false)");
+    } else if iperf3_config.port.is_empty() {
+        tracing::warn!("iperf3 server is enabled but no ports configured");
     } else {
         if speedtest::iperf3_server::is_iperf3_supported() {
-            tracing::info!("iperf3 server configured on ports: {:?}", iperf3_ports);
+            tracing::info!("iperf3 server configured on ports: {:?}", iperf3_config.port);
         } else {
             tracing::warn!("iperf3 server configured but not supported on this platform");
         }
@@ -596,6 +601,7 @@ async fn build_unlock_response(
 
     // Create unlock config
     let unlock_config = dping::config::UnlockServerConfig {
+        enable: true,
         coroutine,
         timeout,
         platforms: platform_names.clone(),

@@ -31,6 +31,8 @@ fastrand.workspace = true
 surge-ping.workspace = true
 x509-parser.workspace = true
 futures.workspace = true
+globset.workspace = true
+tokio-util.workspace = true
 
 # Platform-specific dependencies
 [target.'cfg(unix)'.dependencies]

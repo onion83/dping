@@ -1,5 +1,6 @@
 mod tui;
 mod client;
+mod remote;
 
 use clap::{Parser, Subcommand};
 use dping::params::*;
@@ -26,6 +27,8 @@ enum Commands {
     Unlock(UnlockArgs),
     /// Execute shell command on remote servers
     Shell(ShellArgs),
+    /// Remote file transfer (download/upload)
+    Remote(RemoteArgs),
 }
 
 #[derive(Parser, Debug)]
@@ -267,6 +270,99 @@ struct ShellArgs {
     debug: bool,
 }
 
+#[derive(Parser, Debug)]
+struct RemoteArgs {
+    /// Action: --get or --put (mutually exclusive)
+    #[command(subcommand)]
+    action: RemoteAction,
+}
+
+#[derive(Subcommand, Debug)]
+enum RemoteAction {
+    /// Download a file from the server (supports URL or server-local path)
+    Get {
+        /// Source: URL or server-local path (falls back to config src-path)
+        source: Option<String>,
+        /// Local destination directory (falls back to config dst-path)
+        dest: Option<String>,
+        /// Server endpoint(s) (comma separated, e.g. 127.0.0.1:6666)
+        #[arg(long, value_delimiter = ',')]
+        endpoint: Vec<String>,
+        /// Filter endpoints by tags (comma separated)
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+        /// Endpoint selector: random or order (default: random)
+        #[arg(long)]
+        selector: Option<String>,
+        /// Concurrency for future multi-stream support (default: 1)
+        #[arg(long, default_value = "1")]
+        concurrency: u32,
+        /// Suppress progress bar output
+        #[arg(long)]
+        silent: bool,
+        /// Enable debug output
+        #[arg(long)]
+        debug: bool,
+    },
+    /// Upload a local file to the server
+    Put {
+        /// Local file path to upload (falls back to config src-path)
+        source: Option<String>,
+        /// Destination path on the server: directory or file path (falls back to config dst-path)
+        dest: Option<String>,
+        /// Server endpoint(s) (comma separated, e.g. 127.0.0.1:6666)
+        #[arg(long, value_delimiter = ',')]
+        endpoint: Vec<String>,
+        /// Filter endpoints by tags (comma separated)
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+        /// Endpoint selector: random or order (default: random)
+        #[arg(long)]
+        selector: Option<String>,
+        /// Upload sequence: parallel or order (default: parallel)
+        #[arg(long)]
+        sequence: Option<String>,
+        /// Suppress progress bar output
+        #[arg(long)]
+        silent: bool,
+        /// Enable debug output
+        #[arg(long)]
+        debug: bool,
+    },
+}
+
+/// Resolve endpoints: CLI args > config > default.
+/// Returns (raw_endpoints, tags_filter) tuple.
+fn resolve_endpoints(
+    cli_endpoints: &[String],
+    cfg_endpoint: Option<&[String]>,
+    cli_tags: &[String],
+    cfg_tags: Option<&[String]>,
+    default_port: u16,
+) -> (Vec<String>, Vec<String>) {
+    let raw_endpoints = if !cli_endpoints.is_empty() {
+        cli_endpoints.to_vec()
+    } else if let Some(cfg) = cfg_endpoint {
+        if !cfg.is_empty() {
+            cfg.to_vec()
+        } else {
+            vec![format!("127.0.0.1:{}", default_port)]
+        }
+    } else {
+        vec![format!("127.0.0.1:{}", default_port)]
+    };
+
+    let tags_filter: Vec<String> = if !cli_tags.is_empty() {
+        cli_tags.to_vec()
+    } else if let Some(cfg) = cfg_tags {
+        cfg.to_vec()
+    } else {
+        Vec::new()
+    };
+
+    (raw_endpoints, tags_filter)
+}
+
 /// Built-in httpload preset URLs (used as base, merged with config file presets)
 fn builtin_httpload_presets() -> std::collections::HashMap<String, Vec<String>> {
     let mut m = std::collections::HashMap::new();
@@ -368,27 +464,16 @@ async fn main() -> anyhow::Result<()> {
             let cfg_probe = client_config.as_ref().map(|c| &c.probe);
 
             // Resolve endpoints: CLI > config > default
-            let raw_endpoints = if !args.endpoint.is_empty() {
-                args.endpoint.clone()
-            } else if let Some(cfg) = cfg_probe {
-                if !cfg.endpoint.is_empty() {
-                    cfg.endpoint.clone()
-                } else {
-                    vec!["127.0.0.1:6666".to_string()]
-                }
-            } else {
-                vec!["127.0.0.1:6666".to_string()]
-            };
+            let (raw_endpoints, tags_filter) = resolve_endpoints(
+                &args.endpoint,
+                cfg_probe.map(|c| c.endpoint.as_slice()),
+                args.tags.as_deref().unwrap_or(&[]),
+                cfg_probe.map(|c| c.tags.as_slice()),
+                6666,
+            );
 
             // Parse endpoints using public method (supports addr|tags|label format)
             let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
-
-            // Resolve tags filter: CLI > config > empty
-            let tags_filter: Vec<String> = args.tags.clone()
-                .or_else(|| cfg_probe.map(|c| c.tags.clone()))
-                .unwrap_or_default();
-
-            // Filter endpoints by tags (AND logic)
             let filtered = dping::filter_by_tags(&parsed, &tags_filter);
 
             let (endpoints, labels): (Vec<String>, Vec<String>) = filtered.iter()
@@ -490,23 +575,18 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::Speedtest(args) => {
             let cfg_speedtest = client_config.as_ref().map(|c| &c.speedtest);
-            let raw_endpoints = if !args.endpoint.is_empty() {
-                args.endpoint.clone()
-            } else if let Some(cfg) = cfg_speedtest {
-                if !cfg.endpoint.is_empty() {
-                    cfg.endpoint.clone()
-                } else {
-                    vec!["127.0.0.1:6667".to_string()]
-                }
-            } else {
-                vec!["127.0.0.1:6667".to_string()]
-            };
+
+            // Resolve endpoints: CLI > config > default
+            let (raw_endpoints, tags_filter) = resolve_endpoints(
+                &args.endpoint,
+                cfg_speedtest.map(|c| c.endpoint.as_slice()),
+                args.tags.as_deref().unwrap_or(&[]),
+                cfg_speedtest.map(|c| c.tags.as_slice()),
+                6667,
+            );
 
             // Parse and filter endpoints by tags
             let parsed = dping::parse_endpoints(&raw_endpoints, 6667);
-            let tags_filter: Vec<String> = args.tags.clone()
-                .or_else(|| cfg_speedtest.map(|c| c.tags.clone()))
-                .unwrap_or_default();
             let filtered = dping::filter_by_tags(&parsed, &tags_filter);
 
             let endpoints: Vec<String> = filtered.iter().map(|ep| ep.addr.clone()).collect();
@@ -617,23 +697,16 @@ async fn main() -> anyhow::Result<()> {
             let cfg_unlock = client_config.as_ref().map(|c| &c.unlock);
 
             // Resolve endpoints: CLI > config > default
-            let raw_endpoints = if !args.endpoint.is_empty() {
-                args.endpoint.clone()
-            } else if let Some(cfg) = cfg_unlock {
-                if !cfg.endpoint.is_empty() {
-                    cfg.endpoint.clone()
-                } else {
-                    vec!["127.0.0.1:6666".to_string()]
-                }
-            } else {
-                vec!["127.0.0.1:6666".to_string()]
-            };
+            let (raw_endpoints, tags_filter) = resolve_endpoints(
+                &args.endpoint,
+                cfg_unlock.map(|c| c.endpoint.as_slice()),
+                args.tags.as_deref().unwrap_or(&[]),
+                cfg_unlock.map(|c| c.tags.as_slice()),
+                6666,
+            );
 
             // Parse endpoints and filter by tags
             let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
-            let tags_filter: Vec<String> = args.tags.clone()
-                .or_else(|| cfg_unlock.map(|c| c.tags.clone()))
-                .unwrap_or_default();
             let filtered = dping::filter_by_tags(&parsed, &tags_filter);
 
             let endpoints: Vec<String> = filtered.iter().map(|ep| ep.addr.clone()).collect();
@@ -753,22 +826,18 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Commands::Shell(args) => {
-            // Resolve endpoints: CLI > config > default
-            let raw_endpoints = if !args.endpoint.is_empty() {
-                args.endpoint.clone()
-            } else if let Some(cfg) = client_config.as_ref().map(|c| &c.probe) {
-                if !cfg.endpoint.is_empty() {
-                    cfg.endpoint.clone()
-                } else {
-                    vec!["127.0.0.1:6666".to_string()]
-                }
-            } else {
-                vec!["127.0.0.1:6666".to_string()]
-            };
+            // Resolve endpoints: CLI > config (uses probe endpoints) > default
+            let cfg_probe = client_config.as_ref().map(|c| &c.probe);
+            let (raw_endpoints, tags_filter) = resolve_endpoints(
+                &args.endpoint,
+                cfg_probe.map(|c| c.endpoint.as_slice()),
+                args.tags.as_deref().unwrap_or(&[]),
+                None, // Shell uses probe endpoints but no config tags
+                6666,
+            );
 
             // Parse endpoints and filter by tags
             let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
-            let tags_filter: Vec<String> = args.tags.clone().unwrap_or_default();
             let filtered = dping::filter_by_tags(&parsed, &tags_filter);
 
             let endpoints: Vec<String> = filtered.iter().map(|ep| ep.addr.clone()).collect();
@@ -802,6 +871,142 @@ async fn main() -> anyhow::Result<()> {
                 "json" => tui::render_json_results(&labels, &endpoints, &results)?,
                 "tui" => tui::render_shell_results(&labels, &results)?,
                 _ => tui::render_simple_shell_results(&labels, &results)?,
+            }
+        }
+        Commands::Remote(args) => {
+            let cfg_remote = client_config.as_ref().map(|c| &c.remote);
+            
+            match args.action {
+                RemoteAction::Get {
+                    source,
+                    dest,
+                    endpoint,
+                    tags,
+                    selector,
+                    concurrency: _,
+                    silent,
+                    debug,
+                } => {
+                    // Resolve endpoints: CLI > config > default
+                    let cfg_get = cfg_remote.map(|c| &c.get);
+                    let (raw_endpoints, tags_filter) = resolve_endpoints(
+                        &endpoint,
+                        cfg_get.map(|c| c.endpoint.as_slice()),
+                        &tags,
+                        cfg_get.map(|c| c.tags.as_slice()),
+                        6666,
+                    );
+
+                    // Parse and filter by tags
+                    let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
+                    let filtered = dping::filter_by_tags(&parsed, &tags_filter);
+
+                    if filtered.is_empty() {
+                        anyhow::bail!("No endpoints available after tag filtering");
+                    }
+
+                    // Select endpoint
+                    let sel = selector.clone()
+                        .or_else(|| cfg_get.map(|c| c.selector.clone()))
+                        .unwrap_or_else(|| "random".to_string());
+
+                    let selected = match sel.as_str() {
+                        "order" => &filtered[0],
+                        _ => {
+                            let idx = fastrand::usize(..filtered.len());
+                            &filtered[idx]
+                        }
+                    };
+
+                    // Resolve source: CLI > config > error
+                    let src = source.clone()
+                        .or_else(|| cfg_remote.and_then(|c| c.get.src_path.clone()))
+                        .ok_or_else(|| anyhow::anyhow!("Missing source: provide as argument or set src-path in config"))?;
+
+                    // Resolve dest: CLI > config > error
+                    let dst = dest.clone()
+                        .or_else(|| cfg_remote.and_then(|c| c.get.dst_path.clone()))
+                        .ok_or_else(|| anyhow::anyhow!("Missing destination: provide as argument or set dst-path in config"))?;
+
+                    if debug {
+                        eprintln!("[debug] selected endpoint: {} ({})", selected.addr, selected.label);
+                    }
+                    remote::download(&selected.addr, &src, &dst, silent, debug).await?;
+                }
+                RemoteAction::Put {
+                    source,
+                    dest,
+                    endpoint,
+                    tags,
+                    selector: _,
+                    sequence,
+                    silent,
+                    debug,
+                } => {
+                    // Resolve endpoints: CLI > config > default
+                    let cfg_put = cfg_remote.map(|c| &c.put);
+                    let (raw_endpoints, tags_filter) = resolve_endpoints(
+                        &endpoint,
+                        cfg_put.map(|c| c.endpoint.as_slice()),
+                        &tags,
+                        cfg_put.map(|c| c.tags.as_slice()),
+                        6666,
+                    );
+
+                    // Parse and filter by tags
+                    let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
+                    let filtered = dping::filter_by_tags(&parsed, &tags_filter);
+
+                    if filtered.is_empty() {
+                        anyhow::bail!("No endpoints available after tag filtering");
+                    }
+
+                    // Resolve sequence: CLI > config > default
+                    let seq = sequence.clone()
+                        .or_else(|| cfg_put.map(|c| c.sequence.clone()))
+                        .unwrap_or_else(|| "parallel".to_string());
+
+                    // Resolve paths: CLI > config > error
+                    let src_path = source.clone()
+                        .or_else(|| cfg_put.and_then(|c| c.src_path.clone()))
+                        .ok_or_else(|| anyhow::anyhow!("Missing source: provide as argument or set src-path in config"))?;
+                    let dst_path = dest.clone()
+                        .or_else(|| cfg_put.and_then(|c| c.dst_path.clone()))
+                        .ok_or_else(|| anyhow::anyhow!("Missing destination: provide as argument or set dst-path in config"))?;
+
+                    // Upload based on sequence mode
+                    match seq.as_str() {
+                        "order" => {
+                            // Sequential upload to each endpoint
+                            for ep in &filtered {
+                                if debug {
+                                    eprintln!("[debug] uploading to: {} ({})", ep.addr, ep.label);
+                                }
+                                remote::upload(&ep.addr, &src_path, &dst_path, silent, debug).await?;
+                            }
+                        }
+                        _ => {
+                            // Parallel upload to all endpoints
+                            let mut handles = Vec::new();
+                            for ep in &filtered {
+                                let addr = ep.addr.clone();
+                                let label = ep.label.clone();
+                                let src = src_path.clone();
+                                let dst = dst_path.clone();
+                                handles.push(tokio::spawn(async move {
+                                    if debug {
+                                        eprintln!("[debug] uploading to: {} ({})", addr, label);
+                                    }
+                                    remote::upload(&addr, &src, &dst, silent, debug).await
+                                }));
+                            }
+                            // Wait for all uploads to complete
+                            for handle in handles {
+                                handle.await??;
+                            }
+                        }
+                    }
+                }
             }
         }
     }

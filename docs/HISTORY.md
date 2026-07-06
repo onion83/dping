@@ -4,6 +4,59 @@
 
 ---
 
+## 2026-07-07
+
+### feat(remote): 重构远程文件传输模块
+
+**变更内容**：
+
+1. **模块独立化** (`crates/dping-cli/src/remote.rs`, `crates/dping-server/src/remote.rs`):
+   - 新增客户端 remote 模块：`download()` 和 `upload()` 函数，支持进度条显示
+   - 新增服务端 remote 模块：`handle_remote_get()` 和 `handle_remote_put()` 处理函数
+   - 支持 URL 代理下载（服务端 fetch URL 后 stream 给客户端）
+
+2. **配置系统扩展** (`src/config.rs`):
+   - 服务端：`RemoteServerConfig` 支持 `enable`、`get`/`put` 独立开关
+   - 客户端：`RemoteClientConfig` 支持 `get`/`put` 独立配置（endpoint、tags、selector、src-path、dst-path）
+   - 所有模块统一 `enable: true/false` 字段（serde_yaml 0.9 仅支持 YAML 1.2 布尔值）
+
+3. **dest 双模式支持** (服务端):
+   - 目录模式：`dest=/tmp` + `X-File-Name=file.bin` → `/tmp/file.bin`
+   - 文件路径模式：`dest=/tmp/file.bin` → `/tmp/file.bin`（父目录必须存在）
+   - 两种模式均受 `filter` 和 `overwrite` 约束
+
+4. **CLI 参数可选化** (`crates/dping-cli/src/main.rs`):
+   - `source`/`dest` 从必填改为可选，支持配置文件回退
+   - 优先级：CLI 参数 > 配置文件 src-path/dst-path > 报错
+   - 端点解析逻辑提取为 `resolve_endpoints()` 公共函数，消除 6 处重复
+
+5. **依赖更新** (`Cargo.toml`):
+   - 新增 `globset`（服务端 filter 匹配）
+   - 新增 `tokio-util`、`indicatif`（客户端进度条）
+   - `reqwest` 启用 `stream` feature
+
+**修复**：
+- `safe_filename` 变量作用域问题（if/else 表达式返回元组）
+- `RemotePutClientConfig` 默认 sequence 使用 `default_sequence()` (order) 改为 `default_put_sequence()` (parallel)
+
+---
+
+### docs: 迁移 support-list 到独立文档
+
+**变更内容**：
+
+1. **文档迁移** (`docs/unlock-check-platforms.md`):
+   - 从 `examples/server.yaml` 中删除 `support-list` 部分
+   - 创建独立文档说明平台、平台组、区域组关系
+   - 包含程序用法（CLI 和 API）
+   - 从代码生成完整的平台列表
+
+2. **清理配置** (`examples/server.yaml`):
+   - 删除冗余的 `support-list` 配置，避免维护两份数据
+   - 文档与代码保持同步，以 `unlock_platforms.rs` 为准
+
+---
+
 ## 2026-07-06
 
 ### feat(shell): 添加跨平台支持架构
