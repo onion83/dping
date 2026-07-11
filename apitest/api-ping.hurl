@@ -29,6 +29,9 @@ jsonpath "$.data.content.p99" isFloat
 jsonpath "$.data.content.stddev" isFloat
 jsonpath "$.data.content.jitter" isFloat
 jsonpath "$.data.content.loss" isFloat
+jsonpath "$.data.content.loss" >= 0
+jsonpath "$.data.content.loss" <= 100
+jsonpath "$.data.target_ip" != ""
 
 # Test 2: Ping to external host (8.8.8.8)
 GET http://localhost:6666/probe?type=ping&target=8.8.8.8&count=3&timeout=3000

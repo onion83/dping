@@ -3,6 +3,7 @@ use chacha20poly1305::{
     ChaCha20Poly1305, Nonce,
 };
 use anyhow::{Context, Result};
+use getrandom::getrandom;
 
 /// ChaCha20-Poly1305 AEAD encryption/decryption
 /// 
@@ -32,10 +33,13 @@ impl Crypto {
     /// Output format: [12-byte nonce][ciphertext + 16-byte tag]
     /// The nonce is prepended so the receiver can extract it.
     pub fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>> {
-        // Generate random 12-byte nonce
+        // Generate random 12-byte nonce from a CSPRNG (OS entropy).
+        // Using a cryptographically secure RNG for the nonce is essential:
+        // nonce reuse with a fixed key breaks ChaCha20-Poly1305's confidentiality
+        // and forgery resistance. `fastrand` is NOT sufficient here.
         let mut nonce_bytes = [0u8; 12];
-        let mut rng = fastrand::Rng::new();
-        rng.fill(&mut nonce_bytes);
+        getrandom(&mut nonce_bytes)
+            .map_err(|e| anyhow::anyhow!("Failed to generate nonce: {}", e))?;
         let nonce: Nonce = nonce_bytes.into();
 
         // Encrypt
@@ -112,14 +116,44 @@ pub fn encrypt_bytes(key: &str, plaintext: &[u8]) -> Result<Vec<u8>> {
     crypto.encrypt(&compressed)
 }
 
-/// Decrypt raw bytes and decompress with zstd
+/// Maximum decompressed output size. Guards against decompression bombs:
+/// a tiny zstd frame could expand to a huge plaintext and exhaust memory.
+const MAX_DECOMPRESSED_SIZE: usize = 64 * 1024 * 1024; // 64 MiB
+
+/// Decrypt raw bytes and decompress with zstd, enforcing a hard output cap.
 ///
-/// Pipeline: [12-byte nonce][ciphertext] → decrypt → zstd decompress → plaintext
+/// Pipeline: [12-byte nonce][ciphertext] → decrypt → zstd decompress (bounded) → plaintext
 pub fn decrypt_bytes(key: &str, data: &[u8]) -> Result<Vec<u8>> {
     let crypto = Crypto::new(key);
     let decrypted = crypto.decrypt(data)?;
-    zstd::decode_all(decrypted.as_slice())
-        .map_err(|e| anyhow::anyhow!("Zstd decompression failed: {}", e))
+    bounded_zstd_decompress(&decrypted)
+}
+
+/// Decompress a zstd stream while refusing to produce more than
+/// `MAX_DECOMPRESSED_SIZE` bytes of output (decompression-bomb protection).
+fn bounded_zstd_decompress(data: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Read;
+
+    let mut decoder = zstd::stream::read::Decoder::new(data)
+        .map_err(|e| anyhow::anyhow!("Zstd decompression failed: {}", e))?;
+    let mut out = Vec::with_capacity(data.len().min(MAX_DECOMPRESSED_SIZE));
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = decoder
+            .read(&mut buf)
+            .map_err(|e| anyhow::anyhow!("Zstd decompression failed: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        if out.len() + n > MAX_DECOMPRESSED_SIZE {
+            return Err(anyhow::anyhow!(
+                "Decompressed output exceeds size limit ({} bytes); possible decompression bomb",
+                MAX_DECOMPRESSED_SIZE
+            ));
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    Ok(out)
 }
 
 /// Compress with zstd, encrypt, and return base64-encoded string (legacy, for backward compat)
@@ -185,6 +219,22 @@ mod tests {
         
         // Invalid nonce/ciphertext
         assert!(crypto.decrypt(&[0u8; 28]).is_err());
+    }
+
+    #[test]
+    fn test_nonce_is_unique_per_encryption() {
+        // Same plaintext must yield different ciphertexts across encryptions,
+        // proving the nonce is freshly (and securely) randomized each time.
+        let crypto = Crypto::new("nonce-uniqueness-key");
+        let plaintext = b"repeated message";
+
+        let a = crypto.encrypt(plaintext).unwrap();
+        let b = crypto.encrypt(plaintext).unwrap();
+
+        assert_ne!(a, b, "two encryptions of the same plaintext produced identical output");
+        // Both still decrypt to the original plaintext.
+        assert_eq!(crypto.decrypt(&a).unwrap(), plaintext);
+        assert_eq!(crypto.decrypt(&b).unwrap(), plaintext);
     }
 
     #[test]

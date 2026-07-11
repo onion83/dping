@@ -806,6 +806,7 @@ dependencies = [
  "bytesize",
  "chacha20poly1305",
  "fastrand",
+ "getrandom 0.2.17",
  "globset",
  "num_cpus",
  "serde",

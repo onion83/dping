@@ -17,6 +17,9 @@ jsonpath "$.data.content.avg" isFloat
 jsonpath "$.data.content.min" isFloat
 jsonpath "$.data.content.max" isFloat
 jsonpath "$.data.content.loss" isFloat
+jsonpath "$.data.content.loss" >= 0
+jsonpath "$.data.content.loss" <= 100
+jsonpath "$.data.target_ip" != ""
 
 # Test 2: TCP ping to google.com:443 (HTTPS)
 GET http://localhost:6666/probe?type=tcping&target=www.baidu.com&port=443&count=30&timeout=3000

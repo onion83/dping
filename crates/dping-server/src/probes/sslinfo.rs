@@ -1,6 +1,7 @@
 use super::{ProbeParams, ProbeResult};
 use dping::proto::{ProbeContent, SslinfoContent};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use x509_parser::extensions::GeneralName;
@@ -32,7 +33,7 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         let mut result = None;
         for ip in &ips {
             tracing::debug!("sslinfo: trying {}:{}", ip, port);
-            match get_ssl_cert_info(ip, domain, port).await {
+            match get_ssl_cert_info(ip, domain, port, params.timeout_ms).await {
                 Ok(info) => {
                     result = Some(info);
                     break;
@@ -81,7 +82,7 @@ struct SslCertInfo {
     valid_days: i64,
 }
 
-async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16) -> anyhow::Result<SslCertInfo> {
+async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16, timeout_ms: u64) -> anyhow::Result<SslCertInfo> {
     let addr = dping::endpoint::format_socket_addr(ip, port);
 
     // Build root cert store
@@ -104,8 +105,14 @@ async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16) -> anyhow::Result<
 
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
 
-    // TCP connect
-    let tcp = TcpStream::connect(&addr).await?;
+    // TCP connect (bounded by timeout_ms to avoid an indefinite hang)
+    let tcp = tokio::time::timeout(
+        Duration::from_millis(timeout_ms),
+        TcpStream::connect(&addr),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("SSL connection to {}:{} timed out", ip, port))?
+    .map_err(|e| anyhow::anyhow!("SSL connect to {}:{} failed: {}", ip, port, e))?;
     tcp.set_nodelay(true)?;
 
     // TLS connect (full handshake completes here)

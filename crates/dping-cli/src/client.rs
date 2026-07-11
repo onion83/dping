@@ -237,15 +237,16 @@ async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str
 
     // Get body as text (unencrypted) or raw bytes (encrypted)
     let decrypted_body = if resp_encrypted {
-        if let Some(key) = enc_key {
-            let body_bytes = resp.bytes().await?;
-            match crypto::decrypt_bytes(key, &body_bytes) {
-                Ok(decrypted) => String::from_utf8(decrypted).unwrap_or_default(),
-                Err(_) => String::new(),
-            }
-        } else {
-            String::new()
-        }
+        // Propagate decrypt/encoding errors instead of silently swallowing them,
+        // so the caller sees the real failure reason rather than a misleading
+        // "JSON parse error" produced from an empty string.
+        let key = enc_key
+            .ok_or_else(|| anyhow::anyhow!("Response is encrypted but no encryption key is configured"))?;
+        let body_bytes = resp.bytes().await?;
+        let decrypted = crypto::decrypt_bytes(key, &body_bytes)
+            .map_err(|e| anyhow::anyhow!("Failed to decrypt server response: {}", e))?;
+        String::from_utf8(decrypted)
+            .map_err(|e| anyhow::anyhow!("Server response was not valid UTF-8 after decryption: {}", e))?
     } else {
         resp.text().await?
     };

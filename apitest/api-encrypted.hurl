@@ -10,6 +10,9 @@ HTTP 200
 jsonpath "$.status" == 200
 jsonpath "$.message" == "ok"
 jsonpath "$.data.type" == "ping"
+jsonpath "$.data.content.avg" isFloat
+jsonpath "$.data.content.loss" >= 0
+jsonpath "$.data.content.loss" <= 100
 
 # ============================================
 # Test 2: Unencrypted POST request (JSON body)
@@ -26,10 +29,19 @@ HTTP 200
 jsonpath "$.status" == 200
 jsonpath "$.message" == "ok"
 jsonpath "$.data.type" == "ping"
+jsonpath "$.data.content.avg" isFloat
 
 # ============================================
-# Test 3: Encrypted POST request (ChaCha20)
-# Note: This test requires server config with encryption enabled
+# Test 3: Encrypted POST request (ChaCha20) — DISABLED by default
+# ------------------------------------------------------------
+# A real encrypted round-trip needs BOTH:
+#   1. a server started with `encrypt.require_enc` + a configured key
+#      (see examples/server.yaml), and
+#   2. a request body pre-encrypted with the same key (ChaCha20-Poly1305
+#      over zstd-compressed JSON), sent with header `X-Enc: chacha20`.
+# run-tests.sh boots an UNENCRYPTED server, so this test is commented out.
+# To enable: start an encrypted server on another port, then encrypt a
+# JSON body with the matching key and paste the base64/raw payload below.
 # ============================================
 # POST http://localhost:6666/probe
 # Content-Type: application/json

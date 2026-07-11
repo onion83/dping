@@ -1,6 +1,8 @@
 use super::{ProbeParams, ProbeResult};
 use dping::proto::{DnsContent, ProbeContent};
 use hickory_resolver::config::{NameServerConfig, ResolverConfig};
+use std::time::Duration;
+use tokio::time::timeout;
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::rdata::*;
 use hickory_resolver::proto::rr::{RData, RecordType};
@@ -33,7 +35,14 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let qtype_str = params.qtype.to_uppercase();
     let qtype = parse_record_type(&qtype_str);
 
-    let lookup = resolver.lookup(domain, qtype).await?;
+    // Bound the lookup by timeout_ms so an unreachable/slow DNS server cannot hang the probe.
+    let lookup = timeout(
+        Duration::from_millis(params.timeout_ms),
+        resolver.lookup(domain, qtype),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("DNS lookup for '{}' timed out", domain))?
+    .map_err(|e| anyhow::anyhow!("DNS lookup failed: {}", e))?;
 
     // Collect CNAME records and final answer records separately
     let mut cnames: Vec<String> = Vec::new();

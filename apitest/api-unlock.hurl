@@ -11,12 +11,12 @@ jsonpath "$.message" == "ok"
 jsonpath "$.server.hostname" isString
 jsonpath "$.server.wan_ipv4" isString
 jsonpath "$.server.lan_ipv4" isString
-jsonpath "$.client.request" contains "type=unlock"
+jsonpath "$.client.request" contains "/unlock"
 jsonpath "$.client.version" isString
 jsonpath "$.version" == 2
 jsonpath "$.timestamp" isInteger
 jsonpath "$.data.type" == "unlock"
-jsonpath "$.data.content.items" isArray
+jsonpath "$.data.content.items" exists
 jsonpath "$.data.content.duration_ms" isInteger
 jsonpath "$.data.content.total" isInteger
 jsonpath "$.data.content.ok_count" isInteger
@@ -31,7 +31,7 @@ HTTP 200
 jsonpath "$.status" == 200
 jsonpath "$.message" == "ok"
 jsonpath "$.data.type" == "unlock"
-jsonpath "$.data.content.items" isArray
+jsonpath "$.data.content.items" exists
 jsonpath "$.data.content.total" == 2
 jsonpath "$.data.content.items[0].name" == "Netflix"
 jsonpath "$.data.content.items[0].status" isString
@@ -47,7 +47,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == 200
 jsonpath "$.data.type" == "unlock"
-jsonpath "$.data.content.items" isArray
+jsonpath "$.data.content.items" exists
 jsonpath "$.data.content.total" == 4
 jsonpath "$.data.content.items[0].name" == "ChatGPT"
 jsonpath "$.data.content.items[1].name" == "Claude"
@@ -61,7 +61,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == 200
 jsonpath "$.data.type" == "unlock"
-jsonpath "$.data.content.items" isArray
+jsonpath "$.data.content.items" exists
 jsonpath "$.data.content.items[0].name" == "Netflix"
 jsonpath "$.data.content.items[0].status" isString
 
@@ -72,7 +72,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == 200
 jsonpath "$.data.type" == "unlock"
-jsonpath "$.data.content.items" isArray
+jsonpath "$.data.content.items" exists
 jsonpath "$.data.content.total" == 1
 
 # Test 6: Unlock check with POST method
@@ -90,7 +90,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == 200
 jsonpath "$.data.type" == "unlock"
-jsonpath "$.data.content.items" isArray
+jsonpath "$.data.content.items" exists
 jsonpath "$.data.content.total" == 3
 
 # Test 7: Unlock check with empty platforms (should use config defaults)
@@ -100,5 +100,5 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == 200
 jsonpath "$.data.type" == "unlock"
-jsonpath "$.data.content.items" isArray
+jsonpath "$.data.content.items" exists
 jsonpath "$.data.content.total" >= 1

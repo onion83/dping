@@ -1,8 +1,9 @@
 use super::{ProbeParams, ProbeResult};
 use dping::proto::{PingContent, ProbeContent};
 use dping::stats::calculate_ping_stats;
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
+use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
@@ -73,14 +74,16 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
 
 async fn do_tcping(addr: &SocketAddr, params: &ProbeParams) -> anyhow::Result<f64> {
     let start = Instant::now();
-    let timeout_dur = Duration::from_millis(params.timeout_ms);
 
     // Both modes use connect() on macOS (no raw socket needed)
     // SYN mode and Full mode are functionally identical here
     tracing::debug!("tcping mode: {}", params.tcping_mode);
-    let stream = TcpStream::connect_timeout(addr, timeout_dur)?;
+
+    // Use tokio's async connect so we never block a runtime worker thread.
+    // The caller in `probe()` already wraps this in an outer timeout.
+    let _stream = TcpStream::connect(addr).await
+        .map_err(|e| anyhow::anyhow!("tcping connect failed: {}", e))?;
     let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-    drop(stream);
     Ok(elapsed)
 }
 

@@ -136,6 +136,16 @@ pub async fn resolve_host_with_dns(
     dns_server: Option<&str>,
     inet: Option<&str>,
 ) -> anyhow::Result<DnsResolveResult> {
+    // Short-circuit IP literals: skip the system resolver (and its search-domain
+    // appending) so probes targeting an explicit IP are deterministic and never
+    // leak the query to DNS (e.g. "127.0.0.1" must not resolve via search domains).
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Ok(DnsResolveResult {
+            dns_server: "literal".to_string(),
+            resolve_ips: vec![ip.to_string()],
+        });
+    }
+
     if let Some(dns) = dns_server {
         // Use custom DNS server
         let ip: std::net::IpAddr = dns.parse()

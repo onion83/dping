@@ -85,11 +85,11 @@ jsonpath "$.data.dns_server" == "system"
 jsonpath "$.data.content.type" == "SOA"
 
 # Test 9: DNS SRV record lookup
+# SRV for this name is expected to fail (NXDOMAIN) -> HTTP 500 with JSON status 500.
 GET http://localhost:6666/probe?type=dns&target=_sip._tcp.google.com&qtype=SRV&timeout=5000
-HTTP 200
+HTTP 500
 
 [Asserts]
-# SRV query may fail
 jsonpath "$.status" == 500
 jsonpath "$.data.type" == "dns"
 

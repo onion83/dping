@@ -321,20 +321,29 @@ async fn handle_probe(
         header::SERVER,
         format!("dping-server/{}", state.config.version).parse().unwrap(),
     );
-    (StatusCode::OK, resp_headers, Json(response))
+    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response))
 }
 
-/// Handle encrypted POST requests to /probe
-/// 
-/// Request format:
-/// - Content-Type: application/json
-/// - X-Enc: chacha20 (or omitted for unencrypted POST)
-/// - Body: {"data": "<base64-encoded-encrypted-json>"} (encrypted) or JSON params (unencrypted)
-async fn handle_probe_encrypted(
-    State(state): State<Arc<AppState>>,
+/// Shared implementation for encrypted POST handlers.
+///
+/// Validates the encryption header/mode, parses the (possibly encrypted) body into a
+/// parameter map, invokes `build_response` to produce the `ApiResponse`, then — if the
+/// request arrived encrypted — encrypts the response body and returns it as raw
+/// `application/octet-stream`. All three endpoints (probe/unlock/shell) funnel through
+/// this single helper; only `build_response` differs.
+async fn handle_encrypted_post<F>(
+    state: Arc<AppState>,
     headers: HeaderMap,
     body: Bytes,
-) -> impl IntoResponse {
+    build_response: F,
+) -> impl IntoResponse
+where
+    F: for<'a> FnOnce(
+        &'a AppState,
+        &'a HeaderMap,
+        &'a HashMap<String, String>,
+    ) -> futures::future::BoxFuture<'a, ApiResponse>,
+{
     use dping::config::EncryptMode;
 
     // Check if request is encrypted
@@ -390,8 +399,7 @@ async fn handle_probe_encrypted(
         }
     };
 
-    let probe_params = build_probe_params(&params);
-    let response = build_probe_response(&state, &headers, &params, probe_params).await;
+    let response = build_response(&*state, &headers, &params).await;
 
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
@@ -407,7 +415,7 @@ async fn handle_probe_encrypted(
                 Ok(encrypted_data) => {
                     resp_headers.insert("X-Enc", "chacha20".parse().unwrap());
                     resp_headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
-                    return (StatusCode::OK, resp_headers, Body::from(encrypted_data));
+                    return (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Body::from(encrypted_data));
                 }
                 Err(e) => {
                     let err_json = serde_json::json!({"status": 500, "message": format!("Response encryption failed: {}", e)});
@@ -424,7 +432,21 @@ async fn handle_probe_encrypted(
         r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
     });
     resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-    (StatusCode::OK, resp_headers, Body::from(response_json.into_bytes()))
+    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Body::from(response_json.into_bytes()))
+}
+
+/// Handle encrypted POST requests to /probe
+async fn handle_probe_encrypted(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    handle_encrypted_post(state, headers, body, |s, h, p| {
+        Box::pin(async move {
+            let probe_params = build_probe_params(p);
+            build_probe_response(s, h, p, probe_params).await
+        })
+    }).await
 }
 
 /// Parse encrypted request body (raw octet-stream) into parameter HashMap.
@@ -460,7 +482,7 @@ async fn handle_unlock(
         header::SERVER,
         format!("dping-server/{}", state.config.version).parse().unwrap(),
     );
-    (StatusCode::OK, resp_headers, Json(response))
+    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response))
 }
 
 /// Handle encrypted POST requests to /unlock
@@ -469,95 +491,9 @@ async fn handle_unlock_encrypted(
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
-    use dping::config::EncryptMode;
-
-    // Check if request is encrypted
-    let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or(""));
-    let is_encrypted = enc_header.map(|v| v == "chacha20").unwrap_or(false);
-
-    // Helper: build JSON error response as Body
-    let json_err = |status: u16, msg: &str| -> (StatusCode, HeaderMap, Body) {
-        let json = serde_json::json!({"status": status, "message": msg});
-        let mut h = HeaderMap::new();
-        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-        (StatusCode::from_u16(status).unwrap(), h, Body::from(json.to_string().into_bytes()))
-    };
-
-    // Validate encryption algorithm if X-Enc header is present
-    if let Some(algo) = enc_header {
-        if !algo.is_empty() && algo != "chacha20" {
-            return json_err(400, "Unsupported encryption algorithm");
-        }
-    }
-
-    // Validate encryption mode
-    match &state.config.probe_server.encrypt.require_enc {
-        EncryptMode::Yes => {
-            if !is_encrypted {
-                return json_err(403, "Encryption required");
-            }
-        }
-        EncryptMode::No => {
-            if is_encrypted {
-                return json_err(403, "Encryption not allowed");
-            }
-        }
-        EncryptMode::Follow => {
-            // Follow client: accept both
-        }
-    }
-
-    // Parse body based on encryption
-    let params: HashMap<String, String> = if is_encrypted {
-        match parse_encrypted_body(&state, &body).await {
-            Ok(p) => p,
-            Err((status, msg)) => {
-                return json_err(status.as_u16(), &msg);
-            }
-        }
-    } else {
-        match serde_json::from_slice::<HashMap<String, String>>(&body) {
-            Ok(p) => p,
-            Err(e) => {
-                return json_err(400, &format!("Invalid JSON: {}", e));
-            }
-        }
-    };
-
-    let response = build_unlock_response(&state, &headers, &params).await;
-
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(
-        header::SERVER,
-        format!("dping-server/{}", state.config.version).parse().unwrap(),
-    );
-
-    // If request was encrypted, encrypt the response too (raw octet-stream)
-    if is_encrypted {
-        if let Some(ref enc_key) = state.config.probe_server.encrypt.key {
-            let response_json = serde_json::to_vec(&response).unwrap_or_default();
-            match crypto::encrypt_bytes(enc_key, &response_json) {
-                Ok(encrypted_data) => {
-                    resp_headers.insert("X-Enc", "chacha20".parse().unwrap());
-                    resp_headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
-                    return (StatusCode::OK, resp_headers, Body::from(encrypted_data));
-                }
-                Err(e) => {
-                    let err_json = serde_json::json!({"status": 500, "message": format!("Response encryption failed: {}", e)});
-                    let mut err_headers = HeaderMap::new();
-                    err_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-                    return (StatusCode::INTERNAL_SERVER_ERROR, err_headers, Body::from(err_json.to_string().into_bytes()));
-                }
-            }
-        }
-    }
-
-    // Unencrypted response: JSON
-    let response_json = serde_json::to_string(&response).unwrap_or_else(|_| {
-        r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
-    });
-    resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-    (StatusCode::OK, resp_headers, Body::from(response_json.into_bytes()))
+    handle_encrypted_post(state, headers, body, |s, h, p| {
+        Box::pin(build_unlock_response(s, h, p))
+    }).await
 }
 
 /// Build unlock response (shared by GET and POST handlers)
@@ -749,7 +685,7 @@ async fn handle_shell(
         header::SERVER,
         format!("dping-server/{}", state.config.version).parse().unwrap(),
     );
-    (StatusCode::OK, resp_headers, Json(response))
+    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response))
 }
 
 /// Handle encrypted POST requests to /shell
@@ -758,95 +694,9 @@ async fn handle_shell_encrypted(
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
-    use dping::config::EncryptMode;
-
-    // Check if request is encrypted
-    let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or(""));
-    let is_encrypted = enc_header.map(|v| v == "chacha20").unwrap_or(false);
-
-    // Helper: build JSON error response as Body
-    let json_err = |status: u16, msg: &str| -> (StatusCode, HeaderMap, Body) {
-        let json = serde_json::json!({"status": status, "message": msg});
-        let mut h = HeaderMap::new();
-        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-        (StatusCode::from_u16(status).unwrap(), h, Body::from(json.to_string().into_bytes()))
-    };
-
-    // Validate encryption algorithm if X-Enc header is present
-    if let Some(algo) = enc_header {
-        if !algo.is_empty() && algo != "chacha20" {
-            return json_err(400, "Unsupported encryption algorithm");
-        }
-    }
-
-    // Validate encryption mode
-    match &state.config.probe_server.encrypt.require_enc {
-        EncryptMode::Yes => {
-            if !is_encrypted {
-                return json_err(403, "Encryption required");
-            }
-        }
-        EncryptMode::No => {
-            if is_encrypted {
-                return json_err(403, "Encryption not allowed");
-            }
-        }
-        EncryptMode::Follow => {
-            // Follow client: accept both
-        }
-    }
-
-    // Parse body based on encryption
-    let params: HashMap<String, String> = if is_encrypted {
-        match parse_encrypted_body(&state, &body).await {
-            Ok(p) => p,
-            Err((status, msg)) => {
-                return json_err(status.as_u16(), &msg);
-            }
-        }
-    } else {
-        match serde_json::from_slice::<HashMap<String, String>>(&body) {
-            Ok(p) => p,
-            Err(e) => {
-                return json_err(400, &format!("Invalid JSON: {}", e));
-            }
-        }
-    };
-
-    let response = build_shell_response(&state, &headers, &params).await;
-
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(
-        header::SERVER,
-        format!("dping-server/{}", state.config.version).parse().unwrap(),
-    );
-
-    // If request was encrypted, encrypt the response too (raw octet-stream)
-    if is_encrypted {
-        if let Some(ref enc_key) = state.config.probe_server.encrypt.key {
-            let response_json = serde_json::to_vec(&response).unwrap_or_default();
-            match crypto::encrypt_bytes(enc_key, &response_json) {
-                Ok(encrypted_data) => {
-                    resp_headers.insert("X-Enc", "chacha20".parse().unwrap());
-                    resp_headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
-                    return (StatusCode::OK, resp_headers, Body::from(encrypted_data));
-                }
-                Err(e) => {
-                    let err_json = serde_json::json!({"status": 500, "message": format!("Response encryption failed: {}", e)});
-                    let mut err_headers = HeaderMap::new();
-                    err_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-                    return (StatusCode::INTERNAL_SERVER_ERROR, err_headers, Body::from(err_json.to_string().into_bytes()));
-                }
-            }
-        }
-    }
-
-    // Unencrypted response: JSON
-    let response_json = serde_json::to_string(&response).unwrap_or_else(|_| {
-        r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
-    });
-    resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-    (StatusCode::OK, resp_headers, Body::from(response_json.into_bytes()))
+    handle_encrypted_post(state, headers, body, |s, h, p| {
+        Box::pin(build_shell_response(s, h, p))
+    }).await
 }
 
 /// Build shell response (shared by GET and POST handlers)

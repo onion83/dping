@@ -52,7 +52,7 @@ cargo build -p dping-server 2>&1 | tail -5
 # Start server (unset DPING_SERVER_CONF to avoid loading encrypted config)
 echo -e "${YELLOW}Starting dping-server on port $PORT...${NC}"
 unset DPING_SERVER_CONF
-RUST_LOG=dping=info "$SERVER_BIN" --probe-port "$PORT" &
+RUST_LOG=dping=info "$SERVER_BIN" --port "$PORT" &
 SERVER_PID=$!
 
 # Wait for server to be ready

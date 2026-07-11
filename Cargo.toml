@@ -68,6 +68,8 @@ chacha20poly1305 = "0.11"
 base64 = "0.22"
 # Zstd compression for encrypted payloads
 zstd = "0.13"
+# CSPRNG (OS entropy) for generating AEAD nonces
+getrandom = "0.2"
 # Colored terminal output
 colored = "3.1.1"
 # Human-readable byte sizes (e.g. "4KB", "1MB") with serde support
@@ -90,6 +92,7 @@ anyhow.workspace = true
 chacha20poly1305.workspace = true
 base64.workspace = true
 fastrand.workspace = true
+getrandom.workspace = true
 zstd.workspace = true
 bytesize.workspace = true
 globset.workspace = true
