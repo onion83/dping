@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::time::Duration;
 use dping::params::*;
 use dping::config::SpeedtestParams;
-use dping::crypto;
+use dping::noise;
 use std::collections::HashMap;
 use colored::*;
 
@@ -214,36 +214,43 @@ async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str
     let mut req_builder = client.post(format!("http://{}{}", endpoint, path))
         .header("User-Agent", get_client_version());
 
+    // Handshake state needed to read an encrypted response.
+    let mut initiator: Option<noise::NoiseInitiator> = None;
+
     let resp = if is_encrypted {
-        // Encrypted: JSON → zstd compress → encrypt → raw bytes as body
+        // Noise_NN_psk0 handshake: body = e_pub || ChaChaPoly(request)
         let key = enc_key.unwrap();
+        let psk = noise::derive_psk(key);
         let json = serde_json::to_vec(&params)?;
-        let encrypted = crypto::encrypt_bytes(key, &json)?;
+        let (msg1, init) = noise::begin_request(&psk, &json)?;
+        initiator = Some(init);
         req_builder = req_builder
             .header("Content-Type", "application/octet-stream")
-            .header("X-Enc", "chacha20");
-        req_builder.body(encrypted).send().await?
+            .header("X-Enc", "noise");
+        req_builder.body(msg1).send().await?
     } else {
         // Unencrypted: JSON body
         req_builder = req_builder.header("Content-Type", "application/json");
         req_builder.json(&serde_json::json!(params)).send().await?
     };
-    
+
     let status = resp.status();
     let headers = resp.headers().clone();
 
     // Check if response is encrypted (raw octet-stream)
-    let resp_encrypted = headers.get("X-Enc").and_then(|v| v.to_str().ok()) == Some("chacha20");
+    let resp_encrypted = headers.get("X-Enc").and_then(|v| v.to_str().ok()) == Some("noise");
 
     // Get body as text (unencrypted) or raw bytes (encrypted)
     let decrypted_body = if resp_encrypted {
         // Propagate decrypt/encoding errors instead of silently swallowing them,
         // so the caller sees the real failure reason rather than a misleading
         // "JSON parse error" produced from an empty string.
-        let key = enc_key
+        let _key = enc_key
             .ok_or_else(|| anyhow::anyhow!("Response is encrypted but no encryption key is configured"))?;
         let body_bytes = resp.bytes().await?;
-        let decrypted = crypto::decrypt_bytes(key, &body_bytes)
+        let init = initiator
+            .ok_or_else(|| anyhow::anyhow!("Missing Noise handshake state for encrypted response"))?;
+        let decrypted = init.read_response(&body_bytes)
             .map_err(|e| anyhow::anyhow!("Failed to decrypt server response: {}", e))?;
         String::from_utf8(decrypted)
             .map_err(|e| anyhow::anyhow!("Server response was not valid UTF-8 after decryption: {}", e))?

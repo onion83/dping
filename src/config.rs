@@ -383,7 +383,8 @@ pub enum EncryptMode {
 /// Encryption configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncryptConfig {
-    /// Encryption algorithm (currently only "chacha20" supported)
+    /// Encryption algorithm. Only `noise` (Noise_NN_psk0_25519_ChaChaPoly_SHA256)
+    /// is supported; any other value is rejected at runtime.
     #[serde(default = "default_encrypt_algorithm")]
     pub algorithm: String,
     /// Pre-shared key for encryption (required when accepting encrypted requests)
@@ -395,7 +396,7 @@ pub struct EncryptConfig {
 }
 
 fn default_encrypt_algorithm() -> String {
-    "chacha20".into()
+    "noise".into()
 }
 
 impl Default for EncryptConfig {

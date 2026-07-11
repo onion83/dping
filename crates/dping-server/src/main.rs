@@ -9,14 +9,14 @@ use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Json},
-    routing::{get, put},
+    routing::{get, post, put},
     Router,
 };
 use clap::Parser;
 use dping::{
     config::ServerConfig,
-    crypto,
     env_check::check_environment,
+    noise,
     proto::{ApiData, ApiResponse, ClientInfo, ServerInfo},
 };
 use probes::{execute_probe, ProbeParams};
@@ -160,6 +160,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/shell", get(handle_shell).post(handle_shell_encrypted))
         .route("/health", get(handle_health))
         .route("/remote/get", get(remote::handle_remote_get))
+        .route("/remote/get", post(remote::handle_remote_get))
         .route("/remote/put", put(remote::handle_remote_put))
         .fallback(|| async {
             // Reject any unregistered path to avoid info leakage
@@ -326,11 +327,16 @@ async fn handle_probe(
 
 /// Shared implementation for encrypted POST handlers.
 ///
-/// Validates the encryption header/mode, parses the (possibly encrypted) body into a
-/// parameter map, invokes `build_response` to produce the `ApiResponse`, then — if the
-/// request arrived encrypted — encrypts the response body and returns it as raw
-/// `application/octet-stream`. All three endpoints (probe/unlock/shell) funnel through
-/// this single helper; only `build_response` differs.
+/// Validates the encryption header/mode, performs the Noise_NN_psk0 handshake to
+/// decrypt the request body into a parameter map, invokes `build_response` to produce
+/// the `ApiResponse`, then — if the request arrived encrypted — seals the response
+/// inside the Noise handshake reply and returns it as raw `application/octet-stream`.
+/// All three endpoints (probe/unlock/shell) funnel through this single helper; only
+/// `build_response` differs.
+///
+/// Wire format (1-RTT Noise handshake over HTTP):
+///   * request body = `e_pub(32) || ChaChaPoly(ct_request)`  (X-Enc: noise)
+///   * response body = `e_pub(32) || ChaChaPoly(ct_response)` (X-Enc: noise)
 async fn handle_encrypted_post<F>(
     state: Arc<AppState>,
     headers: HeaderMap,
@@ -348,7 +354,7 @@ where
 
     // Check if request is encrypted
     let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or(""));
-    let is_encrypted = enc_header.map(|v| v == "chacha20").unwrap_or(false);
+    let is_encrypted = enc_header.map(|v| v == "noise").unwrap_or(false);
 
     // Helper: build JSON error response as Body
     let json_err = |status: u16, msg: &str| -> (StatusCode, HeaderMap, Body) {
@@ -360,8 +366,8 @@ where
 
     // Validate encryption algorithm if X-Enc header is present
     if let Some(algo) = enc_header {
-        if !algo.is_empty() && algo != "chacha20" {
-            return json_err(400, "Unsupported encryption algorithm");
+        if !algo.is_empty() && algo != "noise" {
+            return json_err(400, "Unsupported encryption algorithm (only 'noise' is supported)");
         }
     }
 
@@ -383,56 +389,70 @@ where
     }
 
     // Parse body based on encryption
-    let params: HashMap<String, String> = if is_encrypted {
-        match parse_encrypted_body(&state, &body).await {
-            Ok(p) => p,
-            Err((status, msg)) => {
-                return json_err(status.as_u16(), &msg);
-            }
-        }
-    } else {
-        match serde_json::from_slice::<HashMap<String, String>>(&body) {
+    if !is_encrypted {
+        let params: HashMap<String, String> = match serde_json::from_slice::<HashMap<String, String>>(&body) {
             Ok(p) => p,
             Err(e) => {
                 return json_err(400, &format!("Invalid JSON: {}", e));
             }
-        }
+        };
+        let response = build_response(&*state, &headers, &params).await;
+        return build_json_response(&state, response);
+    }
+
+    // Encrypted path: Noise_NN_psk0 handshake.
+    let enc_key = match &state.config.probe_server.encrypt.key {
+        Some(k) => k.clone(),
+        None => return json_err(500, "Encryption key not configured"),
+    };
+    let psk = noise::derive_psk(&enc_key);
+    let (decrypted, responder) = match noise::open_request(&psk, &body) {
+        Ok(r) => r,
+        Err(e) => return json_err(401, &format!("Handshake failed: {}", e)),
+    };
+    let params: HashMap<String, String> = match serde_json::from_slice::<HashMap<String, String>>(&decrypted) {
+        Ok(p) => p,
+        Err(e) => return json_err(400, &format!("Invalid decrypted params: {}", e)),
     };
 
     let response = build_response(&*state, &headers, &params).await;
 
+    let response_json = serde_json::to_vec(&response).unwrap_or_default();
+    match responder.seal_response(&response_json) {
+        Ok(encrypted_data) => {
+            let mut resp_headers = HeaderMap::new();
+            resp_headers.insert(
+                header::SERVER,
+                format!("dping-server/{}", state.config.version).parse().unwrap(),
+            );
+            resp_headers.insert("X-Enc", "noise".parse().unwrap());
+            resp_headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
+            (
+                StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
+                resp_headers,
+                Body::from(encrypted_data),
+            )
+        }
+        Err(e) => json_err(500, &format!("Response encryption failed: {}", e)),
+    }
+}
+
+/// Build a plaintext JSON response (used for unencrypted requests).
+fn build_json_response(state: &AppState, response: ApiResponse) -> (StatusCode, HeaderMap, Body) {
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::SERVER,
         format!("dping-server/{}", state.config.version).parse().unwrap(),
     );
-
-    // If request was encrypted, encrypt the response too (raw octet-stream)
-    if is_encrypted {
-        if let Some(ref enc_key) = state.config.probe_server.encrypt.key {
-            let response_json = serde_json::to_vec(&response).unwrap_or_default();
-            match crypto::encrypt_bytes(enc_key, &response_json) {
-                Ok(encrypted_data) => {
-                    resp_headers.insert("X-Enc", "chacha20".parse().unwrap());
-                    resp_headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
-                    return (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Body::from(encrypted_data));
-                }
-                Err(e) => {
-                    let err_json = serde_json::json!({"status": 500, "message": format!("Response encryption failed: {}", e)});
-                    let mut err_headers = HeaderMap::new();
-                    err_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-                    return (StatusCode::INTERNAL_SERVER_ERROR, err_headers, Body::from(err_json.to_string().into_bytes()));
-                }
-            }
-        }
-    }
-
-    // Unencrypted response: JSON
     let response_json = serde_json::to_string(&response).unwrap_or_else(|_| {
         r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
     });
     resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Body::from(response_json.into_bytes()))
+    (
+        StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
+        resp_headers,
+        Body::from(response_json.into_bytes()),
+    )
 }
 
 /// Handle encrypted POST requests to /probe
@@ -447,26 +467,6 @@ async fn handle_probe_encrypted(
             build_probe_response(s, h, p, probe_params).await
         })
     }).await
-}
-
-/// Parse encrypted request body (raw octet-stream) into parameter HashMap.
-/// Body format: [12-byte nonce][ciphertext + 16-byte tag] (zstd compressed + encrypted)
-/// Returns (StatusCode, error_message) on failure.
-async fn parse_encrypted_body(
-    state: &AppState,
-    body: &Bytes,
-) -> Result<HashMap<String, String>, (StatusCode, String)> {
-    let enc_key = match &state.config.probe_server.encrypt.key {
-        Some(key) => key.clone(),
-        None => return Err((StatusCode::INTERNAL_SERVER_ERROR, "Encryption key not configured".into())),
-    };
-
-    // Body is raw encrypted bytes (not JSON, not base64)
-    let decrypted = crypto::decrypt_bytes(&enc_key, body)
-        .map_err(|e| (StatusCode::UNAUTHORIZED, format!("Decryption failed: {}", e)))?;
-
-    serde_json::from_slice::<HashMap<String, String>>(&decrypted)
-        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid decrypted params: {}", e)))
 }
 
 /// Handle GET requests to /unlock

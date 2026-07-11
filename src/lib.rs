@@ -1,5 +1,5 @@
 pub mod config;
-pub mod crypto;
+pub mod noise;
 pub mod endpoint;
 pub mod proto;
 pub mod env_check;

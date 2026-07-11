@@ -22,7 +22,7 @@ dping-server:
   probe:
     enable: true
     encrypt: &encrypt
-      algorithm: chacha20
+      algorithm: noise
       key: "dping-secret-key-2026"
       require-enc: follow #yes | no | follow (default)
 
@@ -79,7 +79,7 @@ dping-server:
 
   remote:
     enable: true
-    #encrypt: *encrypt # 加密传输 TODO
+    encrypt: *encrypt # 加密传输 (noise)
     get:
       enable: true
       filter:

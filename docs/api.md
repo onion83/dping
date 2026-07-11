@@ -283,7 +283,7 @@ POST /shell (JSON body: {"command": "<command>"})
 - 支持配置 `user` 字段指定执行用户（需要 dping-server 以 root 运行）
 - 每个命令在独立进程组（setsid）中运行，服务器退出时自动清理
 - 支持执行超时（默认 30 秒）
-- 支持加密通信（POST + X-Enc: chacha20）
+- 支持加密通信（POST + X-Enc: noise，Noise_NN_psk0_25519_ChaChaPoly_SHA256 握手）
 
 **服务器端配置** (`server.yaml`)：
 ```yaml

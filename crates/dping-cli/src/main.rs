@@ -303,6 +303,9 @@ enum RemoteAction {
         /// Enable debug output
         #[arg(long)]
         debug: bool,
+        /// Encryption key (Noise PSK) for secure transfer (optional)
+        #[arg(long)]
+        enc: Option<String>,
     },
     /// Upload a local file to the server
     Put {
@@ -328,6 +331,9 @@ enum RemoteAction {
         /// Enable debug output
         #[arg(long)]
         debug: bool,
+        /// Encryption key (Noise PSK) for secure transfer (optional)
+        #[arg(long)]
+        enc: Option<String>,
     },
 }
 
@@ -886,6 +892,7 @@ async fn main() -> anyhow::Result<()> {
                     concurrency: _,
                     silent,
                     debug,
+                    enc,
                 } => {
                     // Resolve endpoints: CLI > config > default
                     let cfg_get = cfg_remote.map(|c| &c.get);
@@ -931,7 +938,9 @@ async fn main() -> anyhow::Result<()> {
                     if debug {
                         eprintln!("[debug] selected endpoint: {} ({})", selected.addr, selected.label);
                     }
-                    remote::download(&selected.addr, &src, &dst, silent, debug).await?;
+                    let enc_key = enc.clone()
+                        .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+                    remote::download(&selected.addr, &src, &dst, enc_key.as_deref(), silent, debug).await?;
                 }
                 RemoteAction::Put {
                     source,
@@ -942,6 +951,7 @@ async fn main() -> anyhow::Result<()> {
                     sequence,
                     silent,
                     debug,
+                    enc,
                 } => {
                     // Resolve endpoints: CLI > config > default
                     let cfg_put = cfg_remote.map(|c| &c.put);
@@ -974,6 +984,10 @@ async fn main() -> anyhow::Result<()> {
                         .or_else(|| cfg_put.and_then(|c| c.dst_path.clone()))
                         .ok_or_else(|| anyhow::anyhow!("Missing destination: provide as argument or set dst-path in config"))?;
 
+                    // Resolve encryption key (CLI > probe config)
+                    let enc_key = enc.clone()
+                        .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+
                     // Upload based on sequence mode
                     match seq.as_str() {
                         "order" => {
@@ -982,7 +996,7 @@ async fn main() -> anyhow::Result<()> {
                                 if debug {
                                     eprintln!("[debug] uploading to: {} ({})", ep.addr, ep.label);
                                 }
-                                remote::upload(&ep.addr, &src_path, &dst_path, silent, debug).await?;
+                                remote::upload(&ep.addr, &src_path, &dst_path, enc_key.as_deref(), silent, debug).await?;
                             }
                         }
                         _ => {
@@ -993,11 +1007,12 @@ async fn main() -> anyhow::Result<()> {
                                 let label = ep.label.clone();
                                 let src = src_path.clone();
                                 let dst = dst_path.clone();
+                                let enc_key_for_closure = enc_key.clone();
                                 handles.push(tokio::spawn(async move {
                                     if debug {
                                         eprintln!("[debug] uploading to: {} ({})", addr, label);
                                     }
-                                    remote::upload(&addr, &src, &dst, silent, debug).await
+                                    remote::upload(&addr, &src, &dst, enc_key_for_closure.as_deref(), silent, debug).await
                                 }));
                             }
                             // Wait for all uploads to complete

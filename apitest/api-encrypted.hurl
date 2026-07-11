@@ -1,5 +1,7 @@
 # Encrypted API Tests
-# Tests for ChaCha20-Poly1305 encrypted communication
+# Tests for Noise (Noise_NN_psk0_25519_ChaChaPoly_SHA256) encrypted communication
+# Only the `noise` algorithm is accepted. Any other `X-Enc` value (e.g. chacha20)
+# is rejected with 400 "Unsupported encryption algorithm".
 
 # ============================================
 # Test 1: Unencrypted GET request (baseline)
@@ -32,16 +34,16 @@ jsonpath "$.data.type" == "ping"
 jsonpath "$.data.content.avg" isFloat
 
 # ============================================
-# Test 3: Encrypted POST request (ChaCha20) — DISABLED by default
+# Test 3: Live Noise round-trip — DISABLED by default
 # ------------------------------------------------------------
 # A real encrypted round-trip needs BOTH:
 #   1. a server started with `encrypt.require_enc` + a configured key
 #      (see examples/server.yaml), and
-#   2. a request body pre-encrypted with the same key (ChaCha20-Poly1305
-#      over zstd-compressed JSON), sent with header `X-Enc: chacha20`.
+#   2. a request body that is a Noise_NN_psk0 handshake message 1
+#      (e_pub(32) || ChaChaPoly(ct_request)) sent with header `X-Enc: noise`.
 # run-tests.sh boots an UNENCRYPTED server, so this test is commented out.
-# To enable: start an encrypted server on another port, then encrypt a
-# JSON body with the matching key and paste the base64/raw payload below.
+# hurl cannot easily build a binary Noise handshake, so the live round-trip
+# is covered by Rust unit tests (src/noise.rs) and CLI smoke tests instead.
 # ============================================
 # POST http://localhost:6666/probe
 # Content-Type: application/json
