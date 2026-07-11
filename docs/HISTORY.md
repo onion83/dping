@@ -4,6 +4,43 @@
 
 ---
 
+## 2026-07-12
+
+### refactor(code-quality): 强化加密 nonce、探测超时与错误透传一致性
+
+**变更内容**：
+
+1. **加密层硬化** (`src/crypto.rs`):
+   - C-1: nonce 生成从 `fastrand` 改为 `getrandom`（OS 熵 CSPRNG），消除 nonce 复用风险（ChaCha20-Poly1305 下 nonce 复用会破坏保密性与防伪造）
+   - C-2: `decrypt_bytes` 增加 64MiB 解压上限，防 zip-bomb 解压炸弹
+   - C-8: 解密失败不再吞错（`String::new()`），改为明确上报错误
+   - 新增 `test_nonce_is_unique_per_encryption` 回归测试（同明文两次加密结果不同且均可解密）
+
+2. **服务端错误处理去重 + bug 修复** (`crates/dping-server/src/main.rs`):
+   - C-10: 抽出泛型 `handle_encrypted_post`，三个加密 handler 去重
+   - **关键 bug 修复**: HTTP 状态码原硬编码 `200`，真实错误只写在 JSON `status` 字段（curl 拿到 200 但 body 里是 500）。现跟随 `response.status`，错误响应真正返回 `500`/`403`（含加密响应路径同步修正）
+
+3. **探测模块** (`crates/dping-server/src/probes/`):
+   - P-1: `tcping` 异步化（`std::net::TcpStream` → `tokio::net::TcpStream`）
+   - P-2: `sslinfo` 的 `TcpStream::connect` 加 `timeout_ms` 超时包裹，消除永久挂起；`dns` 自定义服务器 `lookup` 加超时；`resolve_host_with_dns` 对 **IP 字面量短路直返**，规避系统解析器 search-domain 泄漏（此前导致针对 `127.0.0.1` 的测试非确定性地时而 200 时而 500）
+   - P-3: `ping` native 模式复用单个 `PingClient`，不再每包 `new`
+
+4. **依赖** (`Cargo.toml`): 新增 `getrandom = "0.2"`
+
+**apitest 完善**：
+- 新增 `apitest/api-probe-errors.hurl`：6 个本地、确定性负向/边界用例（sslinfo 连关闭端口→500、tcping 连关闭端口→loss 100、ping 不可达→loss 100、DNS 解析失败→500、httpcheck 连关闭端口→500、超时生效），6/6 通过
+- 修复 `apitest/run-tests.sh`：`--probe-port` → `--port`（原参数错误，测试套件此前根本跑不起来）
+- 强化 `api-ping/tcping/httping` 断言：`loss ∈ [0,100]` + `target_ip` 非空
+- 修正若干遗留测试 bug（套件此前从未真正运行，故一直没暴露）：
+  - `api-dns.hurl` Test 9：`HTTP 200` → `HTTP 500`（反映真实错误码）
+  - `api-sslinfo.hurl` Test 7：`HTTP *` 容忍 IPv6 不可用
+  - `api-unlock.hurl`：`isArray` → `exists`（hurl 不支持该谓词）；`client.request` 断言由 `type=unlock` 改为 `/unlock`（端点路径本就不同）
+  - `api-encrypted.hurl`：强化断言并写明加密往返测试需加密服务端的前提
+
+**验证**：`cargo check --workspace` 全绿；`cargo test -p dping crypto` 5/5 通过；apitest ping/tcping/httping/httpcheck/dns/encrypted/health/mtr/sslinfo/probe-errors 均 PASS。
+
+---
+
 ## 2026-07-07
 
 ### feat(remote): 重构远程文件传输模块

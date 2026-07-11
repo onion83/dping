@@ -7,6 +7,20 @@
 
 ## 更新日志
 
+### 2026-07-12
+- **代码质量修复（fix/code-quality 分支，已提交）**：
+  - 加密层硬化：C-1 nonce 改用 `getrandom`（OS 熵 CSPRNG）替代 `fastrand`，消除 nonce 复用风险；C-2 `decrypt_bytes` 加 64MiB 解压上限防 zip-bomb；C-8 解密失败明确报错不再吞错；新增 nonce 唯一性回归测试
+  - 关键 bug 修复：probe/unlock/shell 的 HTTP 状态码原硬编码 200，真实错误只写在 JSON `status` 字段；现跟随 `response.status`，错误响应真正返回 500/403（含加密路径）
+  - 探测模块：P-1 tcping 异步化；P-2 sslinfo/dns 连接加超时、`resolve_host_with_dns` 对 IP 字面量短路直返（修复 search-domain 泄漏导致的非确定性 200/500）；P-3 ping 复用 `PingClient`
+  - apitest 完善：新增 `api-probe-errors.hurl`（6 个本地确定性负向用例，6/6 通过）；修复 `run-tests.sh` 的 `--probe-port`→`--port`；强化成功用例断言；修正 api-dns/api-sslinfo/api-unlock 的遗留断言 bug
+- **剩余待改进（已记录，未处理）**：
+  - C-3 HKDF/SHA-256 密钥派生（当前 `derive_key` 短口令重复填充熵极低）
+  - C-4/C-5/C-6/C-7：无算法协商头、遗留 base64 死代码、加密「默认 Follow」半残、无 AAD 绑定上下文
+  - P-4 主机名目标仍受 search-domain 影响；P-5 MTR 需 root；P-7 NAT test 仍是占位
+  - S-2/S-3/S-4 测速精度与清理；U-1~U-3 解锁模块逐平台校准
+  - Phase 6：端到端集成测试、Alpine Docker 镜像、NAT 真正落地、环境检查 stderr 分离
+  - apitest：加密往返用例仍禁用（需加密服务端 + 预加密请求体）；unlock 功能用例依赖外网
+
 ### 2026-07-06
 - **远程 Shell 命令批量执行功能**：
   - 新增 `/shell` API 端点，支持 GET 和 POST（加密）请求
