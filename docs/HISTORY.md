@@ -4,6 +4,23 @@
 
 ---
 
+## 2026-07-14
+
+### docs: 新增 YAML 配置解析兼容性背景文档
+
+**变更内容**：
+- 新增 `docs/yaml-config-compatibility.md`，梳理 `apply_merge_keys()` 补丁的来龙去脉：
+  - YAML 1.1 与 1.2 Core 对 merge key `<<` 的定义分裂（根因）
+  - `apply_merge_keys` 的递归折叠原理、调用链（`from_str::<Value>` → `apply_merge_keys` → `from_value::<Config>`）与性能开销（O(N)、仅克隆键、启动时一次、可忽略）
+  - 各语言/库对 merge key 的支持对比（Go/Python/JS/Java/Ruby 支持，Rust `serde_yaml`/`serde_yaml_ng` 不支持）
+  - 为什么 Rust 的 `serde_yaml` 依赖 `unsafe-libyaml`（c2rust 翻译 libyaml，非 FFI），且 merge key 缺失是 dtolnay 主动按 1.2 Core 砍掉
+  - YAML 官方治理（The YAML Project + yaml-test-suite + 1.3）为何没有官方解释器
+  - 结论：补丁去不掉的根因，及迁移 `saphyr` 的出路与跨语言 re-marshal 展平 `<<` 的注意点
+
+**验证**：纯文档新增，无代码改动；`cargo check --workspace` 不受影响。
+
+---
+
 ## 2026-07-12
 
 ### refactor(code-quality): 强化加密 nonce、探测超时与错误透传一致性
