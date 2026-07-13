@@ -1,6 +1,7 @@
 mod tui;
 mod client;
 mod remote;
+mod noise_http;
 
 use clap::{Parser, Subcommand};
 use dping::params::*;
@@ -129,6 +130,11 @@ struct ProbeArgs {
     #[arg(long = "request-method")]
     request_method: Option<String>,
 
+    /// Noise tunnel listener port used when --enc is set (default: 6667).
+    /// The CLI connects to this port so the whole HTTP exchange is encrypted.
+    #[arg(long = "noise-port")]
+    noise_port: Option<u16>,
+
     /// View mode: simple (default), tui, or json
     #[arg(long)]
     view: Option<String>,
@@ -242,6 +248,10 @@ struct UnlockArgs {
     /// List all supported platforms grouped by catalog and region
     #[arg(long)]
     list_platform: bool,
+
+    /// Noise tunnel listener port used when --enc is set (default: 6667).
+    #[arg(long = "noise-port")]
+    noise_port: Option<u16>,
 }
 
 #[derive(Parser, Debug)]
@@ -268,6 +278,10 @@ struct ShellArgs {
     /// Enable debug output (print request/response details)
     #[arg(long)]
     debug: bool,
+
+    /// Noise tunnel listener port used when --enc is set (default: 6667).
+    #[arg(long = "noise-port")]
+    noise_port: Option<u16>,
 }
 
 #[derive(Parser, Debug)]
@@ -306,6 +320,9 @@ enum RemoteAction {
         /// Encryption key (Noise PSK) for secure transfer (optional)
         #[arg(long)]
         enc: Option<String>,
+        /// Noise tunnel listener port used when --enc is set (default: 6667).
+        #[arg(long = "noise-port")]
+        noise_port: Option<u16>,
     },
     /// Upload a local file to the server
     Put {
@@ -334,6 +351,9 @@ enum RemoteAction {
         /// Encryption key (Noise PSK) for secure transfer (optional)
         #[arg(long)]
         enc: Option<String>,
+        /// Noise tunnel listener port used when --enc is set (default: 6667).
+        #[arg(long = "noise-port")]
+        noise_port: Option<u16>,
     },
 }
 
@@ -563,13 +583,15 @@ async fn main() -> anyhow::Result<()> {
                 request_method: Some(request_method.clone()),
                 view: Some(view.clone()),
                 debug: args.debug,
+                noise_port: args.noise_port,
             };
 
             let query_params = client::build_probe_query(&resolved_args);
+            let noise_port = args.noise_port.unwrap_or(6667);
             let results = if sequence == "parallel" {
-                client::probe_parallel(&endpoints, &query_params, enc_key.as_deref(), &request_method, args.debug).await?
+                client::probe_parallel(&endpoints, &query_params, enc_key.as_deref(), &request_method, noise_port, args.debug).await?
             } else {
-                client::probe_sequential(&endpoints, &query_params, enc_key.as_deref(), &request_method, args.debug).await?
+                client::probe_sequential(&endpoints, &query_params, enc_key.as_deref(), &request_method, noise_port, args.debug).await?
             };
 
             // Render results based on view mode
@@ -821,6 +843,7 @@ async fn main() -> anyhow::Result<()> {
                 &query_string,
                 enc_key.as_deref(),
                 request_method,
+                args.noise_port.unwrap_or(6667),
                 args.debug,
             ).await?;
 
@@ -869,6 +892,7 @@ async fn main() -> anyhow::Result<()> {
                 &query_string,
                 enc_key.as_deref(),
                 request_method,
+                args.noise_port.unwrap_or(6667),
                 args.debug,
             ).await?;
 
@@ -893,6 +917,7 @@ async fn main() -> anyhow::Result<()> {
                     silent,
                     debug,
                     enc,
+                    noise_port,
                 } => {
                     // Resolve endpoints: CLI > config > default
                     let cfg_get = cfg_remote.map(|c| &c.get);
@@ -940,7 +965,8 @@ async fn main() -> anyhow::Result<()> {
                     }
                     let enc_key = enc.clone()
                         .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
-                    remote::download(&selected.addr, &src, &dst, enc_key.as_deref(), silent, debug).await?;
+                    let noise_port = noise_port.unwrap_or(6667);
+                    remote::download(&selected.addr, &src, &dst, enc_key.as_deref(), noise_port, silent, debug).await?;
                 }
                 RemoteAction::Put {
                     source,
@@ -952,6 +978,7 @@ async fn main() -> anyhow::Result<()> {
                     silent,
                     debug,
                     enc,
+                    noise_port,
                 } => {
                     // Resolve endpoints: CLI > config > default
                     let cfg_put = cfg_remote.map(|c| &c.put);
@@ -987,6 +1014,7 @@ async fn main() -> anyhow::Result<()> {
                     // Resolve encryption key (CLI > probe config)
                     let enc_key = enc.clone()
                         .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+                    let noise_port = noise_port.unwrap_or(6667);
 
                     // Upload based on sequence mode
                     match seq.as_str() {
@@ -996,7 +1024,7 @@ async fn main() -> anyhow::Result<()> {
                                 if debug {
                                     eprintln!("[debug] uploading to: {} ({})", ep.addr, ep.label);
                                 }
-                                remote::upload(&ep.addr, &src_path, &dst_path, enc_key.as_deref(), silent, debug).await?;
+                                remote::upload(&ep.addr, &src_path, &dst_path, enc_key.as_deref(), noise_port, silent, debug).await?;
                             }
                         }
                         _ => {
@@ -1008,11 +1036,12 @@ async fn main() -> anyhow::Result<()> {
                                 let src = src_path.clone();
                                 let dst = dst_path.clone();
                                 let enc_key_for_closure = enc_key.clone();
+                                let np = noise_port;
                                 handles.push(tokio::spawn(async move {
                                     if debug {
                                         eprintln!("[debug] uploading to: {} ({})", addr, label);
                                     }
-                                    remote::upload(&addr, &src, &dst, enc_key_for_closure.as_deref(), silent, debug).await
+                                    remote::upload(&addr, &src, &dst, enc_key_for_closure.as_deref(), np, silent, debug).await
                                 }));
                             }
                             // Wait for all uploads to complete

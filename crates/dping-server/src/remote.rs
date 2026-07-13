@@ -99,13 +99,19 @@ fn resolve_remote_enc(
     config: &dping::config::EncryptConfig,
 ) -> Result<Option<[u8; 32]>, Response> {
     let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or("")).unwrap_or("");
-    let is_encrypted = enc_header == "noise";
+    // Requests arriving over the Noise *tunnel* listener carry this internal header;
+    // the HTTP bytes are plaintext but already confidential/authenticated on the wire.
+    let transport_enc = headers
+        .get("x-noise-tunnel")
+        .map(|v| v.to_str().unwrap_or("") == "1")
+        .unwrap_or(false);
+    let is_encrypted = enc_header == "noise" || transport_enc;
 
     match config.require_enc {
         EncryptMode::Yes if !is_encrypted => {
             return Err(json_error(StatusCode::FORBIDDEN, "Encryption required"));
         }
-        EncryptMode::No if is_encrypted => {
+        EncryptMode::No if enc_header == "noise" => {
             return Err(json_error(StatusCode::FORBIDDEN, "Encryption not allowed"));
         }
         _ => {}
@@ -114,11 +120,9 @@ fn resolve_remote_enc(
     if !is_encrypted {
         return Ok(None);
     }
+    // Tunneled request: no application-layer Noise handshake; treat as plaintext HTTP.
     if enc_header != "noise" {
-        return Err(json_error(
-            StatusCode::BAD_REQUEST,
-            "Unsupported encryption algorithm (only 'noise' is supported)",
-        ));
+        return Ok(None);
     }
     let key = match &config.key {
         Some(k) => k.clone(),

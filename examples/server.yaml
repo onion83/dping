@@ -4,6 +4,9 @@ dping-server:
 
   network:
     port: [ 6666 ] #默认端口 所用于 (probe、unlock、shell、remote)
+    # Noise 传输隧道端口：在此端口上，整个 HTTP 对话（请求行、头部、body）都经
+    # Noise_NN_psk0 加密（无需证书）。需配合上方 encrypt.key 使用。留空 [] 则不开启。
+    noise-port: [ 6667 ]
     # 留空 [] = 自动检测：IPv6 可用时绑定 [::] 双栈，否则回退 0.0.0.0
     # 指定 IP: ["0.0.0.0"] 仅 IPv4, ["::"] 双栈, ["0.0.0.0", "::"] 同时绑定
     bind-ip: []

@@ -1,3 +1,4 @@
+mod noise_listener;
 mod probes;
 mod remote;
 mod shell;
@@ -7,8 +8,10 @@ mod unlock;
 use axum::{
     body::{Body, Bytes},
     extract::{Query, State},
-    http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Json},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Json, Response},
+    middleware::{self, Next},
+    extract::Request,
     routing::{get, post, put},
     Router,
 };
@@ -235,6 +238,66 @@ async fn main() -> anyhow::Result<()> {
         handles.push(handle);
     }
 
+    // --- Noise transport tunnel listeners (HTTP-over-Noise) ---
+    let noise_psk = config.probe_server.encrypt.key.as_ref().map(|k| noise::derive_psk(k));
+    let noise_ports = config.network.noise_port.clone();
+    if !noise_ports.is_empty() {
+        match noise_psk {
+            Some(psk) => {
+                // Bind addresses for the noise ports (same bind-ip logic as plaintext).
+                let noise_bind_addrs: Vec<SocketAddr> = if config.network.bind_ip.is_empty() {
+                    let mut addrs = Vec::new();
+                    for port in &noise_ports {
+                        if is_ipv6_supported() {
+                            addrs.push(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], *port)));
+                        } else {
+                            addrs.push(SocketAddr::from(([0, 0, 0, 0], *port)));
+                        }
+                    }
+                    addrs
+                } else {
+                    let mut addrs = Vec::new();
+                    for ip_str in &config.network.bind_ip {
+                        if let Ok(ip) = ip_str.parse::<std::net::IpAddr>() {
+                            for port in &noise_ports {
+                                addrs.push(SocketAddr::new(ip, *port));
+                            }
+                        }
+                    }
+                    addrs
+                };
+
+                // Wrap the router so every request arriving through the tunnel carries
+                // an internal marker header consumed by the encryption-enforcement logic.
+                let noise_app = app
+                    .clone()
+                    .layer(middleware::from_fn(inject_noise_tunnel));
+
+                for addr in &noise_bind_addrs {
+                    let addr = *addr;
+                    let listener = match tokio::net::TcpListener::bind(addr).await {
+                        Ok(l) => l,
+                        Err(e) => {
+                            tracing::error!("Failed to bind Noise listener on {}: {}", addr, e);
+                            continue;
+                        }
+                    };
+                    let nl = noise_listener::NoiseListener::new(listener, psk);
+                    let svc = noise_app.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = axum::serve(nl, svc).await {
+                            tracing::error!("Noise listener on {} error: {}", addr, e);
+                        }
+                    });
+                    tracing::info!("Noise (HTTP-over-Noise) tunnel listening on {}", addr);
+                }
+            }
+            None => {
+                tracing::warn!("noise-port configured but no encryption key set; skipping Noise listener");
+            }
+        }
+    }
+
     tracing::info!("dping-server v{} started", config.version);
     tracing::info!("Probe ports: {:?}", ports);
 
@@ -313,7 +376,10 @@ async fn handle_probe(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Some(reject) = enforce_encryption(&state, &headers) {
+        return reject;
+    }
     let probe_params = build_probe_params(&params);
     let response = build_probe_response(&state, &headers, &params, probe_params).await;
 
@@ -322,7 +388,7 @@ async fn handle_probe(
         header::SERVER,
         format!("dping-server/{}", state.config.version).parse().unwrap(),
     );
-    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response))
+    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response)).into_response()
 }
 
 /// Shared implementation for encrypted POST handlers.
@@ -337,6 +403,51 @@ async fn handle_probe(
 /// Wire format (1-RTT Noise handshake over HTTP):
 ///   * request body = `e_pub(32) || ChaChaPoly(ct_request)`  (X-Enc: noise)
 ///   * response body = `e_pub(32) || ChaChaPoly(ct_response)` (X-Enc: noise)
+
+/// Build a JSON error response as `(StatusCode, HeaderMap, Body)`.
+fn json_err(status: u16, msg: &str) -> (StatusCode, HeaderMap, Body) {
+    let json = serde_json::json!({"status": status, "message": msg});
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    (StatusCode::from_u16(status).unwrap(), h, Body::from(json.to_string().into_bytes()))
+}
+
+/// Enforce `require_enc` for the plaintext GET handlers.
+///
+/// Returns `Some(response)` when the request must be rejected: encryption required
+/// but absent, or encryption forbidden but present. `transport_enc` covers requests
+/// that arrived over the Noise *tunnel* listener (already encrypted on the wire).
+fn enforce_encryption(state: &AppState, headers: &HeaderMap) -> Option<Response> {
+    use dping::config::EncryptMode;
+
+    let transport_enc = headers
+        .get("x-noise-tunnel")
+        .map(|v| v.to_str().unwrap_or("") == "1")
+        .unwrap_or(false);
+    let is_encrypted = headers
+        .get("X-Enc")
+        .map(|v| v.to_str().unwrap_or("") == "noise")
+        .unwrap_or(false);
+    let encrypted = is_encrypted || transport_enc;
+
+    let reject = match &state.config.probe_server.encrypt.require_enc {
+        EncryptMode::Yes if !encrypted => Some((403u16, "Encryption required")),
+        EncryptMode::No if is_encrypted => Some((403u16, "Encryption not allowed")),
+        _ => None,
+    };
+    reject.map(|(s, m)| json_err(s, m).into_response())
+}
+
+/// axum middleware used by the Noise *tunnel* listener: tag every request that
+/// arrived through the encrypted tunnel so the encryption-enforcement logic treats
+/// it as already confidential/authenticated (the HTTP bytes are plaintext but were
+/// carried inside the Noise session).
+async fn inject_noise_tunnel(mut req: Request, next: Next) -> Response {
+    req.headers_mut()
+        .insert("x-noise-tunnel", HeaderValue::from_static("1"));
+    next.run(req).await
+}
+
 async fn handle_encrypted_post<F>(
     state: Arc<AppState>,
     headers: HeaderMap,
@@ -352,17 +463,19 @@ where
 {
     use dping::config::EncryptMode;
 
-    // Check if request is encrypted
+    // Check if request is encrypted (application-layer Noise header).
     let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or(""));
     let is_encrypted = enc_header.map(|v| v == "noise").unwrap_or(false);
 
-    // Helper: build JSON error response as Body
-    let json_err = |status: u16, msg: &str| -> (StatusCode, HeaderMap, Body) {
-        let json = serde_json::json!({"status": status, "message": msg});
-        let mut h = HeaderMap::new();
-        h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-        (StatusCode::from_u16(status).unwrap(), h, Body::from(json.to_string().into_bytes()))
-    };
+    // Transport-layer encryption: the request arrived over the Noise *tunnel*
+    // listener, which injects this internal header. The HTTP bytes are plaintext
+    // but are already confidential/authenticated on the wire.
+    let transport_enc = headers
+        .get("x-noise-tunnel")
+        .map(|v| v.to_str().unwrap_or("") == "1")
+        .unwrap_or(false);
+
+    let encrypted = is_encrypted || transport_enc;
 
     // Validate encryption algorithm if X-Enc header is present
     if let Some(algo) = enc_header {
@@ -374,7 +487,7 @@ where
     // Validate encryption mode
     match &state.config.probe_server.encrypt.require_enc {
         EncryptMode::Yes => {
-            if !is_encrypted {
+            if !encrypted {
                 return json_err(403, "Encryption required");
             }
         }
@@ -386,6 +499,16 @@ where
         EncryptMode::Follow => {
             // Follow client: accept both
         }
+    }
+
+    // Transport tunnel: body is already plaintext JSON (protected by the tunnel).
+    if transport_enc {
+        let params: HashMap<String, String> = match serde_json::from_slice::<HashMap<String, String>>(&body) {
+            Ok(p) => p,
+            Err(e) => return json_err(400, &format!("Invalid JSON: {}", e)),
+        };
+        let response = build_response(&*state, &headers, &params).await;
+        return build_json_response(&state, response);
     }
 
     // Parse body based on encryption
@@ -474,7 +597,10 @@ async fn handle_unlock(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Some(reject) = enforce_encryption(&state, &headers) {
+        return reject;
+    }
     let response = build_unlock_response(&state, &headers, &params).await;
 
     let mut resp_headers = HeaderMap::new();
@@ -482,7 +608,7 @@ async fn handle_unlock(
         header::SERVER,
         format!("dping-server/{}", state.config.version).parse().unwrap(),
     );
-    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response))
+    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response)).into_response()
 }
 
 /// Handle encrypted POST requests to /unlock
@@ -677,7 +803,10 @@ async fn handle_shell(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Some(reject) = enforce_encryption(&state, &headers) {
+        return reject;
+    }
     let response = build_shell_response(&state, &headers, &params).await;
 
     let mut resp_headers = HeaderMap::new();
@@ -685,7 +814,7 @@ async fn handle_shell(
         header::SERVER,
         format!("dping-server/{}", state.config.version).parse().unwrap(),
     );
-    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response))
+    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response)).into_response()
 }
 
 /// Handle encrypted POST requests to /shell

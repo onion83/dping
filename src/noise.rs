@@ -291,6 +291,328 @@ fn chunk_nonce(index: u64) -> Nonce {
     Nonce::from(n)
 }
 
+// ===== Transport mode: tunnel an entire byte stream (e.g. HTTP) through Noise =====
+//
+// After the 1-RTT handshake both peers call `Split(ck)` and derive two independent
+// ChaCha20-Poly1305 session keys. All subsequent bytes travel as length-prefixed
+// AEAD frames. This lets the *full* HTTP conversation (request line, headers, body)
+// flow inside the encrypted tunnel — so packet capture sees only the handshake plus
+// a stream of ciphertext frames. No certificates / PKI are involved; the PSK is the
+// sole trust anchor (same as the application-layer mode).
+
+/// Transport session keys. `send_key` encrypts bytes this peer writes; `recv_key`
+/// decrypts bytes the peer writes.
+pub struct NoiseSession {
+    send_key: [u8; 32],
+    recv_key: [u8; 32],
+}
+
+/// `Split(ck)` → two 32-byte keys. Key 1 is for initiator→responder, key 2 for the
+/// reverse direction (per the Noise spec).
+fn split_keys(ck: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
+    let hk = Hkdf::<Sha256>::new(Some(ck), &[]);
+    let mut okm = [0u8; 64];
+    hk.expand(&[], &mut okm)
+        .expect("HKDF expand to 64 bytes is always valid");
+    let mut k1 = [0u8; 32];
+    k1.copy_from_slice(&okm[..32]);
+    let mut k2 = [0u8; 32];
+    k2.copy_from_slice(&okm[32..]);
+    (k1, k2)
+}
+
+impl NoiseInitiator {
+    /// Finish the handshake and derive transport keys.
+    ///
+    /// Returns the decrypted message-2 payload (normally empty for the tunnel
+    /// handshake) and the [`NoiseSession`] used to wrap the byte stream.
+    ///
+    /// Crucially, the session keys are split from the *post-message-2* chaining key
+    /// `MixKey(ck0, DH(e_i, e_r))`, identical to what the responder derives in
+    /// [`NoiseResponder::into_transport_session`]. (The application-layer
+    /// [`NoiseInitiator::read_response`] only uses that key transiently to open the
+    /// payload and never stores it, so we recompute it here.)
+    pub fn read_response_session(&self, msg2: &[u8]) -> Result<(Vec<u8>, NoiseSession)> {
+        if msg2.len() < 32 {
+            anyhow::bail!("Noise response too short");
+        }
+        let (e_r_pub_bytes, ct2) = msg2.split_at(32);
+        let e_r_pub = PublicKey::from(
+            <[u8; 32]>::try_from(e_r_pub_bytes).map_err(|_| {
+                anyhow::anyhow!("Noise response ephemeral key has wrong length")
+            })?,
+        );
+        let h = mix_hash(&self.h, e_r_pub_bytes);
+        let shared = StaticSecret::from(self.eph).diffie_hellman(&e_r_pub);
+        let ck = mix_key(&self.ck, shared.as_bytes());
+        let payload = open(&ck, &h, ct2)?;
+        let (k1, k2) = split_keys(&ck);
+        // Initiator transmits with k1, receives with k2.
+        Ok((payload, NoiseSession { send_key: k1, recv_key: k2 }))
+    }
+}
+
+impl NoiseResponder {
+    /// Derive transport keys after sealing message 2.
+    ///
+    /// Reciprocally, the responder transmits with k2 and receives with k1.
+    pub fn into_transport_session(&self) -> NoiseSession {
+        let shared = StaticSecret::from(self.eph).diffie_hellman(&PublicKey::from(self.peer));
+        let ck = mix_key(&self.ck, shared.as_bytes());
+        let (k1, k2) = split_keys(&ck);
+        NoiseSession {
+            send_key: k2,
+            recv_key: k1,
+        }
+    }
+}
+
+/// Client: begin a transport-mode handshake (no application payload in message 1).
+pub fn begin_transport(psk: &[u8; 32]) -> Result<(Vec<u8>, NoiseInitiator)> {
+    begin_request(psk, &[])
+}
+
+/// Server: open a transport-mode handshake message 1; returns the *sealed* message
+/// 2 (the `e_pub || ChaChaPoly` bytes the client must read) and the responder state.
+///
+/// Unlike the application-layer [`open_request`] (which returns the *decrypted*
+/// request payload), the transport handshake sends the client a Noise message 2
+/// carrying an empty payload; the interesting data flows later, inside the tunnel.
+pub fn open_transport(psk: &[u8; 32], msg1: &[u8]) -> Result<(Vec<u8>, NoiseResponder)> {
+    let (_payload, responder) = open_request(psk, msg1)?;
+    let msg2 = responder.seal_response(&[])?;
+    Ok((msg2, responder))
+}
+
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+/// Maximum plaintext carried in a single Noise transport frame (64 KiB).
+const NOISE_FRAME_PLAIN: usize = 1 << 16;
+
+/// A bidirectional Noise-encrypted stream wrapping any `AsyncRead + AsyncWrite` I/O
+/// (typically a `tokio::net::TcpStream`).
+///
+/// Wire framing (per direction, independent nonce counter):
+///   * `len: u32 BE` — ciphertext length (length itself is not encrypted; it leaks
+///     frame sizes exactly like TLS record lengths do, which is acceptable).
+///   * `ct` — `ChaChaPoly(send_key, nonce=counter, plaintext)` (includes 16-byte tag).
+pub struct NoiseStream<S> {
+    inner: S,
+    session: NoiseSession,
+    send_nonce: u64,
+    recv_nonce: u64,
+    /// Ciphertext bytes still pending to be written into `inner`.
+    out: Vec<u8>,
+    out_pos: usize,
+    /// Raw ciphertext received from `inner`, not yet parsed into frames.
+    in_buf: Vec<u8>,
+    in_pos: usize,
+    /// Decrypted plaintext ready to be read out.
+    dec: Vec<u8>,
+    dec_pos: usize,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> NoiseStream<S> {
+    /// Wrap `inner` with an established [`NoiseSession`].
+    pub fn new(inner: S, session: NoiseSession) -> Self {
+        Self {
+            inner,
+            session,
+            send_nonce: 0,
+            recv_nonce: 0,
+            out: Vec::with_capacity(8),
+            out_pos: 0,
+            in_buf: Vec::with_capacity(8),
+            in_pos: 0,
+            dec: Vec::with_capacity(NOISE_FRAME_PLAIN),
+            dec_pos: 0,
+        }
+    }
+
+    fn seal_frame(&mut self, plaintext: &[u8]) -> Vec<u8> {
+        let ct = seal_chunk(&self.session.send_key, self.send_nonce, plaintext);
+        self.send_nonce += 1;
+        let mut frame = Vec::with_capacity(4 + ct.len());
+        frame.extend_from_slice(&(ct.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&ct);
+        frame
+    }
+
+    fn open_frame(&mut self, ct: &[u8]) -> Result<Vec<u8>> {
+        let pt = open_chunk(&self.session.recv_key, self.recv_nonce, ct)
+            .map_err(|e| anyhow::anyhow!("Noise transport frame decrypt failed: {}", e))?;
+        self.recv_nonce += 1;
+        Ok(pt)
+    }
+
+    /// Try to flush pending ciphertext to `inner`.
+    fn poll_flush_out<'a>(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        while self.out_pos < self.out.len() {
+            match Pin::new(&mut self.inner).poll_write(cx, &self.out[self.out_pos..]) {
+                Poll::Ready(Ok(0)) => {
+                    return Poll::Ready(Err(std::io::Error::new(
+                        std::io::ErrorKind::WriteZero,
+                        "failed to write to underlying stream",
+                    )))
+                }
+                Poll::Ready(Ok(n)) => self.out_pos += n,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+        self.out.clear();
+        self.out_pos = 0;
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for NoiseStream<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+
+        loop {
+            // 1. Serve already-decrypted plaintext first.
+            if this.dec_pos < this.dec.len() {
+                let remaining = &this.dec[this.dec_pos..];
+                let n = remaining.len().min(buf.remaining());
+                buf.put_slice(&remaining[..n]);
+                this.dec_pos += n;
+                return Poll::Ready(Ok(()));
+            }
+
+            // 2. Parse as many complete frames as are buffered.
+            if this.in_pos + 4 <= this.in_buf.len() {
+                let len = u32::from_be_bytes([
+                    this.in_buf[this.in_pos],
+                    this.in_buf[this.in_pos + 1],
+                    this.in_buf[this.in_pos + 2],
+                    this.in_buf[this.in_pos + 3],
+                ]) as usize;
+                if this.in_buf.len() >= this.in_pos + 4 + len {
+                    let ct_start = this.in_pos + 4;
+                    // Copy the frame out to avoid borrowing `in_buf` across the
+                    // `&mut self` call to `open_frame`.
+                    let ct = this.in_buf[ct_start..ct_start + len].to_vec();
+                    match this.open_frame(&ct) {
+                        Ok(pt) => {
+                            this.in_pos = ct_start + len;
+                            this.dec.extend_from_slice(&pt);
+                        }
+                        Err(e) => {
+                            return Poll::Ready(Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                e.to_string(),
+                            )))
+                        }
+                    }
+                    continue;
+                }
+                // Incomplete frame — need more bytes.
+            }
+
+            // 3. Need more ciphertext from `inner`.
+            if this.in_pos > 0 {
+                this.in_buf.drain(..this.in_pos);
+                this.in_pos = 0;
+            }
+            if this.dec_pos > 0 {
+                this.dec.drain(..this.dec_pos);
+                this.dec_pos = 0;
+            }
+            if this.out_pos > 0 {
+                // Flush any pending output while we wait for input.
+                if let Poll::Ready(Err(e)) = this.poll_flush_out(cx) {
+                    return Poll::Ready(Err(e));
+                }
+            }
+
+            let mut tmp = [0u8; 8192];
+            let mut rb = ReadBuf::new(&mut tmp);
+            match Pin::new(&mut this.inner).poll_read(cx, &mut rb) {
+                Poll::Ready(Ok(())) => {
+                    let n = rb.filled().len();
+                    if n == 0 {
+                        // EOF: a trailing partial frame is an error.
+                        if this.in_pos < this.in_buf.len() {
+                            return Poll::Ready(Err(std::io::Error::new(
+                                std::io::ErrorKind::UnexpectedEof,
+                                "truncated Noise transport frame",
+                            )));
+                        }
+                        return Poll::Ready(Ok(()));
+                    }
+                    this.in_buf.extend_from_slice(rb.filled());
+                    continue;
+                }
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for NoiseStream<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+
+        // If ciphertext is still buffered, flush it before accepting new plaintext.
+        if this.out_pos < this.out.len() {
+            match this.poll_flush_out(cx) {
+                Poll::Ready(Ok(())) => {}
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+
+        // Accept the new plaintext as a single frame.
+        let frame = this.seal_frame(buf);
+        this.out.extend_from_slice(&frame);
+
+        match this.poll_flush_out(cx) {
+            Poll::Ready(Ok(())) => Poll::Ready(Ok(buf.len())),
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        match this.poll_flush_out(cx) {
+            Poll::Ready(Ok(())) => Pin::new(&mut this.inner).poll_flush(cx),
+            other => other,
+        }
+    }
+
+    fn poll_shutdown(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        match this.poll_flush_out(cx) {
+            Poll::Ready(Ok(())) => Pin::new(&mut this.inner).poll_shutdown(cx),
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,5 +702,55 @@ mod tests {
         let last = enc.len() - 1;
         enc[last] ^= 0x01;
         assert!(open_stream(&key, &enc).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_transport_tunnel_roundtrip() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let psk = derive_psk("tunnel-secret");
+
+        // Two connected in-memory streams standing in for the TCP sockets.
+        let (client_sock, mut server_sock) = tokio::io::duplex(16 * 1024);
+
+        let server_task = tokio::spawn(async move {
+            let mut msg1 = vec![0u8; 48];
+            server_sock.read_exact(&mut msg1).await.unwrap();
+            let (msg2, responder) = open_transport(&psk, &msg1).unwrap();
+            let mut s = server_sock; // move
+            s.write_all(&msg2).await.unwrap();
+            let session = responder.into_transport_session();
+            let mut ns = NoiseStream::new(s, session);
+            let mut buf = Vec::new();
+            ns.read_to_end(&mut buf).await.unwrap();
+            // The plaintext HTTP request must arrive intact inside the tunnel.
+            assert_eq!(buf, b"GET /probe?target=1.2.3.4 HTTP/1.1\r\nHost: x\r\n\r\n");
+            ns.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")
+                .await
+                .unwrap();
+            ns.flush().await.unwrap();
+            // Half-close the write side so the peer's read_to_end returns.
+            ns.shutdown().await.unwrap();
+        });
+
+        let (msg1, init) = begin_transport(&psk).unwrap();
+        let mut c = client_sock;
+        c.write_all(&msg1).await.unwrap();
+        let mut msg2 = vec![0u8; 48];
+        c.read_exact(&mut msg2).await.unwrap();
+        let (_payload, session) = init.read_response_session(&msg2).unwrap();
+        let mut ns = NoiseStream::new(c, session);
+        ns.write_all(b"GET /probe?target=1.2.3.4 HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        ns.flush().await.unwrap();
+        // Half-close the write side so the server's read_to_end returns.
+        ns.shutdown().await.unwrap();
+
+        let mut buf = Vec::new();
+        ns.read_to_end(&mut buf).await.unwrap();
+        assert_eq!(buf, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi");
+
+        server_task.await.unwrap();
     }
 }

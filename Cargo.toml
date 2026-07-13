@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2026.7.3"
+version = "2026.7.12"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/onion/dping"
@@ -23,7 +23,11 @@ repository = "https://github.com/onion/dping"
 tokio = { version = "1", features = ["full"] }
 # HTTP server/client
 axum = "0.8"
-reqwest = { version = "0.13", features = ["json", "rustls", "stream"], default-features = false }
+# Pinned to 0.12 because 0.13 removed `ClientBuilder::connector()` (the public
+# `Connect`-based custom connector API) in favor of `connector_layer`, whose
+# private `Unnameable`/`BoxedConnectorService` types make plugging in our
+# NoiseConnector impossible. 0.12 still exposes `.connector(C: Connect)` which we use.
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -89,6 +93,7 @@ indicatif = "0.17"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 num_cpus.workspace = true
 url.workspace = true
 anyhow.workspace = true

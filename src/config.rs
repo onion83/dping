@@ -50,6 +50,12 @@ pub struct NetworkConfig {
     /// Default port for probe/unlock/shell/remote (default: [6666])
     #[serde(default = "default_network_ports")]
     pub port: Vec<u16>,
+    /// Port(s) for the Noise *transport* tunnel (HTTP-over-Noise). When set and a
+    /// PSK is configured, the server also listens here and serves the same API over
+    /// an encrypted Noise channel — hiding the request line, headers and body from
+    /// packet capture. Off (empty) by default.
+    #[serde(default, rename = "noise-port")]
+    pub noise_port: Vec<u16>,
     #[serde(default, rename = "bind-ip")]
     pub bind_ip: Vec<String>,
     #[serde(default, rename = "bind-interface")]
@@ -64,6 +70,7 @@ impl Default for NetworkConfig {
     fn default() -> Self {
         Self {
             port: default_network_ports(),
+            noise_port: Vec::new(),
             bind_ip: Vec::new(),
             bind_interface: Vec::new(),
         }

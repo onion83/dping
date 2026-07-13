@@ -6,6 +6,8 @@ use dping::noise;
 use std::collections::HashMap;
 use colored::*;
 
+use crate::noise_http;
+
 /// Build query string from probe args with soft tolerance
 /// Only includes parameters relevant to the probe type
 pub fn build_probe_query(args: &crate::ProbeArgs) -> String {
@@ -116,28 +118,71 @@ fn get_client_version() -> String {
     format!("dping-cli/{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Run probes against endpoints sequentially
-/// 
-/// If enc_key is provided, use encrypted POST requests instead of GET
-pub async fn probe_sequential(endpoints: &[String], query: &str, enc_key: Option<&str>, request_method: &str, debug: bool) -> anyhow::Result<Vec<Value>> {
-    let client = reqwest::Client::builder()
+/// Build the plaintext HTTP client (used when no PSK / transport tunnel is active).
+fn build_http_client() -> anyhow::Result<reqwest::Client> {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
-        .build()?;
+        .build()
+        .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {}", e))
+}
+
+/// Rewrite `host:port` to point at the server's Noise listener port when transport
+/// mode is enabled (the tunnel listens on a dedicated port).
+pub(crate) fn tunnel_endpoint(endpoint: &str, noise_port: u16) -> String {
+    // IPv6 literal: [::1]:port
+    if endpoint.starts_with('[') {
+        if let Some(idx) = endpoint.rfind(':') {
+            return format!("{}:{}", &endpoint[..idx], noise_port);
+        }
+        return endpoint.to_string();
+    }
+    match endpoint.rfind(':') {
+        Some(idx) => format!("{}:{}", &endpoint[..idx], noise_port),
+        None => format!("{}:{}", endpoint, noise_port),
+    }
+}
+
+/// Run probes against endpoints sequentially.
+///
+/// When `enc_key` is set the whole HTTP exchange is tunneled through Noise (transport
+/// mode) — the request line, headers and body are all encrypted, so packet capture
+/// sees only the handshake plus ciphertext frames. `noise_port` is the server's
+/// Noise listener port used in that case.
+pub async fn probe_sequential(
+    endpoints: &[String],
+    query: &str,
+    enc_key: Option<&str>,
+    request_method: &str,
+    noise_port: u16,
+    debug: bool,
+) -> anyhow::Result<Vec<Value>> {
+    let transport = enc_key.is_some();
+    let client = if !transport {
+        Some(build_http_client()?)
+    } else {
+        None
+    };
 
     let mut results = Vec::new();
     for endpoint in endpoints {
         if debug {
             print_debug_header(endpoint);
         }
-        
-        let result = if request_method == "POST" {
-            // POST request (may or may not be encrypted)
-            probe_single_post(&client, endpoint, query, enc_key, debug).await
+
+        let ep = if transport {
+            tunnel_endpoint(endpoint, noise_port)
         } else {
-            // Unencrypted GET request
-            probe_single_get(&client, endpoint, query, debug).await
+            endpoint.clone()
         };
-        
+
+        let result = if transport {
+            probe_single_tunnel(&ep, query, enc_key.unwrap(), request_method, debug).await
+        } else if request_method == "POST" {
+            probe_single_post(client.as_ref().unwrap(), &ep, query, None, false, debug).await
+        } else {
+            probe_single_get(client.as_ref().unwrap(), &ep, query, debug).await
+        };
+
         match result {
             Ok(v) => results.push(v),
             Err(e) => {
@@ -193,14 +238,59 @@ async fn probe_single_get(client: &reqwest::Client, endpoint: &str, query: &str,
     Ok(value)
 }
 
+/// Single request tunneled through the Noise transport session.
+///
+/// The whole HTTP exchange is encrypted; the server sees a normal plaintext HTTP
+/// request inside the tunnel. `enc_key` is the PSK passphrase; `ep` must already
+/// point at the Noise listener port (see [`tunnel_endpoint`]).
+async fn probe_single_tunnel(
+    ep: &str,
+    query: &str,
+    enc_key: &str,
+    request_method: &str,
+    debug: bool,
+) -> anyhow::Result<Value> {
+    let psk = noise::derive_psk(enc_key);
+    let path = api_path_from_query(query);
+    let ua = get_client_version();
+
+    let (status, body) = if request_method == "POST" {
+        let params: HashMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        let json = serde_json::to_vec(&params)?;
+        noise_http::tunnel_request(ep, &psk, "POST", path, Some(json), Some("application/json"), &[], &ua).await?
+    } else {
+        let uri = format!("{}?{}", path, query);
+        noise_http::tunnel_request(ep, &psk, "GET", &uri, None, None, &[], &ua).await?
+    };
+
+    let body_str = String::from_utf8_lossy(&body);
+    if debug {
+        print_debug_response(ep, status, true, &reqwest::header::HeaderMap::new(), &body_str);
+    }
+
+    if status != 200 {
+        if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
+            return Ok(v);
+        }
+        anyhow::bail!("Noise tunnel request to {} failed with status {}", ep, status);
+    }
+
+    let value: Value = serde_json::from_str(&body_str)?;
+    Ok(value)
+}
+
 /// Single POST request (encrypted or unencrypted)
-async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str, enc_key: Option<&str>, debug: bool) -> anyhow::Result<Value> {
+async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str, enc_key: Option<&str>, transport: bool, debug: bool) -> anyhow::Result<Value> {
     // Parse query string into HashMap
     let params: std::collections::HashMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
         .into_owned()
         .collect();
     
-    let is_encrypted = enc_key.is_some();
+    // Application-layer Noise encryption (legacy path). When `transport` is set the
+    // whole HTTP exchange is already tunneled, so the body stays plaintext JSON.
+    let is_encrypted = enc_key.is_some() && !transport;
 
     let path = api_path_from_query(query);
 
@@ -267,13 +357,23 @@ async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str
     Ok(value)
 }
 
-/// Run probes against endpoints in parallel
-/// 
-/// If enc_key is provided, use encrypted POST requests instead of GET
-pub async fn probe_parallel(endpoints: &[String], query: &str, enc_key: Option<&str>, request_method: &str, debug: bool) -> anyhow::Result<Vec<Value>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?;
+/// Run probes against endpoints in parallel.
+///
+/// See [`probe_sequential`] for the transport-mode (Noise tunnel) semantics.
+pub async fn probe_parallel(
+    endpoints: &[String],
+    query: &str,
+    enc_key: Option<&str>,
+    request_method: &str,
+    noise_port: u16,
+    debug: bool,
+) -> anyhow::Result<Vec<Value>> {
+    let transport = enc_key.is_some();
+    let client = if !transport {
+        Some(build_http_client()?)
+    } else {
+        None
+    };
 
     let mut handles = Vec::new();
     for endpoint in endpoints {
@@ -282,15 +382,30 @@ pub async fn probe_parallel(endpoints: &[String], query: &str, enc_key: Option<&
         let query = query.to_string();
         let enc_key = enc_key.map(|k| k.to_string());
         let request_method = request_method.to_string();
-        
+
         handles.push(tokio::spawn(async move {
             if debug {
                 print_debug_header(&endpoint);
             }
-            
-            if request_method == "POST" {
+
+            let ep = if transport {
+                tunnel_endpoint(&endpoint, noise_port)
+            } else {
+                endpoint.clone()
+            };
+
+            if transport {
+                match probe_single_tunnel(&ep, &query, enc_key.as_deref().unwrap(), &request_method, debug).await {
+                    Ok(v) => v,
+                    Err(e) => serde_json::json!({
+                        "status": 0,
+                        "message": format!("{}", e),
+                        "server": endpoint,
+                    }),
+                }
+            } else if request_method == "POST" {
                 // POST request (may or may not be encrypted)
-                match probe_single_post(&client, &endpoint, &query, enc_key.as_deref(), debug).await {
+                match probe_single_post(client.as_ref().unwrap(), &ep, &query, None, false, debug).await {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({
                         "status": 0,
@@ -300,7 +415,7 @@ pub async fn probe_parallel(endpoints: &[String], query: &str, enc_key: Option<&
                 }
             } else {
                 // Unencrypted GET request
-                match probe_single_get(&client, &endpoint, &query, debug).await {
+                match probe_single_get(client.as_ref().unwrap(), &ep, &query, debug).await {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({
                         "status": 0,
