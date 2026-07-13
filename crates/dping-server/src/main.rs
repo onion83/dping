@@ -7,7 +7,7 @@ mod unlock;
 
 use axum::{
     body::{Body, Bytes},
-    extract::{Query, State},
+    extract::{ConnectInfo, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Json, Response},
     middleware::{self, Next},
@@ -22,6 +22,7 @@ use dping::{
     noise,
     proto::{ApiData, ApiResponse, ClientInfo, ServerInfo},
 };
+use crate::noise_listener::ConnInfo;
 use probes::{execute_probe, ProbeParams};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -169,7 +170,11 @@ async fn main() -> anyhow::Result<()> {
             // Reject any unregistered path to avoid info leakage
             (StatusCode::FORBIDDEN, "403 Forbidden")
         })
-        .with_state(app_state);
+        .with_state(app_state)
+        // A single app serves both plaintext and tunneled connections. The
+        // middleware tags tunneled connections (via per-connection ConnInfo) so
+        // the encryption-enforcement logic treats them as already confidential.
+        .layer(middleware::from_fn(inject_noise_tunnel));
 
     // Bind to configured ports and IPs
     let ports = if config.network.port.is_empty() {
@@ -205,6 +210,16 @@ async fn main() -> anyhow::Result<()> {
         addrs
     };
 
+    // Noise tunnel PSK (if configured). The tunnel shares the API port and is
+    // auto-detected per connection (see UnifiedListener), so no separate port
+    // is required.
+    let noise_psk = config.probe_server.encrypt.key.as_ref().map(|k| noise::derive_psk(k));
+    if !config.network.noise_port.is_empty() {
+        tracing::warn!(
+            "network.noise-port is deprecated; the Noise tunnel now shares network.port (auto-detected per connection)"
+        );
+    }
+
     let mut handles = Vec::new();
     for bind_addr in &bind_addrs {
         let bind_addr = *bind_addr;
@@ -231,71 +246,16 @@ async fn main() -> anyhow::Result<()> {
             let std_listener: std::net::TcpListener = socket.into();
             std_listener.set_nonblocking(true)?;
             let listener = TcpListener::from_std(std_listener)?;
-            tracing::info!("Probe server listening on {}", bind_addr);
-            axum::serve(listener, app).await?;
+            // Serve both plaintext HTTP/1.1 and Noise-tunneled HTTP on this one
+            // port; the listener auto-detects each connection's mode. The
+            // make-service injects `ConnInfo` (tunnel flag) per connection so the
+            // `inject_noise_tunnel` middleware can tag tunneled requests.
+            let unified = noise_listener::UnifiedListener::new(listener, noise_psk);
+            tracing::info!("Probe server listening on {} (plaintext + Noise tunnel auto-detect)", bind_addr);
+            axum::serve(unified, app.into_make_service_with_connect_info::<ConnInfo>()).await?;
             Ok::<_, anyhow::Error>(())
         });
         handles.push(handle);
-    }
-
-    // --- Noise transport tunnel listeners (HTTP-over-Noise) ---
-    let noise_psk = config.probe_server.encrypt.key.as_ref().map(|k| noise::derive_psk(k));
-    let noise_ports = config.network.noise_port.clone();
-    if !noise_ports.is_empty() {
-        match noise_psk {
-            Some(psk) => {
-                // Bind addresses for the noise ports (same bind-ip logic as plaintext).
-                let noise_bind_addrs: Vec<SocketAddr> = if config.network.bind_ip.is_empty() {
-                    let mut addrs = Vec::new();
-                    for port in &noise_ports {
-                        if is_ipv6_supported() {
-                            addrs.push(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], *port)));
-                        } else {
-                            addrs.push(SocketAddr::from(([0, 0, 0, 0], *port)));
-                        }
-                    }
-                    addrs
-                } else {
-                    let mut addrs = Vec::new();
-                    for ip_str in &config.network.bind_ip {
-                        if let Ok(ip) = ip_str.parse::<std::net::IpAddr>() {
-                            for port in &noise_ports {
-                                addrs.push(SocketAddr::new(ip, *port));
-                            }
-                        }
-                    }
-                    addrs
-                };
-
-                // Wrap the router so every request arriving through the tunnel carries
-                // an internal marker header consumed by the encryption-enforcement logic.
-                let noise_app = app
-                    .clone()
-                    .layer(middleware::from_fn(inject_noise_tunnel));
-
-                for addr in &noise_bind_addrs {
-                    let addr = *addr;
-                    let listener = match tokio::net::TcpListener::bind(addr).await {
-                        Ok(l) => l,
-                        Err(e) => {
-                            tracing::error!("Failed to bind Noise listener on {}: {}", addr, e);
-                            continue;
-                        }
-                    };
-                    let nl = noise_listener::NoiseListener::new(listener, psk);
-                    let svc = noise_app.clone();
-                    tokio::spawn(async move {
-                        if let Err(e) = axum::serve(nl, svc).await {
-                            tracing::error!("Noise listener on {} error: {}", addr, e);
-                        }
-                    });
-                    tracing::info!("Noise (HTTP-over-Noise) tunnel listening on {}", addr);
-                }
-            }
-            None => {
-                tracing::warn!("noise-port configured but no encryption key set; skipping Noise listener");
-            }
-        }
     }
 
     tracing::info!("dping-server v{} started", config.version);
@@ -438,13 +398,19 @@ fn enforce_encryption(state: &AppState, headers: &HeaderMap) -> Option<Response>
     reject.map(|(s, m)| json_err(s, m).into_response())
 }
 
-/// axum middleware used by the Noise *tunnel* listener: tag every request that
-/// arrived through the encrypted tunnel so the encryption-enforcement logic treats
-/// it as already confidential/authenticated (the HTTP bytes are plaintext but were
-/// carried inside the Noise session).
-async fn inject_noise_tunnel(mut req: Request, next: Next) -> Response {
-    req.headers_mut()
-        .insert("x-noise-tunnel", HeaderValue::from_static("1"));
+/// axum middleware applied to the single unified listener: tag every request
+/// that arrived through the encrypted tunnel (per-connection `ConnInfo.tunnel`)
+/// so the encryption-enforcement logic treats it as already confidential/
+/// authenticated. Plaintext connections are left untouched.
+async fn inject_noise_tunnel(
+    ConnectInfo(info): ConnectInfo<ConnInfo>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    if info.tunnel {
+        req.headers_mut()
+            .insert("x-noise-tunnel", HeaderValue::from_static("1"));
+    }
     next.run(req).await
 }
 

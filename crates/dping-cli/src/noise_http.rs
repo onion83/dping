@@ -20,9 +20,15 @@ use tokio::net::TcpStream;
 /// `e_pub(32) || ChaChaPoly_tag(16)`.
 const NOISE_MSG_LEN: usize = 48;
 
+/// 4-byte magic prepended to the handshake so the server can auto-detect a
+/// tunnel connection on a shared port. Collides with no HTTP/1.1 method token.
+const TUNNEL_MAGIC: &[u8; 4] = b"NOIS";
+
 /// Perform one HTTP request over a Noise transport tunnel.
 ///
-/// * `endpoint`     — `host:port` of the server's Noise listener (e.g. `127.0.0.1:6667`).
+/// * `endpoint`     — `host:port` of the server's API (the Noise tunnel shares
+///                     the same port as plaintext HTTP; the server detects it via
+///                     the `NOIS` magic prefix and upgrades the connection).
 /// * `psk`          — 32-byte Noise PSK derived from the user passphrase.
 /// * `method`       — `"GET"` / `"POST"` / ...
 /// * `path_and_query` — origin-form target, e.g. `/probe?target=1.2.3.4`.
@@ -45,9 +51,12 @@ pub async fn tunnel_request(
         .await
         .with_context(|| format!("Noise tunnel: failed to connect to {}", endpoint))?;
 
-    // 1-RTT Noise handshake: send message 1, read message 2.
+    // 1-RTT Noise handshake: send the tunnel magic + message 1, read message 2.
     let (msg1, init) = begin_transport(psk)?;
-    tcp.write_all(&msg1)
+    let mut handshake = Vec::with_capacity(4 + msg1.len());
+    handshake.extend_from_slice(TUNNEL_MAGIC);
+    handshake.extend_from_slice(&msg1);
+    tcp.write_all(&handshake)
         .await
         .context("Noise tunnel: handshake write failed")?;
     tcp.flush().await?;

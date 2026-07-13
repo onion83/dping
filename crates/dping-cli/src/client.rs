@@ -126,20 +126,15 @@ fn build_http_client() -> anyhow::Result<reqwest::Client> {
         .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {}", e))
 }
 
-/// Rewrite `host:port` to point at the server's Noise listener port when transport
-/// mode is enabled (the tunnel listens on a dedicated port).
-pub(crate) fn tunnel_endpoint(endpoint: &str, noise_port: u16) -> String {
-    // IPv6 literal: [::1]:port
-    if endpoint.starts_with('[') {
-        if let Some(idx) = endpoint.rfind(':') {
-            return format!("{}:{}", &endpoint[..idx], noise_port);
-        }
-        return endpoint.to_string();
-    }
-    match endpoint.rfind(':') {
-        Some(idx) => format!("{}:{}", &endpoint[..idx], noise_port),
-        None => format!("{}:{}", endpoint, noise_port),
-    }
+/// Resolve the `host:port` to connect to when transport (Noise tunnel) mode is
+/// enabled.
+///
+/// The tunnel shares the server's regular API port — the server auto-detects the
+/// tunnel per connection via the `NOIS` magic prefix, so no separate port is
+/// needed. `noise_port` is retained only for backward compatibility with existing
+/// CLI invocations and is intentionally ignored here.
+pub(crate) fn tunnel_endpoint(endpoint: &str, _noise_port: u16) -> String {
+    endpoint.to_string()
 }
 
 /// Run probes against endpoints sequentially.
