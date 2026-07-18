@@ -71,6 +71,44 @@ pub fn parse_target(target: &str, default_path: &str) -> ParsedTarget {
         }
     }
 
+    // 不是 URL — 先尝试 host:port 形式：
+    //   [::1]:8080 / example.com:8080 / 1.2.3.4:8080
+    // 此前这些输入会整串被当作主机名（含端口号），导致后续解析失败。
+    if target.starts_with('[') {
+        if let Some(end) = target.find(']') {
+            let inner = &target[1..end];
+            let rest = &target[end + 1..];
+            if let Some(port_str) = rest.strip_prefix(':') {
+                if let Ok(port) = port_str.parse::<u16>() {
+                    return ParsedTarget {
+                        host: inner.to_string(),
+                        port: Some(port),
+                        ssl: None,
+                        http_path: default_path.to_string(),
+                        is_ip: ParsedTarget::is_ip_addr(inner),
+                        is_ipv6: ParsedTarget::is_ipv6_addr(inner),
+                        original,
+                    };
+                }
+            }
+        }
+    } else if let Some((host, port_str)) = target.rsplit_once(':') {
+        // host:port（host 不含冒号，避免把裸 IPv6 "::1" 切成端口）
+        if !host.is_empty() && !host.contains(':') {
+            if let Ok(port) = port_str.parse::<u16>() {
+                return ParsedTarget {
+                    host: host.to_string(),
+                    port: Some(port),
+                    ssl: None,
+                    http_path: default_path.to_string(),
+                    is_ip: ParsedTarget::is_ip_addr(host),
+                    is_ipv6: false, // host 无冒号，必非 IPv6
+                    original,
+                };
+            }
+        }
+    }
+
     // 不是 URL，当作裸主机名处理
     let (clean_host, is_ipv6) = if target.starts_with('[') && target.ends_with(']') {
         let inner = &target[1..target.len()-1];
@@ -89,5 +127,60 @@ pub fn parse_target(target: &str, default_path: &str) -> ParsedTarget {
         is_ip,
         is_ipv6,
         original,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_full_url() {
+        let t = parse_target("https://example.com:8443/path", "/");
+        assert_eq!(t.host, "example.com");
+        assert_eq!(t.port, Some(8443));
+        assert_eq!(t.ssl, Some(true));
+        assert_eq!(t.http_path, "/path");
+    }
+
+    #[test]
+    fn test_bare_ipv4_with_port() {
+        // 此前整串 "1.2.3.4:8080" 被当作主机名（含端口号），解析必然失败
+        let t = parse_target("1.2.3.4:8080", "/");
+        assert_eq!(t.host, "1.2.3.4");
+        assert_eq!(t.port, Some(8080));
+        assert!(t.is_ip);
+    }
+
+    #[test]
+    fn test_bare_hostname_with_port() {
+        let t = parse_target("example.com:8080", "/");
+        assert_eq!(t.host, "example.com");
+        assert_eq!(t.port, Some(8080));
+        assert!(!t.is_ip);
+    }
+
+    #[test]
+    fn test_bracketed_ipv6_with_port() {
+        let t = parse_target("[2400:3200::1]:8080", "/");
+        assert_eq!(t.host, "2400:3200::1");
+        assert_eq!(t.port, Some(8080));
+        assert!(t.is_ipv6);
+    }
+
+    #[test]
+    fn test_bare_ipv6_unchanged() {
+        // 裸 IPv6 地址不能被误切成 host:port
+        let t = parse_target("2400:3200::1", "/");
+        assert_eq!(t.host, "2400:3200::1");
+        assert_eq!(t.port, None);
+        assert!(t.is_ipv6);
+    }
+
+    #[test]
+    fn test_bare_hostname_unchanged() {
+        let t = parse_target("www.example.com", "/");
+        assert_eq!(t.host, "www.example.com");
+        assert_eq!(t.port, None);
     }
 }

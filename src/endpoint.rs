@@ -40,7 +40,10 @@ pub fn ipv6_bracket(ip: &str) -> String {
     }
 }
 
-/// Quick check: does `addr` look like an IPv6 address (contains `:`)?
+/// Quick heuristic check: does `addr` contain a colon? Returns true for IPv6
+/// literals — but also for `host:port` / `ip:port` strings, so this is NOT a
+/// strict IPv6 test. Use only where both readings are acceptable; prefer
+/// `str::parse::<IpAddr>()` when correctness matters.
 pub fn is_ipv6(addr: &str) -> bool {
     addr.contains(':')
 }
@@ -78,8 +81,17 @@ pub fn normalize_addr(raw: &str, default_port: u16) -> String {
         if raw.parse::<SocketAddr>().is_ok() {
             return raw.to_string(); // valid IP:port
         }
-        if raw.contains('.') {
-            return raw.to_string(); // hostname:port like "gz.ning.zone:6667"
+        // hostname:port — a single colon separator, a non-empty host part with
+        // no further colons, and (usually) a numeric port. Handles dotless
+        // hostnames too ("localhost:6667"), which the old `contains('.')`
+        // heuristic mis-classified as bare IPv6.
+        if let Some((host, port)) = raw.rsplit_once(':') {
+            if !host.is_empty()
+                && !host.contains(':')
+                && (port.parse::<u16>().is_ok() || host.contains('.'))
+            {
+                return raw.to_string(); // hostname:port like "gz.ning.zone:6667"
+            }
         }
         // Bare IPv6 like "::1"
         return format_socket_addr(raw, default_port);
@@ -236,6 +248,13 @@ mod tests {
     #[test]
     fn test_normalize_hostname_with_port() {
         assert_eq!(normalize_addr("gz.ning.zone:6667", 6666), "gz.ning.zone:6667");
+    }
+
+    #[test]
+    fn test_normalize_dotless_hostname_with_port() {
+        // "localhost:6667" must NOT be mis-parsed as a bare IPv6 address
+        assert_eq!(normalize_addr("localhost:6667", 6666), "localhost:6667");
+        assert_eq!(normalize_addr("myhost:53", 6666), "myhost:53");
     }
 
     #[test]

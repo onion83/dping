@@ -1,7 +1,11 @@
 # Encrypted API Tests
-# Tests for Noise (Noise_NN_psk0_25519_ChaChaPoly_SHA256) encrypted communication
-# Only the `noise` algorithm is accepted. Any other `X-Enc` value (e.g. chacha20)
-# is rejected with 400 "Unsupported encryption algorithm".
+# Encryption is provided by the Noise transport tunnel (Noise_NN_psk0-inspired,
+# 25519 + ChaChaPoly + SHA256). The legacy `X-Enc` application-layer encryption
+# has been removed; requests carrying an X-Enc header are rejected with 400.
+#
+# Live encrypted round-trips happen over the transport tunnel and are covered
+# by Rust unit tests (src/noise.rs) plus CLI smoke tests — hurl cannot easily
+# drive the binary Noise handshake.
 
 # ============================================
 # Test 1: Unencrypted GET request (baseline)
@@ -34,29 +38,7 @@ jsonpath "$.data.type" == "ping"
 jsonpath "$.data.content.avg" isFloat
 
 # ============================================
-# Test 3: Live Noise round-trip — DISABLED by default
-# ------------------------------------------------------------
-# A real encrypted round-trip needs BOTH:
-#   1. a server started with `encrypt.require_enc` + a configured key
-#      (see examples/server.yaml), and
-#   2. a request body that is a Noise_NN_psk0 handshake message 1
-#      (e_pub(32) || ChaChaPoly(ct_request)) sent with header `X-Enc: noise`.
-# run-tests.sh boots an UNENCRYPTED server, so this test is commented out.
-# hurl cannot easily build a binary Noise handshake, so the live round-trip
-# is covered by Rust unit tests (src/noise.rs) and CLI smoke tests instead.
-# ============================================
-# POST http://localhost:6666/probe
-# Content-Type: application/json
-# X-Enc: chacha20
-# {
-#     "data": "<base64-encrypted-data>"
-# }
-# HTTP 200
-# [Asserts]
-# jsonpath "$.status" == 200
-
-# ============================================
-# Test 4: Health endpoint (always unencrypted)
+# Test 3: Health endpoint (always unencrypted)
 # ============================================
 GET http://localhost:6666/health
 HTTP 200
@@ -65,11 +47,11 @@ jsonpath "$.status" == "ok"
 jsonpath "$.server" isString
 
 # ============================================
-# Test 5: Invalid encryption header
+# Test 4: Legacy X-Enc header is rejected
 # ============================================
 POST http://localhost:6666/probe
 Content-Type: application/json
-X-Enc: invalid-algorithm
+X-Enc: noise
 {
     "type": "ping",
     "target": "example.com"
@@ -77,55 +59,25 @@ X-Enc: invalid-algorithm
 HTTP 400
 [Asserts]
 jsonpath "$.status" == 400
-jsonpath "$.message" == "Unsupported encryption algorithm"
+jsonpath "$.message" contains "X-Enc"
 
 # ============================================
-# Test 6: Missing data field in encrypted request
-# Note: When no encryption key is configured, server returns 500
+# Test 5: Legacy X-Enc with other algorithm values is also rejected
 # ============================================
 POST http://localhost:6666/probe
 Content-Type: application/json
 X-Enc: chacha20
 {
-    "wrong_field": "some-value"
+    "type": "ping",
+    "target": "example.com"
 }
-HTTP *
+HTTP 400
 [Asserts]
-# Server should return an error (400 or 500)
-jsonpath "$.status" >= 400
+jsonpath "$.status" == 400
+jsonpath "$.message" contains "X-Enc"
 
 # ============================================
-# Test 7: Invalid base64 in encrypted request
-# Note: When no encryption key is configured, server returns 500
-# ============================================
-POST http://localhost:6666/probe
-Content-Type: application/json
-X-Enc: chacha20
-{
-    "data": "not-valid-base64!!!"
-}
-HTTP *
-[Asserts]
-# Server should return an error (401 or 500)
-jsonpath "$.status" >= 400
-
-# ============================================
-# Test 8: Invalid encrypted data (too short)
-# Note: When no encryption key is configured, server returns 500
-# ============================================
-POST http://localhost:6666/probe
-Content-Type: application/json
-X-Enc: chacha20
-{
-    "data": "dGVzdA=="
-}
-HTTP *
-[Asserts]
-# Server should return an error (401 or 500)
-jsonpath "$.status" >= 400
-
-# ============================================
-# Test 9: Invalid JSON in POST body
+# Test 6: Invalid JSON in POST body
 # ============================================
 POST http://localhost:6666/probe
 Content-Type: application/json
@@ -138,7 +90,7 @@ jsonpath "$.status" == 400
 jsonpath "$.message" contains "Invalid JSON"
 
 # ============================================
-# Test 10: Missing required target parameter
+# Test 7: Missing required target parameter
 # Note: Server may fail when target is empty
 # ============================================
 POST http://localhost:6666/probe

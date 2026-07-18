@@ -10,61 +10,119 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::AppState;
-use dping::config::EncryptMode;
-use dping::noise;
 
-/// Check if a path/URL is blocked by filter patterns (rsync-like exclude).
-/// Returns true if the input should be BLOCKED.
-fn is_blocked(input: &str, filter: &[String]) -> bool {
-    for pattern in filter {
-        // URL patterns: match against the full input string
-        if pattern.starts_with("http://") || pattern.starts_with("https://") {
-            if let Ok(glob) = globset::Glob::new(pattern) {
-                let matcher = glob.compile_matcher();
-                if matcher.is_match(input) {
+/// A path/URL exclusion filter with pre-compiled glob matchers (rsync-like
+/// exclude semantics). Compiling globs once at startup — instead of on every
+/// request — keeps the hot path allocation-light and surfaces malformed
+/// patterns at boot time.
+pub struct CompiledFilter {
+    patterns: Vec<CompiledPattern>,
+}
+
+struct CompiledPattern {
+    raw: String,
+    is_url: bool,
+    glob: Option<globset::GlobMatcher>,
+    /// `<pattern>/**` matcher giving directory patterns recursive semantics.
+    glob_dir: Option<globset::GlobMatcher>,
+}
+
+impl CompiledFilter {
+    pub fn compile(patterns: &[String]) -> Self {
+        let patterns = patterns
+            .iter()
+            .map(|p| {
+                let is_url = p.starts_with("http://") || p.starts_with("https://");
+                let glob = globset::Glob::new(p)
+                    .map_err(|e| tracing::warn!("invalid remote filter pattern '{}': {}", p, e))
+                    .ok()
+                    .map(|g| g.compile_matcher());
+                let glob_dir = if is_url {
+                    None
+                } else {
+                    globset::Glob::new(&format!("{}/**", p))
+                        .ok()
+                        .map(|g| g.compile_matcher())
+                };
+                CompiledPattern {
+                    raw: p.clone(),
+                    is_url,
+                    glob,
+                    glob_dir,
+                }
+            })
+            .collect();
+        Self { patterns }
+    }
+
+    /// Returns true if `input` (a path or URL) should be BLOCKED.
+    pub fn is_blocked(&self, input: &str) -> bool {
+        for p in &self.patterns {
+            if p.is_url {
+                // URL patterns: match against the full input string
+                if let Some(g) = &p.glob {
+                    if g.is_match(input) {
+                        return true;
+                    }
+                }
+                // Also try prefix match for patterns like "https://example.com*"
+                if p.raw.ends_with('*') && input.starts_with(&p.raw[..p.raw.len() - 1]) {
                     return true;
                 }
-            }
-            // Also try prefix match for patterns like "https://example.com"
-            if pattern.ends_with('*') {
-                let prefix = &pattern[..pattern.len() - 1];
-                if input.starts_with(prefix) {
+            } else {
+                // Path patterns: match against the path string
+                let norm_pattern = p.raw.trim_end_matches('/');
+                let norm_input = input.trim_end_matches('/');
+
+                // Exact match
+                if norm_input == norm_pattern {
                     return true;
                 }
-            }
-        } else {
-            // Path patterns: match against the path string
-            // Normalize: remove trailing slash from pattern for comparison
-            let norm_pattern = pattern.trim_end_matches('/');
-            let norm_input = input.trim_end_matches('/');
-
-            // Exact match
-            if norm_input == norm_pattern {
-                return true;
-            }
-
-            // Directory prefix: /etc blocks /etc/passwd
-            if norm_input.starts_with(&format!("{}/", norm_pattern)) {
-                return true;
-            }
-
-            // Glob match
-            if let Ok(glob) = globset::Glob::new(pattern) {
-                let matcher = glob.compile_matcher();
-                if matcher.is_match(input) {
+                // Directory prefix: /etc blocks /etc/passwd
+                if norm_input.starts_with(&format!("{}/", norm_pattern)) {
                     return true;
                 }
-            }
-            // Also try with ** suffix for directory patterns
-            if let Ok(glob) = globset::Glob::new(&format!("{}/**", pattern)) {
-                let matcher = glob.compile_matcher();
-                if matcher.is_match(input) {
-                    return true;
+                if let Some(g) = &p.glob {
+                    if g.is_match(input) {
+                        return true;
+                    }
+                }
+                if let Some(g) = &p.glob_dir {
+                    if g.is_match(input) {
+                        return true;
+                    }
                 }
             }
         }
+        false
     }
-    false
+}
+
+/// Sanitize a filename for use inside a `Content-Disposition` header value:
+/// replace characters that could break out of the quoted-string or inject
+/// header bytes (quote, backslash, CR/LF, other control characters).
+fn sanitize_header_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '"' | '\\' => '_',
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => '_',
+            c => c,
+        })
+        .collect()
+}
+
+/// Build a response from a builder, turning header-construction failures into
+/// a JSON 500 instead of panicking (`.unwrap()` on `Builder::body` would panic
+/// if any header value was rejected, and with `panic = "abort"` that takes the
+/// whole server down).
+fn respond(builder: axum::http::response::Builder, body: Body) -> Response {
+    match builder.body(body) {
+        Ok(r) => r,
+        Err(e) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("failed to build response: {}", e),
+        ),
+    }
 }
 
 /// Resolve a unique file path: if file exists and overwrite=false, append timestamp.
@@ -89,58 +147,40 @@ fn resolve_output_path(dest_dir: &Path, filename: &str, overwrite: bool) -> Path
     dest_dir.join(new_name)
 }
 
-/// Resolve whether the remote request is Noise-encrypted and return the PSK.
-///
-/// Validates the `X-Enc` header against the configured `require-enc` mode and the
-/// presence of a key. Returns `Ok(None)` for an unencrypted request, `Ok(Some(psk))`
-/// for an encrypted one, or `Err(response)` for a policy/protocol violation.
-fn resolve_remote_enc(
+/// Enforce the remote module's `require-enc` policy. Encryption is provided
+/// exclusively by the Noise transport tunnel — the legacy `X-Enc`
+/// application-layer encryption has been removed. Returns an error response
+/// when the request violates the policy.
+fn enforce_remote_enc(
     headers: &HeaderMap,
     config: &dping::config::EncryptConfig,
-) -> Result<Option<[u8; 32]>, Response> {
-    let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or("")).unwrap_or("");
-    // Requests arriving over the Noise *tunnel* listener carry this internal header;
-    // the HTTP bytes are plaintext but already confidential/authenticated on the wire.
+) -> Result<(), Response> {
+    // Reject legacy application-layer requests explicitly so the failure is obvious.
+    if headers.contains_key("X-Enc") {
+        return Err(json_error(
+            StatusCode::BAD_REQUEST,
+            "X-Enc application-layer encryption was removed; use the Noise transport tunnel (dping-cli --enc)",
+        ));
+    }
     let transport_enc = headers
         .get("x-noise-tunnel")
         .map(|v| v.to_str().unwrap_or("") == "1")
         .unwrap_or(false);
-    let is_encrypted = enc_header == "noise" || transport_enc;
-
-    match config.require_enc {
-        EncryptMode::Yes if !is_encrypted => {
-            return Err(json_error(StatusCode::FORBIDDEN, "Encryption required"));
-        }
-        EncryptMode::No if enc_header == "noise" => {
-            return Err(json_error(StatusCode::FORBIDDEN, "Encryption not allowed"));
-        }
-        _ => {}
+    if let Some((s, m)) = crate::enc_policy_violation(&config.require_enc, transport_enc) {
+        return Err(json_error(StatusCode::from_u16(s).unwrap(), m));
     }
-
-    if !is_encrypted {
-        return Ok(None);
-    }
-    // Tunneled request: no application-layer Noise handshake; treat as plaintext HTTP.
-    if enc_header != "noise" {
-        return Ok(None);
-    }
-    let key = match &config.key {
-        Some(k) => k.clone(),
-        None => return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "Encryption key not configured")),
-    };
-    Ok(Some(noise::derive_psk(&key)))
+    Ok(())
 }
 
-/// Handle GET /remote/get — stream a local file or fetch a remote URL
+/// Handle GET /remote/get — stream a local file or fetch a remote URL.
 ///
-/// Unencrypted: `source` is a query parameter.
-/// Encrypted (X-Enc: noise): the request body is a Noise_NN_psk0 handshake message
-/// carrying `{"source": "..."}`; the response is `msg2 || ChaChaPoly(file_stream)`.
+/// `source` is a query parameter; confidentiality is provided by the Noise
+/// transport tunnel (the whole HTTP exchange is encrypted on the wire).
 pub async fn handle_remote_get(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
-    body: Bytes,
+    _body: Bytes,
 ) -> Response {
     let config = &state.config.remote;
 
@@ -152,39 +192,34 @@ pub async fn handle_remote_get(
         return json_error(StatusCode::FORBIDDEN, "Remote GET (download) is disabled");
     }
 
-    // Resolve encryption: returns Some(psk) if the request is Noise-encrypted.
-    let psk = match resolve_remote_enc(&headers, &config.encrypt) {
-        Ok(psk) => psk,
-        Err(resp) => return resp,
+    if let Err(resp) = enforce_remote_enc(&headers, &config.encrypt) {
+        return resp;
+    }
+
+    let source = match params.get("source") {
+        Some(s) if !s.is_empty() => s.clone(),
+        _ => return json_error(StatusCode::BAD_REQUEST, "Missing 'source' parameter"),
     };
 
-    // Determine source + (for encrypted) the responder used to seal the reply.
-    let (source, responder) = if let Some(psk) = &psk {
-        match noise::open_request(psk, &body) {
-            Ok((decrypted, responder)) => {
-                let value: serde_json::Value = match serde_json::from_slice(&decrypted) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        return json_error(StatusCode::BAD_REQUEST, &format!("Invalid encrypted request: {}", e));
-                    }
-                };
-                let source = match value.get("source").and_then(|s| s.as_str()) {
-                    Some(s) if !s.is_empty() => s.to_string(),
-                    _ => return json_error(StatusCode::BAD_REQUEST, "Missing 'source' in encrypted request"),
-                };
-                (source, Some(responder))
-            }
-            Err(e) => return json_error(StatusCode::UNAUTHORIZED, &format!("Handshake failed: {}", e)),
-        }
+    // Canonicalize local paths so `..` segments and symlinks are resolved
+    // *before* the exclusion filter sees the path (otherwise `/etc/../etc/x`
+    // tricks could bypass naive prefix filters).
+    let source = if source.starts_with("http://") || source.starts_with("https://") {
+        source
     } else {
-        match params.get("source") {
-            Some(s) if !s.is_empty() => (s.clone(), None),
-            _ => return json_error(StatusCode::BAD_REQUEST, "Missing 'source' parameter"),
+        match std::fs::canonicalize(&source) {
+            Ok(p) => p.to_string_lossy().to_string(),
+            Err(_) => {
+                return json_error(
+                    StatusCode::NOT_FOUND,
+                    &format!("File not found: {}", source),
+                );
+            }
         }
     };
 
     // Check filter
-    if is_blocked(&source, &config.get.filter) {
+    if state.remote_get_filter.is_blocked(&source) {
         return json_error(
             StatusCode::FORBIDDEN,
             &format!("Source '{}' is blocked by server filter", source),
@@ -197,45 +232,11 @@ pub async fn handle_remote_get(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("unknown");
     tracing::info!(
-        "[remote/get] source={} client={} encrypted={}",
+        "[remote/get] source={} client={}",
         source,
         client_version,
-        responder.is_some()
     );
 
-    // Read the file (or fetch the URL) into memory.
-    let file_bytes = if source.starts_with("http://") || source.starts_with("https://") {
-        match fetch_remote_url_bytes(&source).await {
-            Ok(b) => b,
-            Err(resp) => return resp,
-        }
-    } else {
-        match read_local_file_bytes(&source).await {
-            Ok(b) => b,
-            Err(resp) => return resp,
-        }
-    };
-
-    // Encrypted reply: msg2 || ChaChaPoly(file_stream)
-    if let (Some(responder), Some(psk)) = (responder, &psk) {
-        let msg2 = match responder.seal_response(b"") {
-            Ok(m) => m,
-            Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("Response encryption failed: {}", e)),
-        };
-        let key = noise::stream_key(psk);
-        let enc = noise::seal_stream(&key, &file_bytes);
-        let mut out = msg2;
-        out.extend_from_slice(&enc);
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "application/octet-stream")
-            .header("X-Enc", "noise")
-            .header("X-Source-Type", "file")
-            .body(Body::from(out))
-            .unwrap();
-    }
-
-    // Plaintext reply (streaming)
     if source.starts_with("http://") || source.starts_with("https://") {
         serve_remote_url(&source).await
     } else {
@@ -290,17 +291,18 @@ async fn serve_local_file(path_str: &str) -> Response {
     let stream = tokio_util::io::ReaderStream::new(file);
     let body = Body::from_stream(stream);
 
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_LENGTH, file_size)
-        .header(
-            header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{}\"", filename),
-        )
-        .header("X-Source-Type", "file")
-        .body(body)
-        .unwrap()
+    respond(
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CONTENT_LENGTH, file_size)
+            .header(
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", sanitize_header_filename(&filename)),
+            )
+            .header("X-Source-Type", "file"),
+        body,
+    )
 }
 
 /// Fetch a remote URL and stream the response back to the client.
@@ -363,7 +365,7 @@ async fn serve_remote_url(url: &str) -> Response {
         .header(header::CONTENT_TYPE, &content_type)
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{}\"", filename),
+            format!("attachment; filename=\"{}\"", sanitize_header_filename(&filename)),
         )
         .header("X-Source-Type", "url");
 
@@ -371,55 +373,13 @@ async fn serve_remote_url(url: &str) -> Response {
         builder = builder.header(header::CONTENT_LENGTH, len);
     }
 
-    builder.body(body).unwrap()
+    respond(builder, body)
 }
 
-/// Read a local file fully into memory (used by the encrypted GET path).
-async fn read_local_file_bytes(path_str: &str) -> Result<Vec<u8>, Response> {
-    let path = Path::new(path_str);
-    if !path.exists() {
-        return Err(json_error(StatusCode::NOT_FOUND, &format!("File not found: {}", path_str)));
-    }
-    if !path.is_file() {
-        return Err(json_error(StatusCode::BAD_REQUEST, &format!("Not a regular file: {}", path_str)));
-    }
-    match tokio::fs::read(path).await {
-        Ok(b) => Ok(b),
-        Err(e) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("Failed to read file: {}", e))),
-    }
-}
-
-/// Fetch a remote URL fully into memory (used by the encrypted GET path).
-async fn fetch_remote_url_bytes(url: &str) -> Result<Vec<u8>, Response> {
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("Failed to create HTTP client: {}", e)));
-        }
-    };
-    let resp = match client.get(url).send().await {
-        Ok(r) => r,
-        Err(e) => return Err(json_error(StatusCode::BAD_GATEWAY, &format!("Failed to fetch URL: {}", e))),
-    };
-    if !resp.status().is_success() {
-        return Err(json_error(StatusCode::BAD_GATEWAY, &format!("Remote server returned status: {}", resp.status())));
-    }
-    match resp.bytes().await {
-        Ok(b) => Ok(b.to_vec()),
-        Err(e) => Err(json_error(StatusCode::BAD_GATEWAY, &format!("Failed to read URL body: {}", e))),
-    }
-}
-
-/// Handle PUT /remote/put — accept a streamed file upload
+/// Handle PUT /remote/put — accept a streamed file upload.
 ///
-/// Unencrypted: `dest` is a query parameter, `X-File-Name` the filename, body the raw file.
-/// Encrypted (X-Enc: noise): the request body is `[u32 msg1_len][msg1][enc_file]`, where
-/// `msg1` is a Noise_NN_psk0 handshake carrying `{"dest","filename"}` and `enc_file` is the
-/// ChaChaPoly-chunked file stream. The response is the Noise msg2 (empty payload).
+/// `dest` is a query parameter, `X-File-Name` the filename, body the raw file.
+/// Confidentiality is provided by the Noise transport tunnel.
 pub async fn handle_remote_put(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -436,67 +396,27 @@ pub async fn handle_remote_put(
         return json_error(StatusCode::FORBIDDEN, "Remote PUT (upload) is disabled");
     }
 
-    let psk = match resolve_remote_enc(&headers, &config.encrypt) {
-        Ok(psk) => psk,
-        Err(resp) => return resp,
-    };
+    if let Err(resp) = enforce_remote_enc(&headers, &config.encrypt) {
+        return resp;
+    }
 
-    // Resolve destination + filename + raw file bytes depending on mode.
-    let mut responder: Option<noise::NoiseResponder> = None;
-    let (dest_str, meta_filename, file_bytes) = if let Some(psk) = &psk {
-        // Encrypted framing: [u32 msg1_len][msg1][enc_file]
-        if body.len() < 4 {
-            return json_error(StatusCode::BAD_REQUEST, "Truncated encrypted request");
-        }
-        let msg1_len = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
-        if body.len() < 4 + msg1_len {
-            return json_error(StatusCode::BAD_REQUEST, "Truncated handshake message");
-        }
-        let msg1 = &body[4..4 + msg1_len];
-        let (decrypted, r) = match noise::open_request(psk, msg1) {
-            Ok(res) => res,
-            Err(e) => return json_error(StatusCode::UNAUTHORIZED, &format!("Handshake failed: {}", e)),
-        };
-        responder = Some(r);
-        let meta: serde_json::Value = match serde_json::from_slice(&decrypted) {
-            Ok(v) => v,
-            Err(e) => return json_error(StatusCode::BAD_REQUEST, &format!("Invalid encrypted metadata: {}", e)),
-        };
-        let dest = match meta.get("dest").and_then(|s| s.as_str()) {
-            Some(d) if !d.is_empty() => d.to_string(),
-            _ => return json_error(StatusCode::BAD_REQUEST, "Missing 'dest' in encrypted request"),
-        };
-        let filename = meta.get("filename").and_then(|s| s.as_str()).unwrap_or("upload").to_string();
-        let enc_file = body[4 + msg1_len..].to_vec();
-        let key = noise::stream_key(psk);
-        let fb = match noise::open_stream(&key, &enc_file) {
-            Ok(b) => b,
-            Err(e) => return json_error(StatusCode::BAD_REQUEST, &format!("Decrypt failed: {}", e)),
-        };
-        (dest, Some(filename), fb)
-    } else {
-        let dest = match params.get("dest") {
-            Some(d) if !d.is_empty() => d.clone(),
-            _ => return json_error(StatusCode::BAD_REQUEST, "Missing 'dest' parameter"),
-        };
-        (dest, None, body.to_vec())
+    let dest_str = match params.get("dest") {
+        Some(d) if !d.is_empty() => d.clone(),
+        _ => return json_error(StatusCode::BAD_REQUEST, "Missing 'dest' parameter"),
     };
+    let file_bytes = body;
 
     let dest_path = Path::new(&dest_str);
 
-    // Determine output path: if dest is a directory, use filename (from meta or
-    // X-File-Name header); if dest is a file path, use it directly.
+    // Determine output path: if dest is a directory, use the X-File-Name header
+    // as filename; if dest is a file path, use it directly.
     let (output_path, safe_filename) = if dest_path.is_dir() {
-        let filename = if let Some(f) = &meta_filename {
-            f.clone()
-        } else {
-            match headers.get("X-File-Name") {
-                Some(v) => match v.to_str() {
-                    Ok(s) if !s.is_empty() => s.to_string(),
-                    _ => return json_error(StatusCode::BAD_REQUEST, "Invalid X-File-Name header"),
-                },
-                None => return json_error(StatusCode::BAD_REQUEST, "Missing X-File-Name header"),
-            }
+        let filename = match headers.get("X-File-Name") {
+            Some(v) => match v.to_str() {
+                Ok(s) if !s.is_empty() => s.to_string(),
+                _ => return json_error(StatusCode::BAD_REQUEST, "Invalid X-File-Name header"),
+            },
+            None => return json_error(StatusCode::BAD_REQUEST, "Missing X-File-Name header"),
         };
 
         // Sanitize filename: prevent path traversal
@@ -535,9 +455,36 @@ pub async fn handle_remote_put(
         (output, safe_filename)
     };
 
-    // Check filter: check full destination path
+    // Resolve the parent directory to its canonical form so `..` segments and
+    // symlinks cannot escape the exclusion filter's view of the real path, and
+    // refuse to write through a pre-existing symlink (writing via `fs::write`
+    // would follow the link and silently overwrite its target).
+    let parent_dir = output_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("/"));
+    let canon_parent = match std::fs::canonicalize(&parent_dir) {
+        Ok(p) => p,
+        Err(_) => {
+            return json_error(
+                StatusCode::NOT_FOUND,
+                &format!("Destination directory not found: {}", parent_dir.display()),
+            );
+        }
+    };
+    let output_path = canon_parent.join(&safe_filename);
+    if let Ok(meta) = std::fs::symlink_metadata(&output_path) {
+        if meta.file_type().is_symlink() {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "Refusing to write through a symlink",
+            );
+        }
+    }
+
+    // Check filter: check full (canonicalized) destination path
     let full_dest = output_path.to_string_lossy().to_string();
-    if is_blocked(&full_dest, &config.put.filter) {
+    if state.remote_put_filter.is_blocked(&full_dest) {
         return json_error(
             StatusCode::FORBIDDEN,
             &format!("Destination '{}' is blocked by server filter", full_dest),
@@ -545,10 +492,9 @@ pub async fn handle_remote_put(
     }
 
     tracing::info!(
-        "[remote/put] dest={} -> {} encrypted={}",
+        "[remote/put] dest={} -> {}",
         dest_str,
         output_path.display(),
-        responder.is_some()
     );
 
     // Write the file (already in memory).
@@ -564,24 +510,6 @@ pub async fn handle_remote_put(
         output_path.display()
     );
 
-    // Encrypted reply: Noise msg2 (empty payload).
-    if let Some(responder) = responder {
-        match responder.seal_response(b"") {
-            Ok(msg2) => {
-                return Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, "application/octet-stream")
-                    .header("X-Enc", "noise")
-                    .body(Body::from(msg2))
-                    .unwrap();
-            }
-            Err(e) => {
-                return json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("Response encryption failed: {}", e));
-            }
-        }
-    }
-
-    // Plaintext reply (JSON)
     let response = serde_json::json!({
         "status": 200,
         "message": "ok",

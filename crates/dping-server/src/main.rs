@@ -7,7 +7,7 @@ mod unlock;
 
 use axum::{
     body::{Body, Bytes},
-    extract::{ConnectInfo, Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Json, Response},
     middleware::{self, Next},
@@ -54,6 +54,10 @@ struct AppState {
     config: ServerConfig,
     server_info: ServerInfo,
     shell_manager: shell::ShellManager,
+    /// Pre-compiled remote GET path/URL exclusion filter.
+    remote_get_filter: Arc<remote::CompiledFilter>,
+    /// Pre-compiled remote PUT destination exclusion filter.
+    remote_put_filter: Arc<remote::CompiledFilter>,
 }
 
 #[tokio::main]
@@ -123,16 +127,22 @@ async fn main() -> anyhow::Result<()> {
         config.network.bind_interface = ifaces;
     }
 
-    // Log encryption configuration
-    if let Some(ref key) = config.probe_server.encrypt.key {
-        tracing::info!("Encryption configured: algorithm={}, require_enc={:?}", 
-            config.probe_server.encrypt.algorithm, config.probe_server.encrypt.require_enc);
-        // Log first 8 chars of key for debugging (don't log full key)
-        let key_preview = if key.len() > 8 { &key[..8] } else { key };
-        tracing::info!("Encryption key: {}...", key_preview);
+    // Log encryption configuration. Never log any portion of the key itself —
+    // even a prefix reduces the brute-force search space and ends up persisted
+    // in log files.
+    if config.probe_server.encrypt.key.is_some() {
+        tracing::info!("Encryption configured: Noise transport tunnel, require_enc={:?}",
+            config.probe_server.encrypt.require_enc);
     } else {
         tracing::info!("Encryption not configured (no key set)");
     }
+
+    // Security gate: the shell and remote-file endpoints are extremely
+    // powerful (arbitrary command execution / arbitrary file read-write).
+    // Refuse to expose them unauthenticated on a non-loopback address when no
+    // encryption key is configured — that would be an open RCE/file-access
+    // service for anyone who can reach the port.
+    enforce_dangerous_feature_gate(&mut config);
 
     // Detect server network info
     let hostname = hostname::get()
@@ -154,6 +164,8 @@ async fn main() -> anyhow::Result<()> {
             lan_ipv6: lan_v6,
         },
         shell_manager: shell_manager.clone(),
+        remote_get_filter: Arc::new(remote::CompiledFilter::compile(&config.remote.get.filter)),
+        remote_put_filter: Arc::new(remote::CompiledFilter::compile(&config.remote.put.filter)),
     };
 
     let app_state = Arc::new(state);
@@ -165,7 +177,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(handle_health))
         .route("/remote/get", get(remote::handle_remote_get))
         .route("/remote/get", post(remote::handle_remote_get))
-        .route("/remote/put", put(remote::handle_remote_put))
+        // Disable axum's default 2 MiB body limit so file uploads work.
+        .route(
+            "/remote/put",
+            put(remote::handle_remote_put).route_layer(DefaultBodyLimit::disable()),
+        )
         .fallback(|| async {
             // Reject any unregistered path to avoid info leakage
             (StatusCode::FORBIDDEN, "403 Forbidden")
@@ -220,32 +236,21 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    // Bind all sockets *before* spawning the serve tasks so that bind failures
+    // surface immediately (and noisily) instead of being lost inside a
+    // detached task whose JoinHandle is never awaited.
     let mut handles = Vec::new();
     for bind_addr in &bind_addrs {
         let bind_addr = *bind_addr;
+        let listener = match bind_tcp_listener(bind_addr) {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::error!("Failed to bind {}: {}", bind_addr, e);
+                continue;
+            }
+        };
         let app = app.clone();
-
         let handle = tokio::spawn(async move {
-            // For IPv6, set IPV6_V6ONLY=false to allow dual-stack on a single socket
-            let socket = if bind_addr.is_ipv6() {
-                let s = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None)?;
-                // Allow dual-stack (accept both IPv4 and IPv6)
-                let _ = s.set_only_v6(false);
-                s.set_reuse_address(true)?;
-                s.bind(&socket2::SockAddr::from(bind_addr))?;
-                s.listen(1024)?;
-                s
-            } else {
-                let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)?;
-                s.set_reuse_address(true)?;
-                s.bind(&socket2::SockAddr::from(bind_addr))?;
-                s.listen(1024)?;
-                s
-            };
-            // Convert socket2::Socket to std TcpListener then tokio TcpListener
-            let std_listener: std::net::TcpListener = socket.into();
-            std_listener.set_nonblocking(true)?;
-            let listener = TcpListener::from_std(std_listener)?;
             // Serve both plaintext HTTP/1.1 and Noise-tunneled HTTP on this one
             // port; the listener auto-detects each connection's mode. The
             // make-service injects `ConnInfo` (tunnel flag) per connection so the
@@ -256,6 +261,9 @@ async fn main() -> anyhow::Result<()> {
             Ok::<_, anyhow::Error>(())
         });
         handles.push(handle);
+    }
+    if handles.is_empty() {
+        anyhow::bail!("Failed to bind any probe port (see errors above)");
     }
 
     tracing::info!("dping-server v{} started", config.version);
@@ -351,18 +359,12 @@ async fn handle_probe(
     (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response)).into_response()
 }
 
-/// Shared implementation for encrypted POST handlers.
+/// Shared implementation for POST handlers.
 ///
-/// Validates the encryption header/mode, performs the Noise_NN_psk0 handshake to
-/// decrypt the request body into a parameter map, invokes `build_response` to produce
-/// the `ApiResponse`, then — if the request arrived encrypted — seals the response
-/// inside the Noise handshake reply and returns it as raw `application/octet-stream`.
-/// All three endpoints (probe/unlock/shell) funnel through this single helper; only
-/// `build_response` differs.
-///
-/// Wire format (1-RTT Noise handshake over HTTP):
-///   * request body = `e_pub(32) || ChaChaPoly(ct_request)`  (X-Enc: noise)
-///   * response body = `e_pub(32) || ChaChaPoly(ct_response)` (X-Enc: noise)
+/// The request body is always plaintext JSON: confidentiality is provided by
+/// the Noise *transport tunnel* (the legacy `X-Enc` application-layer
+/// encryption has been removed). All three endpoints (probe/unlock/shell)
+/// funnel through this single helper; only `build_response` differs.
 
 /// Build a JSON error response as `(StatusCode, HeaderMap, Body)`.
 fn json_err(status: u16, msg: &str) -> (StatusCode, HeaderMap, Body) {
@@ -372,30 +374,34 @@ fn json_err(status: u16, msg: &str) -> (StatusCode, HeaderMap, Body) {
     (StatusCode::from_u16(status).unwrap(), h, Body::from(json.to_string().into_bytes()))
 }
 
+/// Shared `require-enc` policy check, used by every handler so all code paths
+/// stay consistent. Encryption is "present" iff the request arrived over the
+/// Noise *tunnel* listener (transparently encrypted on the wire). Returns
+/// `Some((status, message))` when the request violates the policy.
+fn enc_policy_violation(
+    mode: &dping::config::EncryptMode,
+    is_tunnel: bool,
+) -> Option<(u16, &'static str)> {
+    use dping::config::EncryptMode;
+    match mode {
+        EncryptMode::Yes if !is_tunnel => Some((403, "Encryption required")),
+        EncryptMode::No if is_tunnel => Some((403, "Encryption not allowed")),
+        _ => None,
+    }
+}
+
 /// Enforce `require_enc` for the plaintext GET handlers.
 ///
 /// Returns `Some(response)` when the request must be rejected: encryption required
 /// but absent, or encryption forbidden but present. `transport_enc` covers requests
 /// that arrived over the Noise *tunnel* listener (already encrypted on the wire).
 fn enforce_encryption(state: &AppState, headers: &HeaderMap) -> Option<Response> {
-    use dping::config::EncryptMode;
-
     let transport_enc = headers
         .get("x-noise-tunnel")
         .map(|v| v.to_str().unwrap_or("") == "1")
         .unwrap_or(false);
-    let is_encrypted = headers
-        .get("X-Enc")
-        .map(|v| v.to_str().unwrap_or("") == "noise")
-        .unwrap_or(false);
-    let encrypted = is_encrypted || transport_enc;
-
-    let reject = match &state.config.probe_server.encrypt.require_enc {
-        EncryptMode::Yes if !encrypted => Some((403u16, "Encryption required")),
-        EncryptMode::No if is_encrypted => Some((403u16, "Encryption not allowed")),
-        _ => None,
-    };
-    reject.map(|(s, m)| json_err(s, m).into_response())
+    enc_policy_violation(&state.config.probe_server.encrypt.require_enc, transport_enc)
+        .map(|(s, m)| json_err(s, m).into_response())
 }
 
 /// axum middleware applied to the single unified listener: tag every request
@@ -407,7 +413,7 @@ async fn inject_noise_tunnel(
     mut req: Request,
     next: Next,
 ) -> Response {
-    if info.tunnel {
+    if info.is_tunnel() {
         req.headers_mut()
             .insert("x-noise-tunnel", HeaderValue::from_static("1"));
     }
@@ -427,11 +433,15 @@ where
         &'a HashMap<String, String>,
     ) -> futures::future::BoxFuture<'a, ApiResponse>,
 {
-    use dping::config::EncryptMode;
-
-    // Check if request is encrypted (application-layer Noise header).
-    let enc_header = headers.get("X-Enc").map(|v| v.to_str().unwrap_or(""));
-    let is_encrypted = enc_header.map(|v| v == "noise").unwrap_or(false);
+    // The legacy `X-Enc` application-layer encryption has been removed in favor
+    // of the Noise transport tunnel; reject such requests explicitly so the
+    // failure is obvious rather than a confusing "Invalid JSON".
+    if headers.contains_key("X-Enc") {
+        return json_err(
+            400,
+            "X-Enc application-layer encryption was removed; use the Noise transport tunnel (dping-cli --enc)",
+        );
+    }
 
     // Transport-layer encryption: the request arrived over the Noise *tunnel*
     // listener, which injects this internal header. The HTTP bytes are plaintext
@@ -441,89 +451,19 @@ where
         .map(|v| v.to_str().unwrap_or("") == "1")
         .unwrap_or(false);
 
-    let encrypted = is_encrypted || transport_enc;
-
-    // Validate encryption algorithm if X-Enc header is present
-    if let Some(algo) = enc_header {
-        if !algo.is_empty() && algo != "noise" {
-            return json_err(400, "Unsupported encryption algorithm (only 'noise' is supported)");
-        }
-    }
-
     // Validate encryption mode
-    match &state.config.probe_server.encrypt.require_enc {
-        EncryptMode::Yes => {
-            if !encrypted {
-                return json_err(403, "Encryption required");
-            }
-        }
-        EncryptMode::No => {
-            if is_encrypted {
-                return json_err(403, "Encryption not allowed");
-            }
-        }
-        EncryptMode::Follow => {
-            // Follow client: accept both
-        }
+    if let Some((s, m)) =
+        enc_policy_violation(&state.config.probe_server.encrypt.require_enc, transport_enc)
+    {
+        return json_err(s, m);
     }
 
-    // Transport tunnel: body is already plaintext JSON (protected by the tunnel).
-    if transport_enc {
-        let params: HashMap<String, String> = match serde_json::from_slice::<HashMap<String, String>>(&body) {
-            Ok(p) => p,
-            Err(e) => return json_err(400, &format!("Invalid JSON: {}", e)),
-        };
-        let response = build_response(&*state, &headers, &params).await;
-        return build_json_response(&state, response);
-    }
-
-    // Parse body based on encryption
-    if !is_encrypted {
-        let params: HashMap<String, String> = match serde_json::from_slice::<HashMap<String, String>>(&body) {
-            Ok(p) => p,
-            Err(e) => {
-                return json_err(400, &format!("Invalid JSON: {}", e));
-            }
-        };
-        let response = build_response(&*state, &headers, &params).await;
-        return build_json_response(&state, response);
-    }
-
-    // Encrypted path: Noise_NN_psk0 handshake.
-    let enc_key = match &state.config.probe_server.encrypt.key {
-        Some(k) => k.clone(),
-        None => return json_err(500, "Encryption key not configured"),
-    };
-    let psk = noise::derive_psk(&enc_key);
-    let (decrypted, responder) = match noise::open_request(&psk, &body) {
-        Ok(r) => r,
-        Err(e) => return json_err(401, &format!("Handshake failed: {}", e)),
-    };
-    let params: HashMap<String, String> = match serde_json::from_slice::<HashMap<String, String>>(&decrypted) {
+    let params: HashMap<String, String> = match serde_json::from_slice::<HashMap<String, String>>(&body) {
         Ok(p) => p,
-        Err(e) => return json_err(400, &format!("Invalid decrypted params: {}", e)),
+        Err(e) => return json_err(400, &format!("Invalid JSON: {}", e)),
     };
-
     let response = build_response(&*state, &headers, &params).await;
-
-    let response_json = serde_json::to_vec(&response).unwrap_or_default();
-    match responder.seal_response(&response_json) {
-        Ok(encrypted_data) => {
-            let mut resp_headers = HeaderMap::new();
-            resp_headers.insert(
-                header::SERVER,
-                format!("dping-server/{}", state.config.version).parse().unwrap(),
-            );
-            resp_headers.insert("X-Enc", "noise".parse().unwrap());
-            resp_headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().unwrap());
-            (
-                StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
-                resp_headers,
-                Body::from(encrypted_data),
-            )
-        }
-        Err(e) => json_err(500, &format!("Response encryption failed: {}", e)),
-    }
+    build_json_response(&state, response)
 }
 
 /// Build a plaintext JSON response (used for unencrypted requests).
@@ -902,6 +842,65 @@ async fn handle_health(State(state): State<Arc<AppState>>) -> impl IntoResponse 
     }))
 }
 
+/// Disable the shell/remote endpoints when they would be exposed without any
+/// authentication: they permit arbitrary command execution and arbitrary file
+/// read/write, so serving them on a non-loopback address with no encryption
+/// key configured is an open door. Loopback-only deployments are exempt (the
+/// threat model there is local-only).
+fn enforce_dangerous_feature_gate(config: &mut ServerConfig) {
+    if config.probe_server.encrypt.key.is_some() {
+        return;
+    }
+    let loopback_only = !config.network.bind_ip.is_empty()
+        && config
+            .network
+            .bind_ip
+            .iter()
+            .all(|ip| matches!(ip.trim(), "127.0.0.1" | "::1" | "localhost"));
+    if loopback_only {
+        return;
+    }
+    if config.shell.enable {
+        config.shell.enable = false;
+        tracing::error!(
+            "shell.enable force-DISABLED for safety: no encrypt.key configured and not bound to loopback only. \
+             Set probe-server.encrypt.key (or bind to 127.0.0.1) to enable remote command execution."
+        );
+    }
+    if config.remote.enable {
+        config.remote.enable = false;
+        tracing::error!(
+            "remote.enable force-DISABLED for safety: no encrypt.key configured and not bound to loopback only. \
+             Set probe-server.encrypt.key (or bind to 127.0.0.1) to enable remote file transfer."
+        );
+    }
+}
+
+/// Create a non-blocking tokio [`TcpListener`] bound to `bind_addr`.
+/// For IPv6 addresses, IPV6_V6ONLY is disabled so one socket accepts both
+/// IPv4 and IPv6 (dual-stack).
+fn bind_tcp_listener(bind_addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let socket = if bind_addr.is_ipv6() {
+        let s = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None)?;
+        // Allow dual-stack (accept both IPv4 and IPv6)
+        let _ = s.set_only_v6(false);
+        s.set_reuse_address(true)?;
+        s.bind(&socket2::SockAddr::from(bind_addr))?;
+        s.listen(1024)?;
+        s
+    } else {
+        let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)?;
+        s.set_reuse_address(true)?;
+        s.bind(&socket2::SockAddr::from(bind_addr))?;
+        s.listen(1024)?;
+        s
+    };
+    // Convert socket2::Socket to std TcpListener then tokio TcpListener
+    let std_listener: std::net::TcpListener = socket.into();
+    std_listener.set_nonblocking(true)?;
+    TcpListener::from_std(std_listener)
+}
+
 /// Check if the process has raw socket capability (root or CAP_NET_RAW).
 /// Prints a yellow warning if not, since native ICMP ping and mtr require it.
 fn check_raw_socket_capability() {
@@ -955,42 +954,34 @@ fn get_local_ip_v6() -> Option<String> {
 }
 
 async fn detect_wan_ip_v4() -> String {
-    let client = reqwest::Client::builder()
+    let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
-        .ok();
-
-    if let Some(client) = client {
-        for url in &[
-            "https://4.itdog.cn",
-        ] {
-            if let Ok(resp) = client.get(*url).send().await {
-                if let Ok(ip) = resp.text().await {
-                    return ip.trim().to_string();
-                }
-            }
+    {
+        Ok(c) => c,
+        Err(_) => return String::new(),
+    };
+    if let Ok(resp) = client.get("https://4.itdog.cn").send().await {
+        if let Ok(ip) = resp.text().await {
+            return ip.trim().to_string();
         }
     }
     String::new()
 }
 
 async fn detect_wan_ip_v6() -> String {
-    let client = reqwest::Client::builder()
+    let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
-        .ok();
-
-    if let Some(client) = client {
-        for url in &[
-            "https://6.itdog.cn",
-        ] {
-            if let Ok(resp) = client.get(*url).send().await {
-                if let Ok(ip) = resp.text().await {
-                    let ip = ip.trim().to_string();
-                    if ip.contains(':') {
-                        return ip;
-                    }
-                }
+    {
+        Ok(c) => c,
+        Err(_) => return String::new(),
+    };
+    if let Ok(resp) = client.get("https://6.itdog.cn").send().await {
+        if let Ok(ip) = resp.text().await {
+            let ip = ip.trim().to_string();
+            if ip.contains(':') {
+                return ip;
             }
         }
     }

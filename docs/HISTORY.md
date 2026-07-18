@@ -4,6 +4,137 @@
 
 ---
 
+## 2026-07-18（2）
+
+### refactor(encryption)!: 移除 legacy X-Enc 应用层加密，只保留 Noise transport 隧道
+
+**变更内容**：
+
+1. **服务端** (`crates/dping-server/src/main.rs`)：
+   - `handle_encrypted_post` 删除 X-Enc 分支（open_request/seal_response 应用层握手），POST 正文统一为明文 JSON（保密性由 transport 隧道提供）；携带 `X-Enc` 头的请求明确返回 400 引导使用隧道。
+   - `enc_policy_violation` 去掉 `is_app` 参数；`enforce_encryption` 不再检查 X-Enc 头。
+
+2. **服务端 remote** (`crates/dping-server/src/remote.rs`)：
+   - 删除 `resolve_remote_enc` 与 GET/PUT 的应用层加密分支（握手报文、`msg2||seal_stream` 文件流、`[u32 msg1_len][msg1][enc_file]` 上传帧），隧道客户端的加密由 transport 层透明提供。
+   - 删除只服务加密路径的 `read_local_file_bytes` / `fetch_remote_url_bytes`（附带消除整文件进内存问题）。
+
+3. **客户端** (`crates/dping-cli/src/client.rs`)：
+   - `probe_single_post` 删除 X-Enc 加密分支（此前已是死代码：配置了 key 就走隧道），签名简化为 `(client, endpoint, query, debug)`。
+
+4. **核心库** (`src/noise.rs`)：
+   - 移除应用层专用 API：`NoiseInitiator::read_response`、`NoiseInitiator::bulk_key`、`NoiseResponder::bulk_key`、`seal_stream`/`open_stream`/`STREAM_CHUNK`；保留 transport 所需的 `begin_request`/`open_request`/`seal_response`/`read_response_session` 与私有 chunk helpers。
+   - 相关单元测试改用 `read_response_session`，删除 bulk_key/stream 测试。
+
+5. **配置** (`src/config.rs`)：
+   - `EncryptConfig.algorithm` 字段移除（加密机制唯一化为 Noise 隧道；旧配置中的 `algorithm: noise` 被 serde 忽略，不影响加载）。
+
+6. **文档与测试**：
+   - `docs/ENCRYPTION.md` 按隧道模式重写；删除过时文档 `docs/ENCRYPTION_IMPLEMENTATION.md`、`docs/IMPLEMENTATION_SUMMARY.md` 与脚本 `examples/encrypt-helper.py`。
+   - `examples/curl-examples.md` 移除 chacha20 X-Enc 示例，改为隧道用法与 400 拒绝示例。
+   - `apitest/api-encrypted.hurl` 移除 X-Enc 加解密用例，新增"携带 X-Enc 头被 400 拒绝"回归用例。
+
+**BREAKING**：携带 `X-Enc` 头的应用层加密请求不再被支持（400）；旧版客户端必须升级使用 `--enc`（Noise 隧道）。
+
+**验证**：`cargo check/clippy --workspace` 无错误；43 个测试全过；冒烟：X-Enc 头 400 拒绝、明文 POST JSON、隧道 tcping、remote 隧道上传/下载均正常。
+
+---
+
+## 2026-07-18
+
+### fix(security+robustness): 全项目 review 后的一批高危/中危修复
+
+**变更内容**（按严重度排序）：
+
+1. **Noise listener slowloris 修复** (`crates/dping-server/src/noise_listener.rs`)：
+   - 原 accept 循环内串行执行 `classify()`（含无超时的 `read_exact`），一个只连接不发数据的客户端即可冻结所有新连接。
+   - 重构为 `Conn::Handshaking(ClassifyFut)` 惰性握手：accept 立即返回，握手在首次 I/O poll 内驱动，并加 10s `CLASSIFY_TIMEOUT`；`ConnInfo` 改为共享 `Arc<AtomicBool>` tunnel 标志（`is_tunnel()` 方法），accept 错误改为 log+continue。
+
+2. **NoiseStream 帧重复 bug 修复** (`src/noise.rs`)：
+   - `poll_write` 首次返回 Pending 后 tokio 会以同一 buf 重新 poll，flush 完成后会再次 `seal_frame(buf)` 造成帧重复、对端 nonce 错位解密失败（慢网络/大文件下必现）。
+   - 修复：Pending 时不得消费 buf（不 seal）；flush 完成后才 seal，seal 后立即返回 `Ok(n)`。写入按 `NOISE_FRAME_PLAIN`(64KiB) 分块。
+   - 读取端新增帧长上限校验（16 ≤ len ≤ 64KiB+16），防御对端声明超大帧造成内存 DoS。
+   - 文档明确标注本实现与标准 Noise_NN_psk0 **不**线兼容（mix_key 用 HKDF out2 当 AEAD key），并修正前向保密措辞。
+   - 新增 `test_transport_large_payload_chunked` 回归测试（300KB 负载经 8KB duplex 缓冲，覆盖分块与背压路径）。
+
+3. **服务端安全门禁与日志** (`crates/dping-server/src/main.rs`)：
+   - 启动日志不再打印加密密钥前 8 字符（降低暴破空间、避免密钥落盘）。
+   - 新增 `enforce_dangerous_feature_gate`：未配置 encrypt.key 且绑定非 loopback 时，强制禁用 shell/remote 端点（防公网无鉴权 RCE/任意文件读写），仅回环绑定豁免。
+   - `/remote/put` 加 `DefaultBodyLimit::disable()`（此前 axum 默认 2MB 上限导致大文件上传必 413）。
+   - 加密响应序列化失败由"发空响应"改为返回 500 错误。
+   - 监听 socket 改为先 bind 成功再 spawn serve 任务（此前 bind 失败在 detached task 内静默丢失）；全部绑定失败则启动失败。
+   - `detect_wan_ip_v4/v6` 退化单元素 for 循环改为直接调用。
+
+4. **remote 文件传输加固** (`crates/dping-server/src/remote.rs`)：
+   - 过滤器从每次请求重新编译 glob 改为启动时预编译 `CompiledFilter`（`AppState` 持有 `remote_get_filter`/`remote_put_filter`）。
+   - GET/PUT 路径先 canonicalize 再过过滤器（防 `..`/symlink 绕过黑名单）；PUT 拒绝写穿既有 symlink（防覆盖链接目标）。
+   - `Content-Disposition` 文件名经 `sanitize_header_filename` 处理，修复含引号/控制字符文件名导致 `.unwrap()` panic 的问题；响应构建统一走 `respond()` 兜底。
+
+5. **shell 执行安全** (`crates/dping-server/src/shell/unix.rs`)：
+   - `pre_exec` 内的 `CString` 分配与 `libc::setenv`（多线程 fork 后非 async-signal-safe，可死锁）改为 `cmd.uid()/gid()/env()/current_dir()`（std 在 fork-exec 路径安全应用）；`pre_exec` 仅保留 `setsid`+`dup2`，CString 预创建。
+   - `getpwnam`（静态缓冲区、线程不安全）改为 `getpwnam_r`。
+   - stdout/stderr 各加 4MiB 输出上限（防 `yes` 类命令撑爆内存），超时后 SIGTERM→SIGKILL 路径的 `std::thread::sleep` 改为 tokio sleep。
+   - Mutex 全部 `lock().unwrap_or_else(into_inner)` 防 poison 级联 panic。
+
+6. **iperf3 内嵌二进制本地提权修复** (`crates/dping-server/src/speedtest/iperf3_server.rs`)：
+   - 释放目录 0700（他人预置目录会导致启动失败而非执行其二进制）；已有文件必须是普通文件且字节与内嵌完全一致才复用，否则临时文件+原子 rename 重写。
+   - stderr 由管道改为 per-port 日志文件（防 64KB 管道缓冲写满导致 iperf3 挂死）；`pre_exec` 移除 `eprintln!`；锁毒化处理。
+
+7. **UDP 测速防伪放大** (`src/params.rs`, `src/config.rs`, `crates/dping-server/src/speedtest/udp_server.rs`, `crates/dping-cli/src/client.rs`)：
+   - 新增 challenge 握手：服务器对未验证地址只回 `CHALLENGE <token>`（token = SHA256(secret‖addr) 前 16 hex，绑定 peer 地址），客户端须携带 token 重发命令才会启动测速；伪造源 IP 的攻击者收不到 challenge，服务器不再成为放大反射器。challenge 回复按 peer 限流（1s/个）。
+   - 新配置项 `speedtest.udp-challenge`（默认 true）。**后续更新（同日）**：明确不兼容旧版本，已移除该开关与客户端旧服务器回退，challenge 握手改为强制。
+   - 客户端 `udp_challenge_handshake` 处理 CHALLENGE/READY/首包直通。
+   - upload session 上限 256 + 30s 空闲淘汰；`recv_from` 错误改为 log+continue（此前单个 ICMP 错误会杀死整个 UDP server）；UPLOAD 验证通过立即回 `READY`。
+   - seq 状态机 + jitter 统计抽为 `SeqStats`，消除 batch/select 两条路径约 100 行重复及 jitter 采样不一致。
+
+8. **TCP 测速加固** (`crates/dping-server/src/speedtest/tcp_server.rs`)：
+   - 初始命令读取加 5s `COMMAND_TIMEOUT`（此前静默连接可耗尽 100 个 semaphore 名额）；accept 错误 log+continue。
+
+9. **探测修复** (`crates/dping-server/src/probes/`)：
+   - `ping.rs`：系统 ping 从 `spawn_blocking(std::Command)` 改为 `tokio::process::Command` + `kill_on_drop`（超时真正杀子进程），硬编码 4s 上限改为跟随 `timeout_ms`+1.5s。
+   - `httpload.rs`：测速 deadline 传入 worker（此前测速结束后 worker 仍会打目标直至 reqwest 超时，最长 300s）；percentile 去重复用 `dping::stats::percentile`（改 pub）。
+   - `mod.rs`：`get_ua` 硬编码版本号改为 `env!("CARGO_PKG_VERSION")`；自定义 DNS 路径 inet 判断支持 `v6`/`aaaa` 别名。
+
+10. **解析修复** (`src/endpoint.rs`, `src/target.rs`)：
+    - `normalize_addr("localhost:6667")` 等无点 hostname:port 不再误判为裸 IPv6（改按 rsplit_once+端口解析判断，保留带点 host 的旧行为）。
+    - `parse_target` 支持裸 `host:port` 与 `[v6]:port`（此前整串当主机名导致解析失败）。各补回归测试。
+
+11. **CLI 修复** (`crates/dping-cli/`)：
+    - `remote.rs`：下载文件名经 `sanitize_download_name` 只取最终路径组件（防恶意服务端/MITM 用 `../../` Content-Disposition 写穿客户端任意路径）；tunnel 下载检查 HTTP 状态码（此前 404 JSON 会被存成文件，冒烟测试中发现）；新增该状态检查。
+    - `client.rs`：`ProgressState` 由 `Mutex` 改为全原子计数（高速路径每包加锁有竞争开销且 poison 会 panic）；UDP IPv6 绑定检测改为 `lookup_host` 解析（原 rsplitn 取端口判断冒号的绕弯逻辑）。
+    - `noise_http.rs`：TCP 连接+Noise 握手整体加 10s 超时（此前对端不应答会永久挂起）。
+    - `tui.rs`：`truncate_chars` 双倍分配改为惰性迭代截断。
+
+12. **构建配置** (`Cargo.toml`)：
+    - release `panic = "abort"` 移除（服务端处理不可信输入，abort 会把单个 handler panic 变成整进程崩溃的远程 DoS；unwind 将 panic 限制在 task 内）。
+    - 移除未使用依赖 `ratatui`、`crossterm`（tui.rs 实为 colored 表格输出）。
+
+**协议变更注意**：UDP 测速新增 challenge 握手且为**强制**（不考虑旧版本兼容）；旧版客户端连新服务器会失败，必须两端同步升级。
+
+**验证**：`cargo check/clippy --workspace` 无错误（剩余警告均为既有项）；`cargo test --workspace` 46 个测试全过（含新增 3 个回归测试）；端到端冒烟：明文+Noise 隧道 tcping、UDP/TCP 测速（challenge 握手）、shell 执行、remote 上传/下载（含 5MB >2MB 验证）、404 状态检查、危险功能门禁均通过。
+
+---
+
+## 2026-07-17
+
+### refactor: 移除 `icmp` 探测类型别名，统一由 `ping` + `--ping-mode` 控制
+
+**变更内容**：
+- 移除 `icmp` 作为独立探测类型的字符串别名，原语义（强制原生 ICMP）等价于 `ping --ping-mode native`（默认即 native）：
+  - `src/params.rs`：`PROBE_TYPES` 移除 `"icmp"`
+  - `crates/dping-server/src/probes/mod.rs`：`execute_probe` 删除 `icmp` 别名分支
+  - `crates/dping-cli/src/main.rs`：两处帮助文本（Probe 子命令、`--type`）移除 `icmp`
+  - `crates/dping-cli/src/tui.rs`：表格/simple 渲染分支移除 `| "icmp"`
+  - `crates/dping-cli/src/client.rs`：参数构建 `"ping" | "icmp"` → `"ping"`
+- 行为兼容：`--type icmp` 经 `clamp_enum(..., PROBE_TYPES, "ping")` 自动回退为 `ping`（默认 `ping_mode=native`），与旧行为一致。
+
+**文档同步**：
+- `README.md`：探测类型表删除 `icmp` 行，`ping` 说明注明 `--ping-mode native|os` 切换
+- `docs/api.md`：类型表与权限表删除 `icmp` 行，改为区分 `ping` 的 `ping_mode=native`（需 root）/`os`（普通用户）
+
+**验证**：`cargo build -p dping-cli -p dping-server` 通过；`--help` 与 `probe --help` 已确认 `icmp` 消失、`--ping-mode` 说明完整。
+
+---
+
 ## 2026-07-14
 
 ### docs: 新增 YAML 配置解析兼容性背景文档

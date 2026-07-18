@@ -34,8 +34,7 @@ dping 是一个分布式网络拨测系统，采用 C/S 架构：
 支持的探测类型：
 | 类型 | 说明 | 实现状态 |
 |------|------|----------|
-| `ping` | ICMP Ping（支持系统命令和原生 ICMP） | ✅ 已实现 |
-| `icmp` | 原生 ICMP Echo（`ping` 的别名，强制 `ping_mode=native`） | ✅ 已实现（需 root） |
+| `ping` | ICMP Ping（`ping_mode=native` 原生 ICMP，需 root；`ping_mode=os` 系统命令） | ✅ 已实现 |
 | `tcping` | TCP 连接测试 | ✅ 已实现 |
 | `httping` | HTTP TTFB 测量 | ✅ 已实现 |
 | `httpcheck` | HTTP 响应检查 | ✅ 已实现 |
@@ -283,7 +282,7 @@ POST /shell (JSON body: {"command": "<command>"})
 - 支持配置 `user` 字段指定执行用户（需要 dping-server 以 root 运行）
 - 每个命令在独立进程组（setsid）中运行，服务器退出时自动清理
 - 支持执行超时（默认 30 秒）
-- 支持加密通信（POST + X-Enc: noise，Noise_NN_psk0_25519_ChaChaPoly_SHA256 握手）
+- 支持加密通信（Noise transport 隧道：整个 HTTP 交换在 Noise_NN_psk0 加密流内传输）
 
 **服务器端配置** (`server.yaml`)：
 ```yaml
@@ -948,8 +947,8 @@ GET /probe?type=httpload&target=http://example.com/file.bin&load_type=download&c
 
 | 探测类型 | 所需权限 | 说明 |
 |----------|----------|------|
-| `ping` | 普通用户 | 使用系统 ping 命令 |
-| `icmp` | root 或 CAP_NET_RAW | 原生 ICMP 需要特权 |
+| `ping` (`ping_mode=os`) | 普通用户 | 使用系统 ping 命令 |
+| `ping` (`ping_mode=native`) | root 或 CAP_NET_RAW | 原生 ICMP 需要特权 |
 | `mtr` | root 或 CAP_NET_RAW | 路由跟踪需要特权 |
 | 其他 | 普通用户 | 无特殊要求 |
 

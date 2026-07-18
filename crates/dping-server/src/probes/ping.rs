@@ -2,7 +2,6 @@ use super::{ProbeParams, ProbeResult};
 use dping::proto::{PingContent, ProbeContent};
 use dping::stats::calculate_ping_stats;
 use std::net::IpAddr;
-use std::process::Command;
 use std::time::Duration;
 use surge_ping::{Client as PingClient, Config, ICMP, PingIdentifier, PingSequence};
 use tokio::time::timeout;
@@ -140,11 +139,14 @@ async fn do_ping_native(
     Ok(rtt.as_secs_f64() * 1000.0)
 }
 
-/// Overall timeout for system ping subprocess (4 seconds)
-const PING_SUBPROCESS_TIMEOUT_MS: u64 = 4000;
-
-/// System ping command implementation
-/// Parses ping output to extract actual RTT instead of measuring wall-clock time
+/// System ping command implementation.
+/// Parses ping output to extract actual RTT instead of measuring wall-clock time.
+///
+/// Uses `tokio::process::Command` with `kill_on_drop` instead of
+/// `spawn_blocking(std::process::Command::output)`: with the blocking
+/// approach, a timeout merely abandoned the future while the ping subprocess
+/// kept running in the background (process leak); here the child is actually
+/// killed when the timeout fires.
 async fn do_ping_system(addr: &str, params: &ProbeParams) -> anyhow::Result<f64> {
     // addr is already resolved to the correct address family by resolve_host()
     // On macOS, ping doesn't support -4/-6 flags; use ping6 for IPv6 addresses
@@ -152,7 +154,7 @@ async fn do_ping_system(addr: &str, params: &ProbeParams) -> anyhow::Result<f64>
     let is_ipv6 = addr.contains(':');
     let ping_cmd = if is_ipv6 { "ping6" } else { "ping" };
 
-    let mut cmd = Command::new(ping_cmd);
+    let mut cmd = tokio::process::Command::new(ping_cmd);
     cmd.arg("-c").arg("1");
     if !is_ipv6 {
         // macOS: -W is in milliseconds; Linux: -W is in seconds
@@ -163,18 +165,15 @@ async fn do_ping_system(addr: &str, params: &ProbeParams) -> anyhow::Result<f64>
         cmd.arg("-W").arg(w_val);
     }
     cmd.arg(addr);
+    cmd.kill_on_drop(true);
 
-    // Wrap the entire subprocess in a hard timeout
-    let addr_owned = addr.to_string();
-    let output = tokio::time::timeout(
-        Duration::from_millis(PING_SUBPROCESS_TIMEOUT_MS),
-        tokio::task::spawn_blocking(move || cmd.output()),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("ping subprocess timed out after {}ms for {}", PING_SUBPROCESS_TIMEOUT_MS, addr_owned))?
-    .map_err(|e| anyhow::anyhow!("ping task join error: {}", e))?;
-
-    let output = output?;
+    // Honor the caller's per-probe timeout (plus a grace period for process
+    // startup and output collection) instead of a hard-coded 4s cap that
+    // silently ignored timeout parameters > 4s.
+    let hard_cap = Duration::from_millis(params.timeout_ms.saturating_add(1500));
+    let output = tokio::time::timeout(hard_cap, cmd.output())
+        .await
+        .map_err(|_| anyhow::anyhow!("ping subprocess timed out after {}ms for {}", hard_cap.as_millis(), addr))??;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

@@ -1,9 +1,15 @@
-//! Noise protocol (Noise_NN_psk0_25519_ChaChaPoly_SHA256) encryption layer.
+//! Noise protocol (Noise_NN_psk0_25519_ChaChaPoly_SHA256-inspired) encryption layer.
 //!
-//! This replaces the previous ad-hoc ChaCha20-Poly1305-over-zstd application-layer
-//! encryption. Benefits of the Noise handshake:
-//!   * **Forward secrecy**: every request uses fresh X25519 ephemeral keys, so a
-//!     leaked PSK cannot decrypt past traffic.
+//! NOTE: this is *inspired by* Noise_NN_psk0 but is intentionally NOT
+//! wire-compatible with standard Noise libraries (e.g. the `snow` crate):
+//! `mix_key` uses the second HKDF output as the cipher key instead of the
+//! first. Both peers run this same code, so the protocol is self-consistent.
+//!
+//! Benefits of the Noise handshake:
+//!   * **Forward secrecy**: application data is protected by per-session keys
+//!     derived from a fresh ephemeral X25519 DH, so a leaked PSK cannot decrypt
+//!     recorded traffic. (Handshake-message-1 payloads — always empty in this
+//!     codebase — would be protected by the PSK alone.)
 //!   * **Mutual PSK authentication**: the PSK is mixed into the chaining key at the
 //!     very start of the handshake, so a wrong/absent PSK makes decryption fail.
 //!   * **Transcript binding**: every handshake byte is folded into `h` (MixHash),
@@ -14,6 +20,7 @@
 //! HTTP request/response:
 //!   * message 1 (client -> server): `e_pub(32) || ChaChaPoly(ct_request)`
 //!   * message 2 (server -> client): `e_pub(32) || ChaChaPoly(ct_response)`
+//!
 //! The PSK is derived from the user's `encrypt.key` via HKDF-SHA256.
 
 use anyhow::Result;
@@ -28,6 +35,11 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 /// Noise protocol name (without the PSK token — PSK is applied via MixKey).
 const PROTOCOL_NAME: &[u8] = b"Noise_NN_25519_ChaChaPoly_SHA256";
+
+/// 4-byte magic the client prepends to a Noise-tunnel handshake so the server
+/// can auto-detect a tunnel connection on a shared port. Collision-free with
+/// real HTTP/1.1 method tokens (`NOIS` ≠ `GET `/`POST `/...).
+pub const TUNNEL_MAGIC: &[u8; 4] = b"NOIS";
 
 /// Derive a 32-byte Noise PSK from the user-provided pre-shared key string.
 ///
@@ -102,6 +114,9 @@ pub struct NoiseInitiator {
     eph: [u8; 32],
     ck: [u8; 32],
     h: [u8; 32],
+    /// Responder's ephemeral public key, recorded after reading message 2 so a
+    /// per-session [`NoiseInitiator::bulk_key`] can be derived.
+    peer: [u8; 32],
 }
 
 /// Server (responder) handshake state, persisted between reading the request
@@ -134,13 +149,20 @@ pub fn begin_request(psk: &[u8; 32], payload: &[u8]) -> Result<(Vec<u8>, NoiseIn
     msg.extend_from_slice(&e_pub);
     msg.extend_from_slice(&ct);
 
-    let initiator = NoiseInitiator { eph, ck, h };
+    let initiator = NoiseInitiator {
+        eph,
+        ck,
+        h,
+        peer: [0u8; 32],
+    };
     Ok((msg, initiator))
 }
 
 impl NoiseInitiator {
-    /// Client side: read the server's handshake message 2 and return the decrypted payload.
-    pub fn read_response(&self, msg2: &[u8]) -> Result<Vec<u8>> {
+    /// Shared message-2 parser: validate, compute the ephemeral DH, and open the
+    /// (normally empty) payload. Returns the decrypted payload and the responder's
+    /// ephemeral public key (needed to derive the transport session keys).
+    fn open_msg2(&self, msg2: &[u8]) -> Result<(Vec<u8>, [u8; 32])> {
         if msg2.len() < 32 {
             anyhow::bail!("Noise response too short");
         }
@@ -153,7 +175,8 @@ impl NoiseInitiator {
         let h = mix_hash(&self.h, e_r_pub_bytes);
         let shared = StaticSecret::from(self.eph).diffie_hellman(&e_r_pub);
         let ck = mix_key(&self.ck, shared.as_bytes());
-        open(&ck, &h, ct2)
+        let payload = open(&ck, &h, ct2)?;
+        Ok((payload, e_r_pub.to_bytes()))
     }
 }
 
@@ -202,66 +225,6 @@ impl NoiseResponder {
         msg.extend_from_slice(&ct);
         Ok(msg)
     }
-}
-
-/// Chunk size for stream encryption (64 KiB). Each chunk is independently
-/// AEAD-sealed, so the transfer can be processed incrementally without holding
-/// the whole payload in memory at once on the wire.
-pub const STREAM_CHUNK: usize = 1 << 16;
-
-/// Bulk-transfer session key derived from the PSK.
-///
-/// Both peers compute this from the PSK alone — it is the pre-Diffie-Hellman
-/// chaining key `ck0` (`MixKey(SHA256(protocol_name), psk)`) — so it can be used
-/// to encrypt large payloads (e.g. remote file streams) that do not fit inside a
-/// single Noise handshake message. The payload is confidential and authenticated
-/// (PSK-gated); the 1-RTT handshake itself still provides forward secrecy for the
-/// metadata exchange that precedes the bulk transfer.
-pub fn stream_key(psk: &[u8; 32]) -> [u8; 32] {
-    mix_key(&sha256(PROTOCOL_NAME), psk)
-}
-
-/// Encrypt a byte buffer into framed AEAD chunks.
-///
-/// Layout (concatenated): for each 0-based chunk `i`, `ChaChaPoly(key, nonce=i,
-/// plaintext_chunk)`. The final chunk may be shorter than [`STREAM_CHUNK`].
-pub fn seal_stream(key: &[u8; 32], plaintext: &[u8]) -> Vec<u8> {
-    if plaintext.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(plaintext.len() + (((plaintext.len() / STREAM_CHUNK) + 2) * 16));
-    let mut offset = 0usize;
-    let mut index: u64 = 0;
-    while offset < plaintext.len() {
-        let end = (offset + STREAM_CHUNK).min(plaintext.len());
-        let ct = seal_chunk(key, index, &plaintext[offset..end]);
-        out.extend_from_slice(&ct);
-        offset = end;
-        index += 1;
-    }
-    out
-}
-
-/// Decrypt a framed AEAD chunk stream produced by [`seal_stream`].
-pub fn open_stream(key: &[u8; 32], ciphertext: &[u8]) -> Result<Vec<u8>> {
-    if ciphertext.is_empty() {
-        return Ok(Vec::new());
-    }
-    let chunk_ct_len = STREAM_CHUNK + 16;
-    let mut out = Vec::with_capacity(ciphertext.len());
-    let mut offset = 0usize;
-    let mut index: u64 = 0;
-    while offset < ciphertext.len() {
-        let remaining = ciphertext.len() - offset;
-        let take = remaining.min(chunk_ct_len);
-        let ct = &ciphertext[offset..offset + take];
-        let pt = open_chunk(key, index, ct)
-            .map_err(|e| anyhow::anyhow!("Noise stream decrypt failed at chunk {}: {}", index, e))?;
-        out.extend_from_slice(&pt);
-        offset += take;
-        index += 1;
-    }
-    Ok(out)
 }
 
 #[inline]
@@ -329,23 +292,12 @@ impl NoiseInitiator {
     ///
     /// Crucially, the session keys are split from the *post-message-2* chaining key
     /// `MixKey(ck0, DH(e_i, e_r))`, identical to what the responder derives in
-    /// [`NoiseResponder::into_transport_session`]. (The application-layer
-    /// [`NoiseInitiator::read_response`] only uses that key transiently to open the
-    /// payload and never stores it, so we recompute it here.)
-    pub fn read_response_session(&self, msg2: &[u8]) -> Result<(Vec<u8>, NoiseSession)> {
-        if msg2.len() < 32 {
-            anyhow::bail!("Noise response too short");
-        }
-        let (e_r_pub_bytes, ct2) = msg2.split_at(32);
-        let e_r_pub = PublicKey::from(
-            <[u8; 32]>::try_from(e_r_pub_bytes).map_err(|_| {
-                anyhow::anyhow!("Noise response ephemeral key has wrong length")
-            })?,
-        );
-        let h = mix_hash(&self.h, e_r_pub_bytes);
-        let shared = StaticSecret::from(self.eph).diffie_hellman(&e_r_pub);
+    /// [`NoiseResponder::into_transport_session`].
+    pub fn read_response_session(&mut self, msg2: &[u8]) -> Result<(Vec<u8>, NoiseSession)> {
+        let (payload, peer) = self.open_msg2(msg2)?;
+        self.peer = peer;
+        let shared = StaticSecret::from(self.eph).diffie_hellman(&PublicKey::from(self.peer));
         let ck = mix_key(&self.ck, shared.as_bytes());
-        let payload = open(&ck, &h, ct2)?;
         let (k1, k2) = split_keys(&ck);
         // Initiator transmits with k1, receives with k2.
         Ok((payload, NoiseSession { send_key: k1, recv_key: k2 }))
@@ -390,6 +342,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// Maximum plaintext carried in a single Noise transport frame (64 KiB).
 const NOISE_FRAME_PLAIN: usize = 1 << 16;
+
+/// AEAD tag length appended to every frame's ciphertext.
+const AEAD_TAG_LEN: usize = 16;
 
 /// A bidirectional Noise-encrypted stream wrapping any `AsyncRead + AsyncWrite` I/O
 /// (typically a `tokio::net::TcpStream`).
@@ -448,7 +403,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NoiseStream<S> {
     }
 
     /// Try to flush pending ciphertext to `inner`.
-    fn poll_flush_out<'a>(
+    fn poll_flush_out(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<std::io::Result<()>> {
@@ -497,6 +452,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for NoiseStream<S> {
                     this.in_buf[this.in_pos + 2],
                     this.in_buf[this.in_pos + 3],
                 ]) as usize;
+                // Bound the frame size so a hostile peer cannot announce a huge
+                // length and make us buffer gigabytes (memory DoS).
+                if !(AEAD_TAG_LEN..=NOISE_FRAME_PLAIN + AEAD_TAG_LEN).contains(&len) {
+                    return Poll::Ready(Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("invalid Noise transport frame length: {} bytes", len),
+                    )));
+                }
                 if this.in_buf.len() >= this.in_pos + 4 + len {
                     let ct_start = this.in_pos + 4;
                     // Copy the frame out to avoid borrowing `in_buf` across the
@@ -572,7 +535,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for NoiseStream<S> {
             return Poll::Ready(Ok(0));
         }
 
-        // If ciphertext is still buffered, flush it before accepting new plaintext.
+        // If ciphertext is still buffered, drive it out before accepting more
+        // plaintext. CRITICAL: return `Pending` *without* consuming `buf` — the
+        // caller will re-poll with the same slice, and sealing it here would
+        // duplicate the frame on the next poll (corrupting the nonce stream).
         if this.out_pos < this.out.len() {
             match this.poll_flush_out(cx) {
                 Poll::Ready(Ok(())) => {}
@@ -581,14 +547,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for NoiseStream<S> {
             }
         }
 
-        // Accept the new plaintext as a single frame.
-        let frame = this.seal_frame(buf);
-        this.out.extend_from_slice(&frame);
+        // The output buffer is empty now. Frame the plaintext (chunked to the
+        // negotiated maximum) and report it consumed immediately; `poll_flush` /
+        // `poll_shutdown` (and `poll_read` while waiting) drive the buffered
+        // ciphertext out. Returning `Ok(n)` here — never `Pending` after
+        // buffering — is what guarantees the caller won't re-submit `buf`.
+        for chunk in buf.chunks(NOISE_FRAME_PLAIN) {
+            let frame = this.seal_frame(chunk);
+            this.out.extend_from_slice(&frame);
+        }
 
+        // Opportunistically start writing; a `Pending` here is fine because the
+        // data is already safely queued in `out`.
         match this.poll_flush_out(cx) {
-            Poll::Ready(Ok(())) => Poll::Ready(Ok(buf.len())),
+            Poll::Ready(Ok(())) | Poll::Pending => Poll::Ready(Ok(buf.len())),
             Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-            Poll::Pending => Poll::Pending,
         }
     }
 
@@ -620,11 +593,12 @@ mod tests {
     #[test]
     fn test_roundtrip() {
         let psk = derive_psk("shared-secret");
-        let (msg1, init) = begin_request(&psk, b"hello noise").unwrap();
+        let (msg1, mut init) = begin_request(&psk, b"hello noise").unwrap();
         let (dec, resp) = open_request(&psk, &msg1).unwrap();
         assert_eq!(dec, b"hello noise");
         let msg2 = resp.seal_response(b"response data").unwrap();
-        assert_eq!(init.read_response(&msg2).unwrap(), b"response data");
+        let (payload, _session) = init.read_response_session(&msg2).unwrap();
+        assert_eq!(payload, b"response data");
     }
 
     #[test]
@@ -661,47 +635,18 @@ mod tests {
     #[test]
     fn test_empty_payload() {
         let psk = derive_psk("k");
-        let (msg1, init) = begin_request(&psk, b"").unwrap();
+        let (msg1, mut init) = begin_request(&psk, b"").unwrap();
         let (dec, resp) = open_request(&psk, &msg1).unwrap();
         assert_eq!(dec, b"");
         let msg2 = resp.seal_response(b"").unwrap();
-        assert_eq!(init.read_response(&msg2).unwrap(), b"");
+        let (payload, _session) = init.read_response_session(&msg2).unwrap();
+        assert_eq!(payload, b"");
     }
 
     #[test]
     fn test_psk_derivation_stable() {
         assert_eq!(derive_psk("abc"), derive_psk("abc"));
         assert_ne!(derive_psk("abc"), derive_psk("abcd"));
-    }
-
-    #[test]
-    fn test_stream_roundtrip() {
-        let psk = derive_psk("shared-secret");
-        let key = stream_key(&psk);
-        let data: Vec<u8> = (0..(STREAM_CHUNK * 3 + 123) as u8).map(|i| i).collect();
-        let enc = seal_stream(&key, &data);
-        assert_ne!(enc, data);
-        let dec = open_stream(&key, &enc).unwrap();
-        assert_eq!(dec, data);
-    }
-
-    #[test]
-    fn test_stream_empty() {
-        let psk = derive_psk("k");
-        let key = stream_key(&psk);
-        assert!(seal_stream(&key, b"").is_empty());
-        assert!(open_stream(&key, b"").unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_stream_tamper_fails() {
-        let psk = derive_psk("k");
-        let key = stream_key(&psk);
-        let data = vec![7u8; STREAM_CHUNK + 5];
-        let mut enc = seal_stream(&key, &data);
-        let last = enc.len() - 1;
-        enc[last] ^= 0x01;
-        assert!(open_stream(&key, &enc).is_err());
     }
 
     #[tokio::test]
@@ -733,7 +678,7 @@ mod tests {
             ns.shutdown().await.unwrap();
         });
 
-        let (msg1, init) = begin_transport(&psk).unwrap();
+        let (msg1, mut init) = begin_transport(&psk).unwrap();
         let mut c = client_sock;
         c.write_all(&msg1).await.unwrap();
         let mut msg2 = vec![0u8; 48];
@@ -750,6 +695,42 @@ mod tests {
         let mut buf = Vec::new();
         ns.read_to_end(&mut buf).await.unwrap();
         assert_eq!(buf, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi");
+
+        server_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_transport_large_payload_chunked() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let psk = derive_psk("tunnel-secret");
+        // Small duplex buffer forces partial writes / back-pressure, exercising
+        // the `poll_write` Pending path that previously duplicated frames.
+        let (client_sock, mut server_sock) = tokio::io::duplex(8 * 1024);
+        let payload: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let expected = payload.clone();
+
+        let server_task = tokio::spawn(async move {
+            let mut msg1 = vec![0u8; 48];
+            server_sock.read_exact(&mut msg1).await.unwrap();
+            let (msg2, responder) = open_transport(&psk, &msg1).unwrap();
+            server_sock.write_all(&msg2).await.unwrap();
+            let session = responder.into_transport_session();
+            let mut ns = NoiseStream::new(server_sock, session);
+            let mut buf = Vec::new();
+            ns.read_to_end(&mut buf).await.unwrap();
+            assert_eq!(buf, expected, "large payload must survive chunking intact");
+        });
+
+        let (msg1, mut init) = begin_transport(&psk).unwrap();
+        let mut c = client_sock;
+        c.write_all(&msg1).await.unwrap();
+        let mut msg2 = vec![0u8; 48];
+        c.read_exact(&mut msg2).await.unwrap();
+        let (_payload, session) = init.read_response_session(&msg2).unwrap();
+        let mut ns = NoiseStream::new(c, session);
+        ns.write_all(&payload).await.unwrap();
+        ns.shutdown().await.unwrap();
 
         server_task.await.unwrap();
     }

@@ -1,31 +1,35 @@
 dping-cli:
+  .endpoint: &endpoint
+    endpoint:
+    - "192.168.11.41|home,wz,cmc,ipv4,ipv6|梧州-移动"
+    - "192.168.11.42|home,wz,ctc,ipv4,ipv6|梧州-电信"
+    - "192.168.11.43|home,wz,cuc,ipv4,ipv6|梧州-联通"
+    - "v6.cmc.family.ning.zone|family,wz,cmc,ipv4,ipv6|梧州-移动 2"
+    #- "192.168.66.203|office,sz,ctc,ipv4|深圳-电信 1"
+    #- "192.168.66.205|office,sz,ctc,ipv4|深圳-电信 2"
+    - "192.168.66.201|office,sz,ctc,ipv4|深圳-电信 1"
+    - "192.168.66.202|office,sz,ctc,ipv4|深圳-电信 2"
+    - "122.8.150.177|idc,th,free,ctc,ipv4|泰国-华为云 1"
+    - "159.138.238.20|idc,th,free,ctc,ipv4|泰国-华为云 2"
+    #- "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
+    - "sg6.ning.zone|idc,sg,ctc,free,ipv4,ipv6|新加坡6-bytevirt"
+    - "jp3.ning.zone|idc,jp,ctc,free,ipv4,ipv6|日本3-bytevirt"
+    - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
+
+  .encrypt: &encrypt
+    encrypt:
+      key: dping-secret-key-2026
+      require-enc: follow
   #拨测
   probe:
-    endpoint: &endpoint
-      - "192.168.11.41|home,wz,cmc,ipv4,ipv6|梧州-移动"
-      - "192.168.11.42|home,wz,ctc,ipv4,ipv6|梧州-电信"
-      - "192.168.11.43|home,wz,cuc,ipv4,ipv6|梧州-联通"
-      - "v6.cmc.family.ning.zone|family,wz,cmc,ipv4,ipv6|梧州-移动 2"
-      #- "192.168.66.203|office,sz,ctc,ipv4|深圳-电信 1"
-      #- "192.168.66.205|office,sz,ctc,ipv4|深圳-电信 2"
-      - "192.168.66.201|office,sz,ctc,ipv4|深圳-电信 1"
-      - "192.168.66.202|office,sz,ctc,ipv4|深圳-电信 2"
-      - "122.8.150.177|idc,th,free,ctc,ipv4|泰国-华为云 1"
-      - "159.138.238.20|idc,th,free,ctc,ipv4|泰国-华为云 2"
-      #- "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
-      - "sg6.ning.zone|idc,sg,ctc,free,ipv4,ipv6|新加坡6-bytevirt"
-      - "jp3.ning.zone|idc,jp,ctc,free,ipv4,ipv6|日本3-bytevirt"
-      - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
     #target: https://www.douyin.com
+    <<: [ *endpoint, *encrypt ]
     type: ping
     ping-mode: native
     count: 5
     sequence: parallel
     request-method: POST
     view: simple
-    encrypt:
-      key: dping-secret-key-2026
-      require-enc: follow
 
     # http 测速
     httpload-preset:
@@ -33,6 +37,7 @@ dping-cli:
       #国内
       - https://issuecdn.baidupcs.com/issue/netdisk/apk/BaiduNetdiskSetup_wap_share.apk
       - https://wwwstatic.vivo.com.cn/vivoportal/files/resource/funtouch/1651200648928/images/os2-jude-video.mp4
+      - https://consumer.huawei.com/content/dam/huawei-cbg-site/cn/mkt/harmonyos-3/video/privacy/privacy-safe-center.webm
       cb:
       #海外
       - https://cachefly.cachefly.net/100mb.test
@@ -56,12 +61,11 @@ dping-cli:
     # 其余平台返回 "Not implemented"，使用 --list-platform 查看完整列表
     # 分类: video, tv, music, anime, sports, gaming, ai
     # 分区: global, hk, tw, jp, kr, na, sa, eu, af, sea, oceania
-    endpoint: *endpoint
+    <<: [ *endpoint, *encrypt ]
     tags:
     - idc
     coroutine: 30
     timeout: 3
-    # 指定平台（大小写不敏感，空格是名字的一部分）
     # 见 @docs/unlock-check-platforms.md 定义
     platforms:
     - Netflix
@@ -102,7 +106,8 @@ dping-cli:
       # 远程文件传输
   remote:
     get:
-      endpoint: *endpoint
+      <<: *endpoint
+      #encrypt: *encrypt
       #endpoint:
       #- "127.0.0.1"
       #- "sg6.ning.zone"
@@ -115,7 +120,7 @@ dping-cli:
       # 默认下载目录（CLI 参数优先）
       #dst-path: /tmp
     put:
-      endpoint: *endpoint
+      <<: *endpoint
       #- jp3.ning.zone
       #- sg6.ning.zone
       #selector: random

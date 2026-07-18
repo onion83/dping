@@ -36,27 +36,64 @@ fn get_iperf3_binary_path() -> PathBuf {
     get_iperf3_temp_dir().join("iperf3")
 }
 
-/// Extract the embedded iperf3 binary to temp directory
+/// Extract the embedded iperf3 binary to temp directory.
+///
+/// Security considerations (the server often runs as root, so a planted
+/// binary would mean local privilege escalation):
+///   * the temp directory is created owner-only (`0700`) — if another local
+///     user pre-created it, tightening permissions fails and we abort rather
+///     than execute their binary;
+///   * an existing binary is trusted only if it is a regular file (not a
+///     symlink) whose bytes exactly match the embedded copy;
+///   * the binary is written via a temp file + atomic rename so a concurrent
+///     process never observes a partially-written executable.
 fn extract_iperf3_binary() -> Result<PathBuf> {
     let temp_dir = get_iperf3_temp_dir();
     let binary_path = get_iperf3_binary_path();
 
-    // Create temp directory if it doesn't exist
     std::fs::create_dir_all(&temp_dir)
         .with_context(|| format!("Failed to create temp directory: {:?}", temp_dir))?;
 
-    // Write binary if it doesn't exist
-    if !binary_path.exists() {
-        std::fs::write(&binary_path, IPERF3_BINARY)
-            .with_context(|| format!("Failed to write iperf3 binary to {:?}", binary_path))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!(
+                "Failed to secure temp directory {:?} (owned by another user?)",
+                temp_dir
+            ))?;
+    }
 
-        // Set executable permissions (Unix only)
+    // Decide whether the on-disk binary can be trusted as-is.
+    let needs_write = match std::fs::symlink_metadata(&binary_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                let _ = std::fs::remove_file(&binary_path);
+                true
+            } else {
+                match std::fs::read(&binary_path) {
+                    Ok(existing) => existing != IPERF3_BINARY,
+                    Err(_) => true,
+                }
+            }
+        }
+        Err(_) => true,
+    };
+
+    if needs_write {
+        let tmp_path = temp_dir.join(format!(".iperf3.tmp.{}", std::process::id()));
+        std::fs::write(&tmp_path, IPERF3_BINARY)
+            .with_context(|| format!("Failed to write iperf3 binary to {:?}", tmp_path))?;
+
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755))
+            std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o700))
                 .with_context(|| "Failed to set executable permissions")?;
         }
+
+        std::fs::rename(&tmp_path, &binary_path)
+            .with_context(|| format!("Failed to install iperf3 binary to {:?}", binary_path))?;
 
         tracing::info!("Extracted iperf3 v{} to {:?}", IPERF3_VERSION, binary_path);
     }
@@ -74,6 +111,12 @@ impl Iperf3Manager {
         Self {
             processes: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Lock the process map, recovering from mutex poisoning instead of
+    /// panicking (a poisoned lock must not take down the whole server).
+    fn lock_processes(&self) -> std::sync::MutexGuard<'_, HashMap<u16, Child>> {
+        self.processes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Start iperf3 servers on configured ports.
@@ -107,7 +150,7 @@ impl Iperf3Manager {
             for &port in ports {
                 match self.spawn_and_verify(&binary_path, port, ipv6_supported).await {
                     Ok(child) => {
-                        self.processes.lock().unwrap().insert(port, child);
+                        self.lock_processes().insert(port, child);
                     }
                     Err(e) => {
                         tracing::error!("Failed to start iperf3 server on port {}: {}", port, e);
@@ -135,23 +178,27 @@ impl Iperf3Manager {
         };
 
         let mut cmd = Command::new(binary_path);
-        cmd.args(&args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped()); // Capture stderr for error messages
+        cmd.args(&args).stdout(Stdio::null());
+
+        // Send stderr to a per-port log file instead of a pipe: a piped stderr
+        // that nobody drains fills its 64 KiB kernel buffer and then *blocks
+        // the child on write*, silently hanging the iperf3 server. The log file
+        // also gives us the error message when iperf3 exits immediately.
+        let log_path = std::env::temp_dir().join(format!("dping-iperf3-port-{}.log", port));
+        match std::fs::File::create(&log_path) {
+            Ok(f) => cmd.stderr(Stdio::from(f)),
+            Err(_) => cmd.stderr(Stdio::null()),
+        };
 
         // On Unix, create a new session/process group so that:
         // 1. If the parent (dping-server) is killed, the child won't become an orphan
         //    that's hard to clean up — its PGID makes it identifiable.
         // 2. We can kill the entire process group on shutdown (kill(-pgid, SIGTERM)).
+        // (setsid is async-signal-safe; no allocation happens inside pre_exec.)
         #[cfg(unix)]
         unsafe {
             cmd.pre_exec(|| {
-                let ret = libc::setsid();
-                if ret == -1 {
-                    // setsid failed, but we can still proceed without process group
-                    // The child will inherit the parent's process group
-                    eprintln!("warning: setsid() failed, iperf3 will inherit parent's process group");
-                }
+                libc::setsid();
                 Ok(())
             });
         }
@@ -165,13 +212,8 @@ impl Iperf3Manager {
 
         match child.try_wait() {
             Ok(Some(status)) => {
-                // Process exited already — read stderr for the error reason
-                let stderr_output = child.stderr.take().map(|mut s| {
-                    use std::io::Read;
-                    let mut buf = String::new();
-                    let _ = s.read_to_string(&mut buf);
-                    buf
-                }).unwrap_or_default();
+                // Process exited already — read the stderr log for the reason
+                let stderr_output = std::fs::read_to_string(&log_path).unwrap_or_default();
                 let stderr_trimmed = stderr_output.trim();
                 anyhow::bail!(
                     "iperf3 exited immediately on port {} (exit code: {:?}).{}{}",
@@ -196,7 +238,7 @@ impl Iperf3Manager {
     /// Each iperf3 runs in its own process group (via setsid()), so we send
     /// SIGTERM/SIGKILL to the entire process group to catch any child processes.
     pub fn stop_all(&self) {
-        let mut processes = self.processes.lock().unwrap();
+        let mut processes = self.lock_processes();
         tracing::info!("stop_all() called, {} iperf3 processes to clean up", processes.len());
 
         // Phase 1: Send SIGTERM to all process groups

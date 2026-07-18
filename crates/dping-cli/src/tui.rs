@@ -4,12 +4,13 @@ use serde_json::Value;
 
 /// 按字符数截断字符串，避免字节切片在多字节 UTF-8 字符上 panic。
 /// 超出 max_chars 时追加 ".."。
+/// 惰性迭代截断：无需先把整个字符串 collect 成 Vec<char>（两次分配）。
 fn truncate_chars(s: &str, max_chars: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() > max_chars {
-        format!("{}..", chars[..max_chars].iter().collect::<String>())
-    } else {
-        s.to_string()
+    match s.char_indices().nth(max_chars) {
+        // 字符串不超过 max_chars 个字符：无需截断
+        None => s.to_string(),
+        // 第 max_chars 个字符的起始字节处切断
+        Some((byte_idx, _)) => format!("{}..", &s[..byte_idx]),
     }
 }
 
@@ -51,7 +52,7 @@ pub fn render_probe_results(
 
     // Content rows per probe type
     match probe_type {
-        "ping" | "tcping" | "httping" | "icmp" => {
+        "ping" | "tcping" | "httping" => {
             render_ping_table(results, col_width);
         }
         "httpcheck" => {
@@ -473,7 +474,7 @@ pub fn render_simple_results(
 ) -> anyhow::Result<()> {
     // For unsupported types, fallback to tui view
     match probe_type {
-        "ping" | "tcping" | "httping" | "icmp" => {
+        "ping" | "tcping" | "httping" => {
             render_simple_ping(probe_type, host, labels, results);
         }
         "httpload" => {

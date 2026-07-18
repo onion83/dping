@@ -2,11 +2,16 @@
 
 use dping::config::ShellServerConfig;
 use dping::proto::{ShellContent, ShellItem};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Default maximum command execution timeout (30 seconds)
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
+
+/// Hard cap on captured stdout/stderr per stream. A runaway command (e.g.
+/// `yes`) would otherwise fill the pipe-backed buffers with gigabytes of
+/// output before the timeout fires, exhausting server memory.
+const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Global registry of running shell process group IDs for cleanup on exit.
 /// Each entry is a PGID from `setsid()` — killing `-pgid` kills the entire group.
@@ -15,11 +20,69 @@ pub struct ShellManager {
     active_pgids: Arc<Mutex<Vec<i32>>>,
 }
 
+/// Look up a user's uid/gid/home directory with the thread-safe `getpwnam_r`
+/// (plain `getpwnam` returns a shared static buffer that races under a
+/// multi-threaded runtime like tokio).
+fn lookup_user(user: &str) -> anyhow::Result<(u32, u32, String)> {
+    let user_cstr =
+        std::ffi::CString::new(user).map_err(|_| anyhow::anyhow!("Invalid user name"))?;
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0u8; 4096];
+    let ret = unsafe {
+        libc::getpwnam_r(
+            user_cstr.as_ptr(),
+            &mut pwd,
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            &mut result,
+        )
+    };
+    if ret != 0 || result.is_null() {
+        return Err(anyhow::anyhow!("User '{}' not found", user));
+    }
+    let home = if pwd.pw_dir.is_null() {
+        "/tmp".to_string()
+    } else {
+        unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    Ok((pwd.pw_uid, pwd.pw_gid, home))
+}
+
+/// Read a child output stream to end with a hard byte cap. When the cap is
+/// hit the reader stops and drops the pipe; further writes from the child
+/// then fail with EPIPE (or kill it via SIGPIPE), which is the desired
+/// back-pressure for runaway output.
+fn spawn_capped_reader<R>(stream: Option<R>) -> tokio::task::JoinHandle<Vec<u8>>
+where
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stream {
+            use tokio::io::AsyncReadExt;
+            let _ = (&mut s)
+                .take(MAX_OUTPUT_BYTES)
+                .read_to_end(&mut buf)
+                .await;
+        }
+        buf
+    })
+}
+
 impl ShellManager {
     pub fn new() -> Self {
         Self {
             active_pgids: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Lock the pgid list, recovering from mutex poisoning instead of
+    /// panicking (a poisoned lock must not take down the whole server).
+    fn lock_pgids(&self) -> MutexGuard<'_, Vec<i32>> {
+        self.active_pgids.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Execute a shell command with process group isolation and timeout.
@@ -42,89 +105,45 @@ impl ShellManager {
         let mut cmd = tokio::process::Command::new("sh");
         cmd.arg("-c").arg(command);
 
-        // Create a new session/process group for this command.
-        // This ensures:
-        // 1. If dping-server is killed, the child is identifiable by its PGID.
-        // 2. We can kill the entire process group on cleanup (kill(-pgid, ...)).
-        unsafe {
-            // Get user info if configured
-            let user_info = if let Some(ref user) = config.user {
-                let user_cstr = std::ffi::CString::new(user.as_str())
-                    .map_err(|_| anyhow::anyhow!("Invalid user name"))?;
-                let pwd = libc::getpwnam(user_cstr.as_ptr());
-                if pwd.is_null() {
-                    return Err(anyhow::anyhow!("User '{}' not found", user));
+        // Resolve the target user (thread-safe) *before* spawning.
+        if let Some(ref user) = config.user {
+            let (uid, gid, home) = lookup_user(user)?;
+            // std/tokio apply uid/gid/current_dir/env in the child between fork
+            // and exec using async-signal-safe operations. Doing the equivalent
+            // by hand inside `pre_exec` (allocating CStrings, calling setenv)
+            // is NOT fork-safe in a multi-threaded process and can deadlock.
+            cmd.uid(uid).gid(gid).env("HOME", &home);
+            // Choose a working directory the target user can actually access.
+            let safe_dirs = ["/tmp", home.as_str(), "/var/empty"];
+            let mut dir = "/tmp";
+            for d in &safe_dirs {
+                if std::path::Path::new(d).is_dir() {
+                    dir = d;
+                    break;
                 }
-                let uid = (*pwd).pw_uid;
-                let gid = (*pwd).pw_gid;
-                let home = if (*pwd).pw_dir.is_null() {
-                    "/tmp".to_string()
-                } else {
-                    std::ffi::CStr::from_ptr((*pwd).pw_dir)
-                        .to_string_lossy()
-                        .into_owned()
-                };
-                Some((uid, gid, home))
-            } else {
-                None
-            };
+            }
+            cmd.current_dir(dir).env("PWD", dir);
+        }
 
+        // The CString is created up-front: nothing may allocate inside
+        // `pre_exec` (only async-signal-safe syscalls are allowed there).
+        let devnull = std::ffi::CString::new("/dev/null").expect("static string has no NUL");
+        unsafe {
             cmd.pre_exec(move || {
-                // Redirect stdin to /dev/null to prevent child from inheriting
-                // any input pipe (which could cause hangs)
-                let devnull = std::ffi::CString::new("/dev/null").unwrap();
+                // Redirect stdin to /dev/null so the child cannot inherit any
+                // input pipe (open/dup2/close/setsid are async-signal-safe).
                 let fd = libc::open(devnull.as_ptr(), libc::O_RDONLY);
                 if fd >= 0 {
-                    libc::dup2(fd, 0); // stdin = /dev/null
+                    libc::dup2(fd, 0);
                     libc::close(fd);
                 }
-
-                // Create new session/process group FIRST (while still root)
+                // Create new session/process group so the whole subtree can be
+                // killed with kill(-pgid, ...).
                 libc::setsid();
-
-                // Switch user if configured
-                if let Some((uid, gid, home)) = &user_info {
-                    // Change to a safe directory first (while still root)
-                    // Try /tmp first, then user's home, then /var/empty
-                    let safe_dirs = ["/tmp", home.as_str(), "/var/empty"];
-                    let mut target_dir = "/tmp";
-                    for dir in &safe_dirs {
-                        let dir_cstr = std::ffi::CString::new(*dir)
-                            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid directory"))?;
-                        if libc::chdir(dir_cstr.as_ptr()) == 0 {
-                            target_dir = dir;
-                            break;
-                        }
-                    }
-                    
-                    // IMPORTANT: Use libc::setenv instead of std::env::set_var!
-                    // std::env::set_var uses Rust's internal environment lock which
-                    // can deadlock after fork() in multi-threaded programs (tokio).
-                    // libc::setenv uses glibc's lock which is properly reset after fork.
-                    let pwd_cstr = std::ffi::CString::new("PWD").unwrap();
-                    let pwd_val = std::ffi::CString::new(target_dir).unwrap();
-                    libc::setenv(pwd_cstr.as_ptr(), pwd_val.as_ptr(), 1);
-                    
-                    let home_cstr = std::ffi::CString::new("HOME").unwrap();
-                    let home_val = std::ffi::CString::new(home.as_str())
-                        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid home"))?;
-                    libc::setenv(home_cstr.as_ptr(), home_val.as_ptr(), 1);
-                    
-                    // Set GID first (requires root)
-                    if libc::setgid(*gid) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    // Set UID (requires root)
-                    if libc::setuid(*uid) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                }
-                
                 Ok(())
             });
         }
 
-        #[allow(unused_mut)]
         let mut child = cmd
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -134,13 +153,15 @@ impl ShellManager {
         // becomes its own PGID (process group ID = session ID = PID).
         let child_pid = child.id().unwrap_or(0) as i32;
         if child_pid > 0 {
-            let mut pgids = self.active_pgids.lock().unwrap();
-            pgids.push(child_pid);
-            drop(pgids);
+            self.lock_pgids().push(child_pid);
         }
 
+        // Drain stdout/stderr concurrently with a hard cap (see MAX_OUTPUT_BYTES).
+        let out_task = spawn_capped_reader(child.stdout.take());
+        let err_task = spawn_capped_reader(child.stderr.take());
+
         // Wait for the command with timeout
-        let output = match tokio::time::timeout(timeout_dur, child.wait_with_output()).await {
+        let status = match tokio::time::timeout(timeout_dur, child.wait()).await {
             Ok(result) => result?,
             Err(_) => {
                 // Timeout: kill the entire process group
@@ -150,23 +171,38 @@ impl ShellManager {
                 );
                 unsafe {
                     libc::kill(-child_pid, libc::SIGTERM);
-                    // Give it a moment, then force kill
-                    std::thread::sleep(Duration::from_millis(200));
+                }
+                // Give it a moment, then force kill (async sleep — a blocking
+                // std::thread::sleep would stall this tokio worker thread).
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                unsafe {
                     libc::kill(-child_pid, libc::SIGKILL);
                 }
-                // Remove from active list
+                // Reap the child and drain the reader tasks.
+                let _ = child.wait().await;
+                let _ = out_task.await;
+                let _ = err_task.await;
                 self.remove_pgid(child_pid);
                 anyhow::bail!("Command timed out after {} seconds", timeout_secs);
             }
         };
 
+        let mut stdout_bytes = out_task.await.unwrap_or_default();
+        let mut stderr_bytes = err_task.await.unwrap_or_default();
+        if stdout_bytes.len() as u64 >= MAX_OUTPUT_BYTES {
+            stdout_bytes.extend_from_slice(b"\n[stdout truncated at 4 MiB]");
+        }
+        if stderr_bytes.len() as u64 >= MAX_OUTPUT_BYTES {
+            stderr_bytes.extend_from_slice(b"\n[stderr truncated at 4 MiB]");
+        }
+
         // Remove from active list
         self.remove_pgid(child_pid);
 
         let duration_ms = start.elapsed().as_millis() as u64;
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        let exit_code = output.status.code().unwrap_or(-1);
+        let stdout = String::from_utf8_lossy(&stdout_bytes).to_string();
+        let stderr = String::from_utf8_lossy(&stderr_bytes).to_string();
+        let exit_code = status.code().unwrap_or(-1);
 
         if exit_code != 0 {
             tracing::warn!("Shell command exited with code {}: {}", exit_code, stderr);
@@ -193,13 +229,12 @@ impl ShellManager {
     }
 
     fn remove_pgid(&self, pgid: i32) {
-        let mut pgids = self.active_pgids.lock().unwrap();
-        pgids.retain(|&p| p != pgid);
+        self.lock_pgids().retain(|&p| p != pgid);
     }
 
     /// Kill all active shell process groups. Called during server shutdown.
     pub fn stop_all(&self) {
-        let pgids = self.active_pgids.lock().unwrap();
+        let pgids = self.lock_pgids();
         if pgids.is_empty() {
             return;
         }
@@ -213,12 +248,13 @@ impl ShellManager {
                 tracing::info!("Sent SIGTERM to shell process group {}", pgid);
             }
         }
-        // Give processes a moment to exit
+        // Give processes a moment to exit (sync sleep is fine here: stop_all
+        // runs from Drop during runtime shutdown, not inside an async task).
         drop(pgids);
         std::thread::sleep(Duration::from_millis(500));
 
         // Force-kill any survivors
-        let pgids = self.active_pgids.lock().unwrap();
+        let pgids = self.lock_pgids();
         for &pgid in pgids.iter() {
             unsafe { libc::kill(-pgid, libc::SIGKILL); }
             tracing::info!("Sent SIGKILL to shell process group {}", pgid);

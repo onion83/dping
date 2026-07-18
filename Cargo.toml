@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2026.7.13"
+version = "2026.7.18"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/onion/dping"
@@ -45,9 +45,6 @@ anyhow = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 rustls-native-certs = "0.8"
 tokio-rustls = "0.26"
-# TUI
-ratatui = "0.30"
-crossterm = "0.29"
 # Time
 chrono = { version = "0.4", features = ["serde"] }
 # System info
@@ -73,8 +70,6 @@ hkdf = "0.12"
 sha2 = "0.10"
 # Base64 encoding (kept for potential payload encodings)
 base64 = "0.22"
-# Zstd compression (kept available for payload compression)
-zstd = "0.13"
 # CSPRNG (OS entropy) for generating AEAD nonces
 getrandom = "0.2"
 # Colored terminal output
@@ -104,7 +99,6 @@ sha2.workspace = true
 base64.workspace = true
 fastrand.workspace = true
 getrandom.workspace = true
-zstd.workspace = true
 bytesize.workspace = true
 globset.workspace = true
 
@@ -112,5 +106,7 @@ globset.workspace = true
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
+# Deliberately NOT panic = "abort": the server handles untrusted input, and an
+# abort turns any single panicking request handler into a full process crash
+# (remote DoS). Unwinding confines a panic to its own task.
 strip = true

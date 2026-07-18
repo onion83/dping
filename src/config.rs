@@ -387,33 +387,21 @@ pub enum EncryptMode {
     Follow,
 }
 
-/// Encryption configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Encryption configuration.
+///
+/// The only encryption mechanism is the Noise transport tunnel
+/// (Noise_NN_psk0-inspired, 25519 + ChaChaPoly + SHA256): the whole HTTP
+/// exchange runs inside the encrypted stream. (The legacy `X-Enc`
+/// application-layer encryption has been removed; the `algorithm` field is no
+/// longer used and is ignored when present in old config files.)
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EncryptConfig {
-    /// Encryption algorithm. Only `noise` (Noise_NN_psk0_25519_ChaChaPoly_SHA256)
-    /// is supported; any other value is rejected at runtime.
-    #[serde(default = "default_encrypt_algorithm")]
-    pub algorithm: String,
     /// Pre-shared key for encryption (required when accepting encrypted requests)
     #[serde(default)]
     pub key: Option<String>,
     /// Encryption requirement mode (default: follow)
     #[serde(default, rename = "require-enc")]
     pub require_enc: EncryptMode,
-}
-
-fn default_encrypt_algorithm() -> String {
-    "noise".into()
-}
-
-impl Default for EncryptConfig {
-    fn default() -> Self {
-        Self {
-            algorithm: default_encrypt_algorithm(),
-            key: None,
-            require_enc: EncryptMode::default(),
-        }
-    }
 }
 
 // --- Client Config ---

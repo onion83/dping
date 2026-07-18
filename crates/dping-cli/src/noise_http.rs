@@ -6,8 +6,8 @@
 //! PSK is the sole trust anchor.
 
 use anyhow::{anyhow, Context, Result};
-use bytes::Bytes;
-use dping::noise::{begin_transport, NoiseStream};
+use bytes::{Bytes, BytesMut};
+use dping::noise::{begin_transport, NoiseStream, TUNNEL_MAGIC};
 use http::Method;
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1;
@@ -20,9 +20,13 @@ use tokio::net::TcpStream;
 /// `e_pub(32) || ChaChaPoly_tag(16)`.
 const NOISE_MSG_LEN: usize = 48;
 
+/// Overall timeout for TCP connect + the Noise handshake. Without it a peer
+/// that accepts the connection but never answers would stall the CLI forever.
+const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// 4-byte magic prepended to the handshake so the server can auto-detect a
 /// tunnel connection on a shared port. Collides with no HTTP/1.1 method token.
-const TUNNEL_MAGIC: &[u8; 4] = b"NOIS";
+/// (Defined in `dping::noise::TUNNEL_MAGIC`; re-exported here for clarity.)
 
 /// Perform one HTTP request over a Noise transport tunnel.
 ///
@@ -35,6 +39,9 @@ const TUNNEL_MAGIC: &[u8; 4] = b"NOIS";
 /// * `body`         — optional request body (JSON or raw bytes).
 /// * `content_type` — content type for the body, if any.
 /// * `extra_headers` — additional request headers (e.g. `X-File-Name`).
+/// * `on_progress`  — optional callback `(downloaded_bytes, total_bytes)` invoked
+///                     once per received chunk. Used to drive a progress bar for
+///                     large downloads; pass `None` when no feedback is needed.
 ///
 /// Returns `(status_code, response_body)`.
 pub async fn tunnel_request(
@@ -46,27 +53,36 @@ pub async fn tunnel_request(
     content_type: Option<&str>,
     extra_headers: &[(&str, &str)],
     user_agent: &str,
+    on_progress: Option<&(dyn Fn(u64, Option<u64>) + Send + Sync)>,
 ) -> Result<(u16, Bytes)> {
-    let mut tcp = TcpStream::connect(endpoint)
-        .await
-        .with_context(|| format!("Noise tunnel: failed to connect to {}", endpoint))?;
+    // TCP connect + Noise handshake, bounded by HANDSHAKE_TIMEOUT so a peer
+    // that never answers cannot stall the CLI indefinitely.
+    let (tcp, session) = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+        let mut tcp = TcpStream::connect(endpoint)
+            .await
+            .with_context(|| format!("Noise tunnel: failed to connect to {}", endpoint))?;
 
-    // 1-RTT Noise handshake: send the tunnel magic + message 1, read message 2.
-    let (msg1, init) = begin_transport(psk)?;
-    let mut handshake = Vec::with_capacity(4 + msg1.len());
-    handshake.extend_from_slice(TUNNEL_MAGIC);
-    handshake.extend_from_slice(&msg1);
-    tcp.write_all(&handshake)
-        .await
-        .context("Noise tunnel: handshake write failed")?;
-    tcp.flush().await?;
+        // 1-RTT Noise handshake: send the tunnel magic + message 1, read message 2.
+        let (msg1, mut init) = begin_transport(psk)?;
+        let mut handshake = Vec::with_capacity(4 + msg1.len());
+        handshake.extend_from_slice(TUNNEL_MAGIC);
+        handshake.extend_from_slice(&msg1);
+        tcp.write_all(&handshake)
+            .await
+            .context("Noise tunnel: handshake write failed")?;
+        tcp.flush().await?;
 
-    let mut msg2 = vec![0u8; NOISE_MSG_LEN];
-    tcp.read_exact(&mut msg2)
-        .await
-        .context("Noise tunnel: handshake read failed")?;
+        let mut msg2 = vec![0u8; NOISE_MSG_LEN];
+        tcp.read_exact(&mut msg2)
+            .await
+            .context("Noise tunnel: handshake read failed")?;
 
-    let (_payload, session) = init.read_response_session(&msg2)?;
+        let (_payload, session) = init.read_response_session(&msg2)?;
+        Ok::<_, anyhow::Error>((tcp, session))
+    })
+    .await
+    .map_err(|_| anyhow!("Noise tunnel: handshake with {} timed out after {:?}", endpoint, HANDSHAKE_TIMEOUT))??;
+
     let ns = NoiseStream::new(tcp, session);
 
     // HTTP/1.1 over the encrypted stream. `TokioIo` adapts our tokio-based
@@ -116,12 +132,29 @@ pub async fn tunnel_request(
         .context("Noise tunnel: request send failed")?;
 
     let status = resp.status().as_u16();
-    let bytes = resp
-        .into_body()
-        .collect()
-        .await
-        .context("Noise tunnel: failed to read response body")?
-        .to_bytes();
+
+    // Stream the response body so callers can report progress incrementally
+    // (e.g. a download progress bar) instead of buffering the whole payload.
+    let total = resp
+        .headers()
+        .get(hyper::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+
+    let mut body_stream = resp.into_body();
+    let mut downloaded: u64 = 0;
+    let mut out = BytesMut::new();
+    while let Some(frame) = body_stream.frame().await {
+        let frame = frame.context("Noise tunnel: failed to read response body")?;
+        if let Some(data) = frame.data_ref() {
+            downloaded += data.len() as u64;
+            out.extend_from_slice(data);
+            if let Some(cb) = on_progress {
+                cb(downloaded, total);
+            }
+        }
+    }
+    let bytes = out.freeze();
 
     Ok((status, bytes))
 }

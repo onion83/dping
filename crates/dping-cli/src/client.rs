@@ -27,7 +27,7 @@ pub fn build_probe_query(args: &crate::ProbeArgs) -> String {
 
     // Type-specific params (append_pair automatically URL-encodes values)
     match probe_type {
-        "ping" | "icmp" => {
+        "ping" => {
             let count = args.count.unwrap_or(10).clamp(1, 1000);
             encoder.append_pair("count", &count.to_string());
             let interval = args.interval.unwrap_or(500).clamp(10, 60000);
@@ -173,7 +173,7 @@ pub async fn probe_sequential(
         let result = if transport {
             probe_single_tunnel(&ep, query, enc_key.unwrap(), request_method, debug).await
         } else if request_method == "POST" {
-            probe_single_post(client.as_ref().unwrap(), &ep, query, None, false, debug).await
+            probe_single_post(client.as_ref().unwrap(), &ep, query, debug).await
         } else {
             probe_single_get(client.as_ref().unwrap(), &ep, query, debug).await
         };
@@ -254,10 +254,10 @@ async fn probe_single_tunnel(
             .into_owned()
             .collect();
         let json = serde_json::to_vec(&params)?;
-        noise_http::tunnel_request(ep, &psk, "POST", path, Some(json), Some("application/json"), &[], &ua).await?
+        noise_http::tunnel_request(ep, &psk, "POST", path, Some(json), Some("application/json"), &[], &ua, None).await?
     } else {
         let uri = format!("{}?{}", path, query);
-        noise_http::tunnel_request(ep, &psk, "GET", &uri, None, None, &[], &ua).await?
+        noise_http::tunnel_request(ep, &psk, "GET", &uri, None, None, &[], &ua, None).await?
     };
 
     let body_str = String::from_utf8_lossy(&body);
@@ -276,16 +276,16 @@ async fn probe_single_tunnel(
     Ok(value)
 }
 
-/// Single POST request (encrypted or unencrypted)
-async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str, enc_key: Option<&str>, transport: bool, debug: bool) -> anyhow::Result<Value> {
+/// Single POST request (plaintext JSON).
+///
+/// When an encryption key is configured the caller uses the Noise transport
+/// tunnel instead of this plain-HTTP path, so no application-layer encryption
+/// happens here.
+async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str, debug: bool) -> anyhow::Result<Value> {
     // Parse query string into HashMap
     let params: std::collections::HashMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
         .into_owned()
         .collect();
-    
-    // Application-layer Noise encryption (legacy path). When `transport` is set the
-    // whole HTTP exchange is already tunneled, so the body stays plaintext JSON.
-    let is_encrypted = enc_key.is_some() && !transport;
 
     let path = api_path_from_query(query);
 
@@ -295,60 +295,22 @@ async fn probe_single_post(client: &reqwest::Client, endpoint: &str, query: &str
         print_debug_request(endpoint, "POST", &original_params, Some(&encoded_params));
     }
 
-    // Build request
-    let mut req_builder = client.post(format!("http://{}{}", endpoint, path))
-        .header("User-Agent", get_client_version());
-
-    // Handshake state needed to read an encrypted response.
-    let mut initiator: Option<noise::NoiseInitiator> = None;
-
-    let resp = if is_encrypted {
-        // Noise_NN_psk0 handshake: body = e_pub || ChaChaPoly(request)
-        let key = enc_key.unwrap();
-        let psk = noise::derive_psk(key);
-        let json = serde_json::to_vec(&params)?;
-        let (msg1, init) = noise::begin_request(&psk, &json)?;
-        initiator = Some(init);
-        req_builder = req_builder
-            .header("Content-Type", "application/octet-stream")
-            .header("X-Enc", "noise");
-        req_builder.body(msg1).send().await?
-    } else {
-        // Unencrypted: JSON body
-        req_builder = req_builder.header("Content-Type", "application/json");
-        req_builder.json(&serde_json::json!(params)).send().await?
-    };
+    let resp = client.post(format!("http://{}{}", endpoint, path))
+        .header("User-Agent", get_client_version())
+        .header("Content-Type", "application/json")
+        .json(&serde_json::json!(params))
+        .send()
+        .await?;
 
     let status = resp.status();
     let headers = resp.headers().clone();
+    let body_text = resp.text().await?;
 
-    // Check if response is encrypted (raw octet-stream)
-    let resp_encrypted = headers.get("X-Enc").and_then(|v| v.to_str().ok()) == Some("noise");
-
-    // Get body as text (unencrypted) or raw bytes (encrypted)
-    let decrypted_body = if resp_encrypted {
-        // Propagate decrypt/encoding errors instead of silently swallowing them,
-        // so the caller sees the real failure reason rather than a misleading
-        // "JSON parse error" produced from an empty string.
-        let _key = enc_key
-            .ok_or_else(|| anyhow::anyhow!("Response is encrypted but no encryption key is configured"))?;
-        let body_bytes = resp.bytes().await?;
-        let init = initiator
-            .ok_or_else(|| anyhow::anyhow!("Missing Noise handshake state for encrypted response"))?;
-        let decrypted = init.read_response(&body_bytes)
-            .map_err(|e| anyhow::anyhow!("Failed to decrypt server response: {}", e))?;
-        String::from_utf8(decrypted)
-            .map_err(|e| anyhow::anyhow!("Server response was not valid UTF-8 after decryption: {}", e))?
-    } else {
-        resp.text().await?
-    };
-    
     if debug {
-        // Use the response encryption flag for debug output
-        print_debug_response(endpoint, status.as_u16(), resp_encrypted, &headers, &decrypted_body);
+        print_debug_response(endpoint, status.as_u16(), false, &headers, &body_text);
     }
-    
-    let value: Value = serde_json::from_str(&decrypted_body)?;
+
+    let value: Value = serde_json::from_str(&body_text)?;
     Ok(value)
 }
 
@@ -400,7 +362,7 @@ pub async fn probe_parallel(
                 }
             } else if request_method == "POST" {
                 // POST request (may or may not be encrypted)
-                match probe_single_post(client.as_ref().unwrap(), &ep, &query, None, false, debug).await {
+                match probe_single_post(client.as_ref().unwrap(), &ep, &query, debug).await {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({
                         "status": 0,
@@ -451,31 +413,64 @@ pub struct SpeedtestResult {
 
 // ====== 集中式实时进度报告 ======
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
-/// 共享进度状态——各任务写入，报告器读取
-#[derive(Default, Clone)]
+/// 共享进度状态——各任务写入，报告器读取。
+/// 全部使用原子计数：高速路径上每个数据包都会更新这些计数器，
+/// 互斥锁不仅有竞争开销，poison 后 `.unwrap()` 还会直接 panic。
+#[derive(Default)]
 struct ProgressState {
     // 累计字节（由各任务更新）
-    dl_recv: u64,           // 客户端下载接收
-    ul_send: u64,           // 客户端上传发送
-    ul_server_recv: u64,    // 服务端上传接收（来自 PROG/RESULT）
+    dl_recv: AtomicU64,           // 客户端下载接收
+    ul_send: AtomicU64,           // 客户端上传发送
+    ul_server_recv: AtomicU64,    // 服务端上传接收（来自 PROG/RESULT）
     // UDP 统计（来自服务端 PROG/RESULT）
+    lost: AtomicU64,
+    total: AtomicU64,
+    /// f64 位模式（AtomicU64::from_bits / to_bits）
+    jitter_bits: AtomicU64,
+}
+
+/// 报告器读取用的一致性快照
+#[derive(Default, Clone, Copy)]
+struct ProgressSnapshot {
+    dl_recv: u64,
+    ul_send: u64,
+    ul_server_recv: u64,
     lost: u64,
     total: u64,
     jitter: f64,
+}
+
+impl ProgressState {
+    fn snapshot(&self) -> ProgressSnapshot {
+        ProgressSnapshot {
+            dl_recv: self.dl_recv.load(Ordering::Relaxed),
+            ul_send: self.ul_send.load(Ordering::Relaxed),
+            ul_server_recv: self.ul_server_recv.load(Ordering::Relaxed),
+            lost: self.lost.load(Ordering::Relaxed),
+            total: self.total.load(Ordering::Relaxed),
+            jitter: f64::from_bits(self.jitter_bits.load(Ordering::Relaxed)),
+        }
+    }
+
+    fn set_udp_stats(&self, lost: u64, total: u64, jitter: f64) {
+        self.lost.store(lost, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+        self.jitter_bits.store(jitter.to_bits(), Ordering::Relaxed);
+    }
 }
 
 /// 启动集中式进度报告器：每秒打印一行，用 \r 原地刷新
 /// 返回 JoinHandle，调用方在测试结束后 set done 并 await
 fn spawn_progress_reporter(
     endpoint: String,
-    progress: Arc<Mutex<ProgressState>>,
+    progress: Arc<ProgressState>,
     done: Arc<std::sync::atomic::AtomicBool>,
 ) -> tokio::task::JoinHandle<()> {
-    use std::sync::atomic::Ordering;
     tokio::spawn(async move {
-        let mut prev = ProgressState::default();
+        let mut prev = ProgressSnapshot::default();
         let mut elapsed: u64 = 0;
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.tick().await; // 跳过首次立即触发
@@ -487,7 +482,7 @@ fn spawn_progress_reporter(
                         break;
                     }
                     elapsed += 1;
-                    let cur = progress.lock().unwrap().clone();
+                    let cur = progress.snapshot();
 
                     let dl_delta = cur.dl_recv.saturating_sub(prev.dl_recv);
                     let ul_send_delta = cur.ul_send.saturating_sub(prev.ul_send);
@@ -651,7 +646,7 @@ async fn run_tcp_speedtest_single(
     let pkt_size = params.tcp_packet_size;
 
     // 集中式进度报告
-    let progress = Arc::new(Mutex::new(ProgressState::default()));
+    let progress = Arc::new(ProgressState::default());
     let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reporter = spawn_progress_reporter(endpoint_label.to_string(), progress.clone(), done.clone());
 
@@ -885,7 +880,7 @@ fn find_ctrl_msg(data: &[u8]) -> Option<(u8, u64)> {
 /// (or until the server closes). Returns `(bytes_received, server_bytes_sent)`.
 /// `server_bytes_sent` is the authoritative sender-side count reported by the
 /// server via a RESULT control frame; 0 if unavailable (old server).
-async fn tcp_download(addr: &str, _endpoint: &str, duration_secs: u64, chunk_size: usize, params: &SpeedtestParams, progress: &Arc<Mutex<ProgressState>>) -> anyhow::Result<(u64, u64)> {
+async fn tcp_download(addr: &str, _endpoint: &str, duration_secs: u64, chunk_size: usize, params: &SpeedtestParams, progress: &Arc<ProgressState>) -> anyhow::Result<(u64, u64)> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use std::time::Duration;
@@ -924,7 +919,7 @@ async fn tcp_download(addr: &str, _endpoint: &str, duration_secs: u64, chunk_siz
             Ok(Ok(n)) => {
                 received += n as u64;
                 // 更新共享进度
-                progress.lock().unwrap().dl_recv += n as u64;
+                progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
                 // Append to tail buffer, trimming to tail_cap.
                 let take = n.min(tail_cap);
                 let src = &buf[n - take..n];
@@ -954,7 +949,7 @@ async fn tcp_download(addr: &str, _endpoint: &str, duration_secs: u64, chunk_siz
 /// Returns `(bytes_sent, server_bytes_received)`. The server reports its
 /// authoritative received count via PROG/RESULT control frames on the reverse
 /// channel; the final RESULT value is returned.
-async fn tcp_upload(addr: &str, _endpoint: &str, duration_secs: u64, chunk_size: usize, params: &SpeedtestParams, progress: &Arc<Mutex<ProgressState>>) -> anyhow::Result<(u64, u64)> {
+async fn tcp_upload(addr: &str, _endpoint: &str, duration_secs: u64, chunk_size: usize, params: &SpeedtestParams, progress: &Arc<ProgressState>) -> anyhow::Result<(u64, u64)> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use std::time::Duration;
@@ -990,7 +985,7 @@ async fn tcp_upload(addr: &str, _endpoint: &str, duration_secs: u64, chunk_size:
             match tokio::time::timeout_at(deadline, writer.write_all(&chunk)).await {
                 Ok(Ok(())) => {
                     sent += chunk.len() as u64;
-                    writer_progress.lock().unwrap().ul_send += chunk.len() as u64;
+                    writer_progress.ul_send.fetch_add(chunk.len() as u64, Ordering::Relaxed);
                 }
                 Ok(Err(_)) => break,
                 Err(_) => break, // time's up
@@ -1021,7 +1016,7 @@ async fn tcp_upload(addr: &str, _endpoint: &str, duration_secs: u64, chunk_size:
                                 final_result = bc;
                             } else if mt == dping::params::CTRL_PROG {
                                 last_report = bc;
-                                reader_progress.lock().unwrap().ul_server_recv = bc;
+                                reader_progress.ul_server_recv.store(bc, Ordering::Relaxed);
                             }
                             accum.drain(..TCP_CTRL_MSG_LEN);
                         } else {
@@ -1133,21 +1128,98 @@ fn parse_udp_ctrl(packet: &[u8]) -> Option<(&'static str, u64, u64, u64, f64)> {
     Some((kind, bytes, lost, total, jitter))
 }
 
+/// Pick the right wildcard bind address for a UDP socket by resolving the
+/// target (falls back to IPv4 wildcard when resolution fails).
+async fn udp_wildcard_for(addr: &str) -> &'static str {
+    match tokio::net::lookup_host(addr).await.ok().and_then(|mut it| it.next()) {
+        Some(sa) if sa.is_ipv6() => "[::]:0",
+        _ => "0.0.0.0:0",
+    }
+}
+
+/// Perform the (mandatory) anti-amplification challenge handshake on a
+/// *connected* UDP socket: send `<cmd> <duration>`, and when the server
+/// replies CHALLENGE, resend with the token. Returns when the server has
+/// accepted the command.
+///
+/// For DOWNLOAD the first non-control packet received is returned to the
+/// caller so its bytes are not lost; for UPLOAD the server's READY ack ends
+/// the handshake with `None`.
+async fn udp_challenge_handshake(
+    socket: &tokio::net::UdpSocket,
+    cmd: &str,
+    duration_secs: u64,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    use dping::params::{UDP_CTRL_CHALLENGE, UDP_CTRL_DONE, UDP_CTRL_PROG, UDP_CTRL_READY, UDP_CTRL_RESULT};
+    use std::time::Duration;
+
+    let mut token: Option<String> = None;
+    let mut retries = 0u32;
+    loop {
+        let req = match &token {
+            Some(t) => format!("{} {} {}", cmd, duration_secs, t),
+            None => format!("{} {}", cmd, duration_secs),
+        };
+        socket.send(req.as_bytes()).await?;
+
+        let mut wait_buf = [0u8; 2048];
+        match tokio::time::timeout(Duration::from_millis(1200), socket.recv(&mut wait_buf)).await {
+            Ok(Ok(n)) => {
+                let pkt = &wait_buf[..n];
+                // Small text packet => control message
+                if n <= 64 {
+                    let text = std::str::from_utf8(pkt).unwrap_or("").trim().to_string();
+                    if let Some(rest) = text.strip_prefix(UDP_CTRL_CHALLENGE) {
+                        let t = rest.trim();
+                        if t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            token = Some(t.to_string());
+                            continue; // resend with token
+                        }
+                    }
+                    if text.starts_with("BUSY") {
+                        anyhow::bail!("UDP speedtest server is busy (too many sessions)");
+                    }
+                    if text.starts_with(UDP_CTRL_READY)
+                        || text.starts_with(UDP_CTRL_PROG)
+                        || text.starts_with(UDP_CTRL_RESULT)
+                        || pkt == UDP_CTRL_DONE
+                    {
+                        return Ok(None);
+                    }
+                }
+                // Non-control packet: the test has started (DOWNLOAD data).
+                // Hand it to the caller so those bytes are counted.
+                return Ok(Some(pkt.to_vec()));
+            }
+            Ok(Err(e)) => return Err(e.into()),
+            Err(_) => {
+                // No reply within 1.2s: packet loss or the server's per-peer
+                // challenge rate limiter (1/s) dropped our request. Resend a
+                // few times; if still nothing, the server is unreachable or
+                // does not implement the (mandatory) challenge handshake.
+                retries += 1;
+                if retries >= 4 {
+                    if token.is_some() {
+                        anyhow::bail!("UDP speedtest server did not accept the challenge token");
+                    }
+                    anyhow::bail!(
+                        "UDP speedtest server did not respond (unreachable, or does not support the challenge handshake)"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// UDP 下载：服务端发送数据，客户端接收并维护 seq 状态机。
 /// 返回 `(bytes_received, server_bytes_sent, lost, total, jitter_ms)`。
-async fn udp_download(addr: &str, _endpoint: &str, duration_secs: u64, params: &SpeedtestParams, progress: &Arc<Mutex<ProgressState>>) -> anyhow::Result<(u64, u64, u64, u64, f64)> {
+async fn udp_download(addr: &str, _endpoint: &str, duration_secs: u64, params: &SpeedtestParams, progress: &Arc<ProgressState>) -> anyhow::Result<(u64, u64, u64, u64, f64)> {
     use tokio::net::UdpSocket;
     use std::time::Duration;
     use dping::params::UDP_CTRL_DONE;
 
     // Auto-detect IPv6: bind to [::]:0 if target is IPv6, else 0.0.0.0:0
-    let bind_addr = if addr.contains('[') || addr.starts_with(':') {
-        "[::]:0"
-    } else {
-        // Try to parse the host part to check if it's IPv6
-        let host = addr.rsplitn(2, ':').next().unwrap_or(addr);
-        if host.contains(':') { "[::]:0" } else { "0.0.0.0:0" }
-    };
+    let bind_addr = udp_wildcard_for(addr).await;
     let socket = UdpSocket::bind(bind_addr).await?;
     socket.connect(addr).await?;
 
@@ -1160,8 +1232,9 @@ async fn udp_download(addr: &str, _endpoint: &str, duration_secs: u64, params: &
         let _ = sock_ref.set_send_buffer_size(val);
     }
 
-    let req = format!("DOWNLOAD {}", duration_secs);
-    socket.send(req.as_bytes()).await?;
+    // Anti-amplification handshake (returns the first data packet, if the
+    // server started streaming before we entered the receive loop).
+    let first_pkt = udp_challenge_handshake(&socket, "DOWNLOAD", duration_secs).await?;
 
     let start = tokio::time::Instant::now();
     let test_deadline = start + Duration::from_secs(duration_secs);
@@ -1173,6 +1246,24 @@ async fn udp_download(addr: &str, _endpoint: &str, duration_secs: u64, params: &
     let mut server_sent: u64 = 0;
     let mut server_lost: u64 = 0;
     let mut server_total: u64 = 0;
+
+    // Process the packet captured during the handshake, if any.
+    if let Some(pkt) = first_pkt {
+        let n = pkt.len();
+        if let Some((kind, b, l, t, _j)) = parse_udp_ctrl(&pkt) {
+            if kind == "RESULT" {
+                server_sent = b;
+                server_lost = l;
+                server_total = t;
+            }
+        } else if n >= 4 {
+            let seq = u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]);
+            received += n as u64;
+            tracker.on_packet(seq, std::time::Instant::now());
+            progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
+            progress.set_udp_stats(tracker.lost, tracker.packets + tracker.lost, tracker.jitter);
+        }
+    }
 
     loop {
         match tokio::time::timeout_at(hard_deadline, socket.recv(&mut buf)).await {
@@ -1192,11 +1283,8 @@ async fn udp_download(addr: &str, _endpoint: &str, duration_secs: u64, params: &
                     let seq = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
                     received += n as u64;
                     tracker.on_packet(seq, std::time::Instant::now());
-                    let mut p = progress.lock().unwrap();
-                    p.dl_recv += n as u64;
-                    p.lost = tracker.lost;
-                    p.total = tracker.packets + tracker.lost;
-                    p.jitter = tracker.jitter;
+                    progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
+                    progress.set_udp_stats(tracker.lost, tracker.packets + tracker.lost, tracker.jitter);
                 }
             }
             _ => break,
@@ -1211,18 +1299,13 @@ async fn udp_download(addr: &str, _endpoint: &str, duration_secs: u64, params: &
 
 /// UDP 上传：客户端发送数据（含 seq），服务端接收并回报丢包统计。
 /// 返回 `(bytes_sent, server_bytes_received, lost, total, jitter_ms)`。
-async fn udp_upload(addr: &str, _endpoint: &str, duration_secs: u64, params: &SpeedtestParams, progress: &Arc<Mutex<ProgressState>>) -> anyhow::Result<(u64, u64, u64, u64, f64)> {
+async fn udp_upload(addr: &str, _endpoint: &str, duration_secs: u64, params: &SpeedtestParams, progress: &Arc<ProgressState>) -> anyhow::Result<(u64, u64, u64, u64, f64)> {
     use tokio::net::UdpSocket;
     use std::time::Duration;
     use dping::params::UDP_CTRL_DONE;
 
     // Auto-detect IPv6: bind to [::]:0 if target is IPv6, else 0.0.0.0:0
-    let bind_addr = if addr.contains('[') || addr.starts_with(':') {
-        "[::]:0"
-    } else {
-        let host = addr.rsplitn(2, ':').next().unwrap_or(addr);
-        if host.contains(':') { "[::]:0" } else { "0.0.0.0:0" }
-    };
+    let bind_addr = udp_wildcard_for(addr).await;
     let socket = UdpSocket::bind(bind_addr).await?;
     socket.connect(addr).await?;
 
@@ -1235,8 +1318,10 @@ async fn udp_upload(addr: &str, _endpoint: &str, duration_secs: u64, params: &Sp
         let _ = sock_ref.set_send_buffer_size(val);
     }
 
-    let req = format!("UPLOAD {}", duration_secs);
-    socket.send(req.as_bytes()).await?;
+    // Anti-amplification handshake: the server only starts accepting our data
+    // after we've proven ownership of this address (or immediately, for
+    // pre-challenge servers).
+    udp_challenge_handshake(&socket, "UPLOAD", duration_secs).await?;
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(duration_secs);
     let pkt_size = params.udp_packet_size;
@@ -1266,7 +1351,7 @@ async fn udp_upload(addr: &str, _endpoint: &str, duration_secs: u64, params: &Sp
             match sender_socket.send(&packet).await {
                 Ok(_) => {
                     local_sent += packet.len() as u64;
-                    sender_progress.lock().unwrap().ul_send += packet.len() as u64;
+                    sender_progress.ul_send.fetch_add(packet.len() as u64, Ordering::Relaxed);
                     local_seq = local_seq.wrapping_add(1);
                 }
                 Err(_) => break,
@@ -1298,21 +1383,15 @@ async fn udp_upload(addr: &str, _endpoint: &str, duration_secs: u64, params: &Sp
                             lost = l;
                             total = t;
                             jitter = j;
-                            let mut p = receiver_progress.lock().unwrap();
-                            p.ul_server_recv = b;
-                            p.lost = l;
-                            p.total = t;
-                            p.jitter = j;
+                            receiver_progress.ul_server_recv.store(b, Ordering::Relaxed);
+                            receiver_progress.set_udp_stats(l, t, j);
                             break;
                         } else if kind == "PROG" {
                             lost = l;
                             total = t;
                             jitter = j;
-                            let mut p = receiver_progress.lock().unwrap();
-                            p.ul_server_recv = b;
-                            p.lost = l;
-                            p.total = t;
-                            p.jitter = j;
+                            receiver_progress.ul_server_recv.store(b, Ordering::Relaxed);
+                            receiver_progress.set_udp_stats(l, t, j);
                         }
                     }
                 }
@@ -1337,7 +1416,7 @@ async fn run_udp_speedtest_single(
     use std::sync::atomic::Ordering;
 
     // 集中式进度报告
-    let progress = Arc::new(Mutex::new(ProgressState::default()));
+    let progress = Arc::new(ProgressState::default());
     let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reporter = spawn_progress_reporter(endpoint_label.to_string(), progress.clone(), done.clone());
 

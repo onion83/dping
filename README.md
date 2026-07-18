@@ -5,12 +5,14 @@ A high-performance distributed network probing tool written in Rust.
 ## Architecture
 
 ```
-┌──────────────┐     HTTP API (6666)     ┌──────────────────┐
-│  dping-cli   │ ◄──────────────────────► │  dping-server    │
-│  (TUI/CLI)   │                          │  ├─ probe-server │
-│              │     TCP/UDP (6667)       │  └─ speedtest    │
-│              │ ◄──────────────────────► │                  │
-└──────────────┘                          └──────────────────┘
+┌──────────────┐   HTTP API (6666,      ┌──────────────────┐
+│  dping-cli   │   明文/Noise 隧道      │  dping-server    │
+│    (CLI)     │ ◄────────────────────► │  ├─ probe-server │
+│              │   TCP/UDP (6667)       │  ├─ speedtest    │
+│              │ ◄────────────────────► │  ├─ unlock       │
+│              │                        │  ├─ shell        │
+│              │                        │  └─ remote       │
+└──────────────┘                        └──────────────────┘
 ```
 
 ## Features
@@ -18,23 +20,30 @@ A high-performance distributed network probing tool written in Rust.
 ### Probe Types (8 total)
 | Type | Description | Implementation |
 |------|-------------|---------------|
-| ping | ICMP ping | System ping command or native ICMP (surge-ping) |
-| icmp | Native ICMP (ping alias) | surge-ping library (requires root) |
+| ping | ICMP ping | Native ICMP via surge-ping (default) or system ping command; switch with `--ping-mode native\|os` |
 | tcping | TCP ping | Connect timing (SYN/full) |
 | httping | HTTP ping | reqwest first-byte timing |
 | httpcheck | HTTP check | Status, headers, body |
 | dns | DNS resolution | hickory-resolver |
 | mtr | Traceroute | System mtr -j |
 | sslinfo | SSL certificate | rustls TLS |
-| speedtest | TCP/UDP speed | tokio streaming |
+| speedtest | TCP/UDP speed | tokio streaming; UDP 带防伪造 challenge 握手 |
+
+### Noise 加密隧道
+- 整个 HTTP 交换在 Noise_NN_psk0（25519 + ChaChaPoly + SHA256）加密流内传输
+- 服务器同一端口自动识别明文 / 隧道连接（4 字节 magic），无需额外端口
+- 前向保密（每会话全新临时 DH）、双向 PSK 认证、元数据隐藏（URL/头部也加密）
+- 客户端加 `--enc <key>` 即自动使用隧道；`require-enc: yes|no|follow` 控制服务端策略
+- 详见 [docs/ENCRYPTION.md](docs/ENCRYPTION.md)
 
 ### Server (dping-server)
 - HTTP API on configurable ports (default: 6666)
-- TCP/UDP speedtest server (default: 6667)
+- TCP/UDP speedtest server (default: 6667)，内嵌 iperf3 v3.21 服务端
 - IPv4/IPv6 dual-stack, multi-IP/interface binding
 - Factory pattern config: CLI args > YAML config > defaults
 - WAN/LAN IP auto-detection
 - Environment self-check on startup
+- 安全门禁：未配置 `encrypt.key` 且监听非回环地址时，强制禁用 shell/remote
 
 ### Client (dping-cli)
 - Sequential or parallel multi-endpoint probing
@@ -47,17 +56,21 @@ A high-performance distributed network probing tool written in Rust.
 - Platform groups: video, tv, music, anime, sports, gaming, ai, misc
 - Region groups: global, hk, tw, jp, kr, na, sa, eu, af, sea, oceania
 - Concurrent detection with configurable parallelism
-- Encrypted communication support
 - JSON output for automation
 
 ### Shell Command Execution
 - Execute shell commands on remote servers via API
 - Batch command execution across multiple endpoints
 - Process group isolation (setsid) — server exit auto-kills all children
-- Configurable command timeout (default 30s)
+- Configurable command timeout (default 30s)，输出 4 MiB 上限
 - User switching support (run commands as specific user)
 - Security: disabled by default, explicit enable required
-- Encrypted communication support
+
+### Remote File Transfer
+- `remote get`：从服务器下载文件或 URL 内容（流式，带排除过滤器）
+- `remote put`：上传文件到服务器（目录或文件路径，防 symlink 写穿）
+- 通过 Noise 隧道加密（`--enc`）
+- Security: disabled by default, explicit enable required
 
 ## Quick Start
 
@@ -111,8 +124,12 @@ cargo build --release
 # Shell command execution
 ./target/release/dping-cli shell "uname -a" --endpoint 127.0.0.1:6666
 
-# Shell with encryption
+# Shell with encryption (Noise tunnel)
 ./target/release/dping-cli shell "df -h" --endpoint 127.0.0.1:6666 --enc dping-secret-key-2026
+
+# Remote file transfer
+./target/release/dping-cli remote get /var/log/app.log ./downloads --endpoint 127.0.0.1:6666 --enc dping-secret-key-2026
+./target/release/dping-cli remote put ./report.pdf /tmp/reports --endpoint 127.0.0.1:6666 --enc dping-secret-key-2026
 ```
 
 ## Config Files
@@ -147,24 +164,34 @@ dping/
 │   ├── lib.rs
 │   ├── config.rs       # Server/client config types
 │   ├── proto.rs        # API protocol types
+│   ├── noise.rs        # Noise handshake + transport stream
+│   ├── params.rs       # Shared parameter parsing / UDP protocol constants
+│   ├── target.rs       # Target URL/host parsing
+│   ├── endpoint.rs     # Multi-endpoint parsing / filtering
 │   ├── stats.rs        # Statistics (percentile, jitter)
 │   ├── env_check.rs    # Environment detection
+│   ├── system_tuning.rs# Socket buffer / TCP tuning
 │   └── unlock_platforms.rs # Media unlock platform registry (179 platforms)
 ├── crates/
 │   ├── dping-server/   # Server binary
 │   │   └── src/
 │   │       ├── main.rs
-│   │       ├── probes/ # 7 probe implementations (ping, tcping, httping, httpcheck, dns, mtr, sslinfo)
+│   │       ├── noise_listener.rs # 单端口明文/隧道自动识别监听
+│   │       ├── remote.rs         # 远程文件传输
+│   │       ├── probes/ # 8 probe implementations
 │   │       ├── shell/  # Shell command execution
-│   │       ├── speedtest/
-│   │       └── unlock/ # Media unlock detection (Netflix, YouTube, TikTok, etc.)
+│   │       ├── speedtest/        # TCP/UDP/iperf3 servers
+│   │       └── unlock/ # Media unlock detection
 │   └── dping-cli/      # Client binary
 │       └── src/
 │           ├── main.rs
 │           ├── client.rs
+│           ├── noise_http.rs     # Noise 隧道 HTTP 客户端
+│           ├── remote.rs         # 文件传输客户端
 │           └── tui.rs
-├── docs/
-│   └── PLAN.md         # Original design doc
+├── docs/               # 设计与记录文档（ENCRYPTION.md、HISTORY.md 等）
+├── examples/           # 配置示例
+├── apitest/            # Hurl API 测试
 ├── TODO.md
 └── README.md
 ```

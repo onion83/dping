@@ -3,13 +3,13 @@
 //! plaintext HTTP/1.1.
 //!
 //! Detection protocol: a client that wants the tunnel sends the 4-byte magic
-//! `NOIS` *before* the Noise handshake message 1. On accept we read exactly 4
-//! bytes:
-//!   * `NOIS` -> perform the 1-RTT Noise handshake, then wrap the socket in a
-//!                [`NoiseStream`] and serve HTTP over the ciphertext.
-//!   * anything else -> treat as a plaintext HTTP/1.1 connection, replaying the
-//!                already-read 4 bytes back into the stream so axum sees the
-//!                genuine request line.
+//! `NOIS` *before* the Noise handshake message 1. Per connection we read exactly
+//! 4 bytes:
+//! * `NOIS` -> perform the 1-RTT Noise handshake, then wrap the socket in a
+//!   [`NoiseStream`] and serve HTTP over the ciphertext.
+//! * anything else -> treat as a plaintext HTTP/1.1 connection, replaying the
+//!   already-read 4 bytes back into the stream so axum sees the genuine
+//!   request line.
 //!
 //! The magic is collision-free with real HTTP/1.1: request lines always start
 //! with a method token (GET/POST/PUT/HEAD/DELETE/OPTIONS/PATCH/CONNECT/TRACE),
@@ -17,34 +17,93 @@
 //! than sniffing the first byte of the Noise ephemeral key, which is uniformly
 //! random and could otherwise masquerade as an HTTP method ~6% of the time.
 //!
+//! The classification/handshake runs lazily *inside* the accepted connection's
+//! first I/O poll ([`Conn::Handshaking`]), NOT inside the accept loop. A client
+//! that connects and then stays silent therefore cannot stall the acceptance of
+//! subsequent connections (slowloris on the accept loop). The handshake itself
+//! is additionally bounded by [`CLASSIFY_TIMEOUT`].
+//!
 //! Each accepted connection is tagged with [`ConnInfo`] (whether it arrived via
 //! the tunnel) so a single axum `Router` can enforce encryption uniformly
 //! through the `inject_noise_tunnel` middleware.
 
+use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use axum::extract::connect_info::Connected;
 use axum::serve::{IncomingStream, Listener};
-use dping::noise::{open_transport, NoiseStream};
+use dping::noise::{open_transport, NoiseStream, TUNNEL_MAGIC};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 
-/// 4-byte magic the client prepends to a Noise-tunnel handshake.
-const TUNNEL_MAGIC: &[u8; 4] = b"NOIS";
+/// Maximum time a single connection may take to send its magic bytes and (for
+/// tunnel connections) complete the Noise handshake. Prevents idle connections
+/// from lingering forever.
+const CLASSIFY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Per-connection info exposed to axum handlers/middleware.
-#[derive(Clone, Copy, Debug)]
+///
+/// `tunnel` is a shared flag because the handshake may still be in flight when
+/// axum asks for the connection info: the accepted I/O object starts in the
+/// [`Conn::Handshaking`] state and only settles into Noise/Plain on the first
+/// read/write poll. By the time hyper has parsed a request (which requires
+/// reading it), the flag is guaranteed to be set.
+#[derive(Clone, Debug)]
 pub struct ConnInfo {
-    pub tunnel: bool,
+    tunnel: Arc<AtomicBool>,
 }
 
-/// The two concrete I/O types a connection can be.
+impl ConnInfo {
+    /// Whether this connection arrived through the Noise tunnel.
+    pub fn is_tunnel(&self) -> bool {
+        self.tunnel.load(Ordering::Relaxed)
+    }
+}
+
+/// The concrete future type created per accepted connection: drives the magic
+/// detection + Noise handshake, and carries the shared tunnel flag so axum's
+/// connection info can observe the outcome.
+pub struct ClassifyFut {
+    flag: Arc<AtomicBool>,
+    inner: Pin<Box<dyn Future<Output = io::Result<Conn>> + Send>>,
+}
+
+impl Future for ClassifyFut {
+    type Output = io::Result<Conn>;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.inner.as_mut().poll(cx)
+    }
+}
+
+/// The three states a connection can be in.
 pub enum Conn {
+    /// Handshake still in progress; resolves to one of the other variants.
+    Handshaking(ClassifyFut),
     Noise(NoiseStream<TcpStream>),
     Plain(ReplayStream<TcpStream>),
+}
+
+impl Conn {
+    /// Poll the pending handshake to completion, replacing `self` with the
+    /// resolved connection on success.
+    fn drive_handshake(this: &mut Conn, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        loop {
+            match this {
+                Conn::Handshaking(fut) => match Pin::new(fut).poll(cx) {
+                    Poll::Ready(Ok(conn)) => *this = conn,
+                    Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                    Poll::Pending => return Poll::Pending,
+                },
+                _ => return Poll::Ready(Ok(())),
+            }
+        }
+    }
 }
 
 impl AsyncRead for Conn {
@@ -53,9 +112,15 @@ impl AsyncRead for Conn {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        match self.get_mut() {
+        let this = self.get_mut();
+        match Self::drive_handshake(this, cx) {
+            Poll::Ready(Ok(())) => {}
+            other => return other.map(|r| r.map(|_| ())),
+        }
+        match this {
             Conn::Noise(stream) => Pin::new(stream).poll_read(cx, buf),
             Conn::Plain(stream) => Pin::new(stream).poll_read(cx, buf),
+            Conn::Handshaking(_) => unreachable!("handshake resolved above"),
         }
     }
 }
@@ -66,32 +131,49 @@ impl AsyncWrite for Conn {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        match self.get_mut() {
+        let this = self.get_mut();
+        match Self::drive_handshake(this, cx) {
+            Poll::Ready(Ok(())) => {}
+            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+            Poll::Pending => return Poll::Pending,
+        }
+        match this {
             Conn::Noise(stream) => Pin::new(stream).poll_write(cx, buf),
             Conn::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
+            Conn::Handshaking(_) => unreachable!("handshake resolved above"),
         }
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
+        let this = self.get_mut();
+        match Self::drive_handshake(this, cx) {
+            Poll::Ready(Ok(())) => {}
+            other => return other,
+        }
+        match this {
             Conn::Noise(stream) => Pin::new(stream).poll_flush(cx),
             Conn::Plain(stream) => Pin::new(stream).poll_flush(cx),
+            Conn::Handshaking(_) => unreachable!("handshake resolved above"),
         }
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
+        let this = self.get_mut();
+        match Self::drive_handshake(this, cx) {
+            Poll::Ready(Ok(())) => {}
+            other => return other,
+        }
+        match this {
             Conn::Noise(stream) => Pin::new(stream).poll_shutdown(cx),
             Conn::Plain(stream) => Pin::new(stream).poll_shutdown(cx),
+            Conn::Handshaking(_) => unreachable!("handshake resolved above"),
         }
     }
 }
 
 impl Connected<IncomingStream<'_, UnifiedListener>> for ConnInfo {
     fn connect_info(stream: IncomingStream<'_, UnifiedListener>) -> Self {
-        ConnInfo {
-            tunnel: matches!(stream.io(), Conn::Noise(..)),
-        }
+        stream.io().conn_info()
     }
 }
 
@@ -164,13 +246,20 @@ impl UnifiedListener {
         Self { inner, psk }
     }
 
-    async fn classify(&self, mut sock: TcpStream) -> io::Result<Conn> {
+    /// Detect the connection mode and (for tunnel connections) perform the
+    /// Noise handshake. `tunnel_flag` is set before returning so the
+    /// [`ConnInfo`] handed to axum reflects the final mode.
+    async fn classify(
+        mut sock: TcpStream,
+        psk: Option<[u8; 32]>,
+        tunnel_flag: Arc<AtomicBool>,
+    ) -> io::Result<Conn> {
         // Read the leading 4 bytes used to decide the connection mode.
         let mut magic = [0u8; 4];
         sock.read_exact(&mut magic).await?;
 
         if &magic == TUNNEL_MAGIC {
-            let psk = match self.psk {
+            let psk = match psk {
                 Some(p) => p,
                 None => {
                     // Server has no key configured; cannot upgrade. Treat the
@@ -192,11 +281,25 @@ impl UnifiedListener {
 
             let session = responder.into_transport_session();
             let ns = NoiseStream::new(sock, session);
+            tunnel_flag.store(true, Ordering::Relaxed);
             Ok(Conn::Noise(ns))
         } else {
             // Plaintext HTTP/1.1: replay the 4 peeked bytes so axum sees the
             // genuine request line, then forward the rest of the socket.
             Ok(Conn::Plain(ReplayStream::new(magic.to_vec(), sock)))
+        }
+    }
+}
+
+impl Conn {
+    fn conn_info(&self) -> ConnInfo {
+        match self {
+            Conn::Handshaking(fut) => ConnInfo {
+                tunnel: fut.flag.clone(),
+            },
+            _ => ConnInfo {
+                tunnel: Arc::new(AtomicBool::new(matches!(self, Conn::Noise(..)))),
+            },
         }
     }
 }
@@ -217,24 +320,41 @@ impl Listener for UnifiedListener {
                 }
             };
 
-            match self.classify(sock).await {
-                Ok(conn) => {
-                    let info = ConnInfo {
-                        tunnel: matches!(conn, Conn::Noise(..)),
-                    };
-                    return (conn, info);
-                }
-                Err(e) => {
-                    // An immediate EOF (peer connected then closed without
-                    // sending the 4-byte magic) is normal for TCP pings, health
-                    // checks or port scans — not a handshake failure worth
-                    // warning about. Only warn for genuine handshake errors.
-                    if e.kind() != io::ErrorKind::UnexpectedEof {
-                        tracing::warn!("connection handshake failed: {}", e);
+            // Return immediately with a lazily-driven handshake. This keeps the
+            // accept loop responsive even if a peer connects and then sends
+            // nothing (slowloris): the idle peer occupies only its own future.
+            let flag = Arc::new(AtomicBool::new(false));
+            let psk = self.psk;
+            let fut_flag = flag.clone();
+            let inner = Box::pin(async move {
+                match tokio::time::timeout(CLASSIFY_TIMEOUT, Self::classify(sock, psk, fut_flag))
+                    .await
+                {
+                    Ok(Ok(conn)) => Ok(conn),
+                    Ok(Err(e)) => {
+                        // An immediate EOF (peer connected then closed without
+                        // sending the 4-byte magic) is normal for TCP pings,
+                        // health checks or port scans — log at debug level only.
+                        if e.kind() == io::ErrorKind::UnexpectedEof {
+                            tracing::debug!("connection closed before classification");
+                        } else {
+                            tracing::warn!("connection handshake failed: {}", e);
+                        }
+                        Err(e)
                     }
-                    continue;
+                    Err(_) => {
+                        tracing::debug!("connection handshake timed out");
+                        Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "connection handshake timed out",
+                        ))
+                    }
                 }
-            }
+            });
+            return (
+                Conn::Handshaking(ClassifyFut { flag: flag.clone(), inner }),
+                ConnInfo { tunnel: flag },
+            );
         }
     }
 
@@ -242,6 +362,8 @@ impl Listener for UnifiedListener {
         // The concrete address is only used for logging; the connection-info
         // exposed to handlers is the per-connection `tunnel` flag.
         let _ = self.inner.local_addr()?;
-        Ok(ConnInfo { tunnel: false })
+        Ok(ConnInfo {
+            tunnel: Arc::new(AtomicBool::new(false)),
+        })
     }
 }

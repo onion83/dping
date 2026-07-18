@@ -43,20 +43,67 @@ pub async fn download(
             eprintln!("[debug] GET {} (noise-tunnel, port {})", path, noise_port);
         }
 
-        let (_status, body) = noise_http::tunnel_request(
-            &ep, &psk, "GET", &path, None, None, &[], &ua,
+        let filename = sanitize_download_name(
+            source
+                .rsplit('/')
+                .next()
+                .unwrap_or("download")
+                .split('?')
+                .next()
+                .unwrap_or("download"),
+        )
+        .unwrap_or_else(|| "download".to_string());
+
+        let pb = if silent {
+            ProgressBar::hidden()
+        } else {
+            let pb = ProgressBar::new(0);
+            pb.set_style(
+                ProgressStyle::default_bar()
+                    .template("{msg}\n{wide_bar} {bytes}/{total_bytes} ({bytes_per_sec}) ETA: {eta}")
+                    .unwrap()
+                    .progress_chars("=>-"),
+            );
+            pb.set_message(format!("Downloading {}", filename));
+            pb.enable_steady_tick(Duration::from_millis(100));
+            pb
+        };
+
+        let on_progress: Option<&(dyn Fn(u64, Option<u64>) + Send + Sync)> = if silent {
+            None
+        } else {
+            Some(&|downloaded: u64, total: Option<u64>| {
+                if let Some(t) = total {
+                    pb.set_length(t);
+                }
+                pb.set_position(downloaded);
+            })
+        };
+
+        let (status, body) = noise_http::tunnel_request(
+            &ep,
+            &psk,
+            "GET",
+            &path,
+            None,
+            None,
+            &[],
+            &ua,
+            on_progress,
         )
         .await
         .context("Noise tunnel download failed")?;
 
-        let filename = source
-            .rsplit('/')
-            .next()
-            .unwrap_or("download")
-            .split('?')
-            .next()
-            .unwrap_or("download")
-            .to_string();
+        // Do NOT save error responses as the downloaded file (a 404/500 JSON
+        // body would otherwise be written to disk looking like real data).
+        if status != 200 {
+            let msg = serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v.get("message").map(|m| m.as_str().unwrap_or("").to_string()))
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| String::from_utf8_lossy(&body).chars().take(200).collect());
+            anyhow::bail!("Server returned error ({}): {}", status, msg);
+        }
 
         let output_path = dest_path.join(&filename);
         if !silent {
@@ -65,6 +112,8 @@ pub async fn download(
         tokio::fs::write(&output_path, &body)
             .await
             .with_context(|| format!("Failed to write {}", output_path.display()))?;
+
+        pb.finish_with_message(format!("Downloaded {}", filename));
 
         if !silent {
             eprintln!(
@@ -219,6 +268,7 @@ pub async fn upload(
             Some("application/octet-stream"),
             &extra_headers,
             &ua,
+            None,
         )
         .await
         .context("Noise tunnel upload failed")?;
@@ -335,27 +385,43 @@ fn build_progress_bar(silent: bool, size: u64, verb: &str, name: &str) -> Progre
 }
 
 /// Extract filename from Content-Disposition header or source path.
+///
+/// SECURITY: the Content-Disposition header is server-controlled. A malicious
+/// server (or a MITM on plaintext connections) could return a value like
+/// `../../.bashrc` to make the *client* overwrite arbitrary local files. We
+/// therefore reduce any candidate to its final path component and reject
+/// traversal segments outright.
 fn extract_filename(resp: &reqwest::Response, source: &str) -> String {
     if let Some(cd) = resp.headers().get("content-disposition") {
         if let Ok(cd_str) = cd.to_str() {
             if let Some(idx) = cd_str.find("filename=") {
                 let name_part = &cd_str[idx + 9..];
                 let name = name_part.trim_matches('"').trim();
-                if !name.is_empty() {
-                    return name.to_string();
+                if let Some(safe) = sanitize_download_name(name) {
+                    return safe;
                 }
             }
         }
     }
 
-    source
+    let candidate = source
         .rsplit('/')
         .next()
         .unwrap_or("download")
         .split('?')
         .next()
-        .unwrap_or("download")
-        .to_string()
+        .unwrap_or("download");
+    sanitize_download_name(candidate).unwrap_or_else(|| "download".to_string())
+}
+
+/// Reduce a candidate download name to a bare file name: strip any directory
+/// components (both `/` and `\` separators) and reject empty/traversal names.
+fn sanitize_download_name(name: &str) -> Option<String> {
+    let base = name.rsplit(['/', '\\']).next()?;
+    if base.is_empty() || base == "." || base == ".." {
+        return None;
+    }
+    Some(base.to_string())
 }
 
 /// Format bytes as human-readable string (e.g. "1.5MB", "256KB").

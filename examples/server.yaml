@@ -27,7 +27,7 @@ dping-server:
   probe:
     enable: true
     encrypt: &encrypt
-      algorithm: noise
+      # 加密机制为 Noise transport 隧道（无需 algorithm 字段）
       key: "dping-secret-key-2026"
       require-enc: follow #yes | no | follow (default)
 

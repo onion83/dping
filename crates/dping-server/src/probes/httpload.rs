@@ -83,8 +83,10 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         0.0
     };
 
-    let p95_mbps = percentile(&per_second_mbps, 95.0);
-    let p99_mbps = percentile(&per_second_mbps, 99.0);
+    let mut sorted_samples = per_second_mbps.clone();
+    sorted_samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p95_mbps = dping::stats::percentile(&sorted_samples, 95.0);
+    let p99_mbps = dping::stats::percentile(&sorted_samples, 99.0);
 
     Ok(ProbeResult {
         content: Some(ProbeContent::Httpload(HttploadContent {
@@ -122,8 +124,9 @@ async fn run_download_test(
         let client = client.clone();
         let url = url.to_string();
         let tx = tx.clone();
+        let worker_deadline = deadline;
         tokio::spawn(async move {
-            download_worker(&client, &url, tx).await;
+            download_worker(&client, &url, tx, worker_deadline).await;
         });
     }
     drop(tx); // close original sender so rx ends when all workers finish
@@ -175,19 +178,23 @@ async fn run_download_test(
     Ok((total_bytes, duration_ms, per_second_samples))
 }
 
-/// Single download worker: keeps downloading in a loop until channel is closed or deadline.
-/// Reports accumulated bytes periodically.
+/// Single download worker: keeps downloading in a loop until the channel is
+/// closed or `deadline` is reached. The deadline check ensures workers stop
+/// hammering the target promptly when the test ends — without it a worker
+/// could keep retrying slow requests for the full reqwest timeout (up to
+/// 300 s) after the client already received its result.
 async fn download_worker(
     client: &reqwest::Client,
     url: &str,
     tx: tokio::sync::mpsc::Sender<u64>,
+    deadline: Instant,
 ) {
     let report_interval = Duration::from_millis(200);
     let mut last_report = Instant::now();
     let mut accumulated: u64 = 0;
 
     loop {
-        if tx.is_closed() {
+        if tx.is_closed() || Instant::now() >= deadline {
             break;
         }
 
@@ -203,6 +210,9 @@ async fn download_worker(
         let mut resp = resp;
 
         loop {
+            if Instant::now() >= deadline {
+                return;
+            }
             match tokio::time::timeout(report_interval, resp.chunk()).await {
                 Ok(Ok(Some(chunk))) => {
                     accumulated += chunk.len() as u64;
@@ -240,21 +250,3 @@ async fn download_worker(
     }
 }
 
-/// Calculate percentile from a slice of values
-fn percentile(sorted_data: &[f64], p: f64) -> f64 {
-    if sorted_data.is_empty() {
-        return 0.0;
-    }
-    let mut sorted = sorted_data.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-
-    let idx = (p / 100.0) * (sorted.len() - 1) as f64;
-    let lo = idx.floor() as usize;
-    let hi = idx.ceil() as usize;
-    if lo == hi {
-        sorted[lo]
-    } else {
-        let frac = idx - lo as f64;
-        sorted[lo] * (1.0 - frac) + sorted[hi] * frac
-    }
-}

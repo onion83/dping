@@ -82,7 +82,9 @@ pub fn calculate_ping_stats(results: &[Option<f64>], total_sent: usize) -> PingS
     }
 }
 
-fn percentile(sorted: &[f64], p: f64) -> f64 {
+/// Interpolated percentile of a **sorted ascending** slice.
+/// Returns 0.0 for empty input.
+pub fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }

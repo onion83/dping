@@ -6,6 +6,52 @@ mod noise_http;
 use clap::{Parser, Subcommand};
 use dping::params::*;
 
+/// Expand YAML merge keys (`<<`) in place.
+///
+/// `serde_yaml` (dtolnay) does not implement YAML 1.1 merge keys, so a document
+/// using `<<: *anchor` to factor out shared blocks (e.g. endpoint/encrypt lists)
+/// would otherwise silently drop those fields. This recursively folds every
+/// `<<` entry into its parent mapping, honoring the standard rule that an
+/// explicitly-present key always wins — a merged key never overrides an
+/// already-present key, and among multiple merge sources earlier ones take
+/// precedence.
+fn apply_merge_keys(value: &mut serde_yaml::Value) {
+    match value {
+        serde_yaml::Value::Mapping(map) => {
+            // Recurse into existing entries first so nested merges resolve.
+            let keys: Vec<serde_yaml::Value> = map.keys().cloned().collect();
+            for k in keys {
+                if let Some(v) = map.get_mut(&k) {
+                    apply_merge_keys(v);
+                }
+            }
+            // Fold `<<` entries into this mapping.
+            if let Some(merge) = map.remove(serde_yaml::Value::String("<<".into())) {
+                let sources: Vec<serde_yaml::Value> = match merge {
+                    serde_yaml::Value::Sequence(seq) => seq,
+                    other => vec![other],
+                };
+                for src in sources {
+                    if let serde_yaml::Value::Mapping(src_map) = src {
+                        for (k, v) in src_map {
+                            if !map.contains_key(&k) {
+                                map.insert(k, v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        serde_yaml::Value::Sequence(seq) => {
+            for item in seq {
+                apply_merge_keys(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+
 /// dping-cli - Distributed Network Probing Client
 #[derive(Parser, Debug)]
 #[command(name = "dping-cli", version = env!("CARGO_PKG_VERSION"), about = "Distributed network probing client")]
@@ -20,7 +66,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Run network probes (ping, tcping, httping, httpcheck, dns, mtr, sslinfo)
+    /// Run network probes (ping, tcping, httping, httpcheck, dns, mtr, sslinfo, httpload)
     Probe(Box<ProbeArgs>),
     /// Run speedtest
     Speedtest(SpeedtestArgs),
@@ -38,7 +84,7 @@ struct ProbeArgs {
     #[arg(long, value_delimiter = ',')]
     endpoint: Vec<String>,
 
-    /// Probe type: ping, tcping, httping, httpcheck, dns, mtr, sslinfo
+    /// Probe type: ping, tcping, httping, httpcheck, dns, mtr, sslinfo, httpload
     #[arg(long)]
     r#type: Option<String>,
 
@@ -463,16 +509,29 @@ async fn main() -> anyhow::Result<()> {
     let client_config: Option<dping::config::ClientConfig> = if let Some(path) = &config_path {
         match std::fs::read_to_string(path) {
             Ok(content) => {
-                // Try parsing as full config wrapper, then as direct ClientConfig
-                match serde_yaml::from_str::<dping::config::Config>(&content) {
-                    Ok(dping::config::Config::Client { client }) => Some(*client),
-                    Ok(dping::config::Config::Server { .. }) => {
-                        eprintln!("Warning: config file appears to be a server config, ignoring");
-                        None
+                // Parse to a generic Value first so we can expand YAML merge keys
+                // (`<<`), which `serde_yaml` does not handle natively. This lets the
+                // config factor out shared blocks via anchors, e.g.
+                // `<<: *endpoint` / `<<: [ *endpoint, *encrypt ]`.
+                match serde_yaml::from_str::<serde_yaml::Value>(&content) {
+                    Ok(mut value) => {
+                        apply_merge_keys(&mut value);
+                        // Try parsing as full config wrapper, then as direct ClientConfig
+                        match serde_yaml::from_value::<dping::config::Config>(value.clone()) {
+                            Ok(dping::config::Config::Client { client }) => Some(*client),
+                            Ok(dping::config::Config::Server { .. }) => {
+                                eprintln!("Warning: config file appears to be a server config, ignoring");
+                                None
+                            }
+                            Err(_) => {
+                                // Try direct client config
+                                serde_yaml::from_value::<dping::config::ClientConfig>(value).ok()
+                            }
+                        }
                     }
-                    Err(_) => {
-                        // Try direct client config
-                        serde_yaml::from_str::<dping::config::ClientConfig>(&content).ok()
+                    Err(e) => {
+                        eprintln!("Warning: failed to parse config '{}': {}", path, e);
+                        None
                     }
                 }
             }

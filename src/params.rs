@@ -7,7 +7,7 @@ pub fn clamp_enum<'a>(value: Option<&'a str>, allowed: &[&str], default: &'a str
 }
 
 /// 已知 probe 类型
-pub const PROBE_TYPES: &[&str] = &["ping","icmp","tcping","httping","httpcheck","dns","mtr","sslinfo","httpload"];
+pub const PROBE_TYPES: &[&str] = &["ping","tcping","httping","httpcheck","dns","mtr","sslinfo","httpload"];
 
 /// tcping_mode 枚举
 pub const TCPING_MODES: &[&str] = &["syn","full"];
@@ -75,5 +75,11 @@ pub const TCP_CTRL_MSG_LEN: usize = 17;
 pub const UDP_CTRL_PROG: &str = "PROG";
 pub const UDP_CTRL_RESULT: &str = "RESULT";
 pub const UDP_CTRL_DONE: &[u8] = b"DONE";
+/// UDP 防伪放大挑战：服务器对未验证地址只回此包（响应量 ≤ 请求量），
+/// 客户端须带 token 重发命令才会启动测速。token 绑定 peer 地址，
+/// 伪造源 IP 的攻击者收不到 challenge，因此拿不到 token。
+pub const UDP_CTRL_CHALLENGE: &str = "CHALLENGE";
+/// UDP 服务器在验证通过后对 UPLOAD 命令的确认包。
+pub const UDP_CTRL_READY: &str = "READY";
 /// UDP 控制包最大长度阈值（短于此值视为控制包）
 pub const UDP_CTRL_MAX_LEN: usize = 64;

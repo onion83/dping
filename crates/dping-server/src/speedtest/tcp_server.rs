@@ -9,6 +9,11 @@ use tokio::sync::Semaphore;
 
 const MAX_CONNECTIONS: usize = 100;
 
+/// Maximum time a client may take to send its initial command after
+/// connecting. Without this, a client that connects and stays silent holds a
+/// semaphore slot forever — 100 such clients would exhaust MAX_CONNECTIONS.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Default test duration (seconds) when the client does not specify one.
 const DEFAULT_DURATION_SECS: u64 = 10;
 /// Hard upper bound on test duration to prevent abuse.
@@ -53,8 +58,20 @@ pub async fn run_tcp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
     let use_random = config.data == "random";
 
     loop {
-        let (stream, peer) = listener.accept().await?;
-        let permit = semaphore.clone().acquire_owned().await?;
+        // A transient accept error (e.g. fd exhaustion under load) must not
+        // kill the whole speedtest server.
+        let (stream, peer) = match listener.accept().await {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::warn!("TCP speedtest accept error: {}", e);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let permit = match semaphore.clone().acquire_owned().await {
+            Ok(p) => p,
+            Err(_) => break, // semaphore closed — server shutting down
+        };
         let config = config.clone();
         let params = params.clone();
 
@@ -65,6 +82,7 @@ pub async fn run_tcp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
             }
         });
     }
+    Ok(())
 }
 
 async fn handle_tcp_connection(
@@ -87,11 +105,15 @@ async fn handle_tcp_connection(
     }
 
     // Read initial request. Format: "DOWNLOAD <secs>" or "UPLOAD <secs>"
-    // (secs is optional; defaults to DEFAULT_DURATION_SECS).
+    // (secs is optional; defaults to DEFAULT_DURATION_SECS). Bounded by
+    // COMMAND_TIMEOUT so idle clients can't hold semaphore slots forever.
     let mut buf = [0u8; 64];
-    let n = stream.read(&mut buf).await?;
+    let n = match tokio::time::timeout(COMMAND_TIMEOUT, stream.read(&mut buf)).await {
+        Ok(r) => r?,
+        Err(_) => anyhow::bail!("timed out waiting for speedtest command"),
+    };
     let request = String::from_utf8_lossy(&buf[..n]);
-    let parts: Vec<&str> = request.trim().split_whitespace().collect();
+    let parts: Vec<&str> = request.split_whitespace().collect();
     let cmd = parts.first().copied().unwrap_or("");
     let duration_secs: u64 = parts
         .get(1)

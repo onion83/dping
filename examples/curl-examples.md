@@ -1,5 +1,9 @@
 # Curl 命令示例
 
+> 加密通信使用 Noise transport 隧道（整个 HTTP 交换在加密流内传输），curl
+> 无法直接构造二进制握手，加密请求请使用 `dping-cli --enc`。旧的 `X-Enc`
+> 应用层加密已移除，携带该头的请求会被 400 拒绝。
+
 ## 1. 明文 GET 请求（最简单）
 
 ```bash
@@ -14,9 +18,9 @@ curl -X POST http://localhost:6666/probe \
   -d '{"type":"ping","target":"www.baidu.com","count":"1"}'
 ```
 
-## 3. 加密 POST 请求
+## 3. 加密请求（Noise 隧道）
 
-### 方法一：使用 dping-cli（推荐）
+加密在传输层完成，必须使用 dping-cli（或实现了 Noise 握手的客户端）：
 
 ```bash
 dping-cli probe \
@@ -27,64 +31,7 @@ dping-cli probe \
   --enc "dping-secret-key-2026"
 ```
 
-### 方法二：使用 Python 辅助脚本
-
-1. 安装依赖：
-```bash
-pip install cryptography
-```
-
-2. 生成加密数据：
-```bash
-python3 examples/encrypt-helper.py \
-  --key "dping-secret-key-2026" \
-  --params '{"type":"ping","target":"www.baidu.com","count":"1"}'
-```
-
-3. 使用生成的 curl 命令：
-```bash
-curl -X POST http://localhost:6666/probe \
-  -H "Content-Type: application/json" \
-  -H "X-Enc: chacha20" \
-  -d '{"data": "<base64-encoded-encrypted-data>"}'
-```
-
-### 方法三：手动构造（调试用）
-
-加密数据格式：`[12字节nonce][加密密文][16字节认证标签]`
-
-示例（使用 Python 交互式）：
-```python
-import base64
-import json
-from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
-import os
-
-# 密钥（与服务器配置一致）
-key_str = "dping-secret-key-2026"
-key_bytes = key_str.encode('utf-8')
-if len(key_bytes) < 32:
-    key_bytes = (key_bytes * (32 // len(key_bytes) + 1))[:32]
-else:
-    key_bytes = key_bytes[:32]
-
-# 探测参数
-params = {"type": "ping", "target": "www.baidu.com", "count": "1"}
-plaintext = json.dumps(params).encode('utf-8')
-
-# 加密
-nonce = os.urandom(12)
-chacha = ChaCha20Poly1305(key_bytes)
-ciphertext = chacha.encrypt(nonce, plaintext, None)
-encrypted = nonce + ciphertext
-
-# Base64 编码
-encoded = base64.b64encode(encrypted).decode('utf-8')
-print(f'curl -X POST http://localhost:6666/probe \\')
-print(f'  -H "Content-Type: application/json" \\')
-print(f'  -H "X-Enc: chacha20" \\')
-print(f'  -d \'{{"data": "{encoded}"}}\'')
-```
+服务器在同一端口自动识别明文 / 隧道连接，无需额外配置端口。
 
 ## 4. 测试不同加密模式
 
@@ -133,29 +80,13 @@ curl http://localhost:6666/health
 
 ## 6. 错误处理示例
 
-### 缺少加密密钥
-```bash
-curl -X POST http://localhost:6666/probe \
-  -H "Content-Type: application/json" \
-  -H "X-Enc: chacha20" \
-  -d '{"data": "invalid"}'
-```
-返回：`{"status":500,"message":"Encryption key not configured"}`
+### 旧版 X-Enc 头被拒绝
 
-### 无效加密算法
 ```bash
 curl -X POST http://localhost:6666/probe \
   -H "Content-Type: application/json" \
-  -H "X-Enc: invalid" \
-  -d '{"data": "test"}'
+  -H "X-Enc: noise" \
+  -d '{"type": "ping", "target": "example.com"}'
 ```
-返回：`{"status":400,"message":"Unsupported encryption algorithm"}`
 
-### 缺少 data 字段
-```bash
-curl -X POST http://localhost:6666/probe \
-  -H "Content-Type: application/json" \
-  -H "X-Enc: chacha20" \
-  -d '{"wrong_field": "test"}'
-```
-返回：`{"status":400,"message":"Missing 'data' field"}`
+返回：`{"status":400,"message":"X-Enc application-layer encryption was removed; use the Noise transport tunnel (dping-cli --enc)"}`

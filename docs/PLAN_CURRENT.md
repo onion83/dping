@@ -7,6 +7,20 @@
 
 ## 更新日志
 
+### 2026-07-18
+- **全项目 review + 安全加固 + X-Enc 移除（feature/noise-http-transport 分支）**：
+  - 加密架构定型：加密唯一化为 **Noise transport 隧道**（单端口 4 字节 magic 自动识别明文/隧道）；legacy `X-Enc` 应用层加密**整体移除**（含 remote 文件传输的 seal_stream 大文件加密路径），携 X-Enc 头请求返回 400。
+  - UDP 测速协议变更：**强制 challenge 防伪放大**（token 绑定 peer 地址），不再兼容旧客户端，两端须同步升级。
+  - 高危修复：listener slowloris（惰性握手）、NoiseStream poll_write 帧重复、帧长上限、密钥日志泄露、>2MB 上传 413、shell pre_exec 非 fork-safe、iperf3 /tmp 提权、remote 路径穿越与头注入 panic、CLI 下载文件名穿越。
+  - 安全门禁：未配 `encrypt.key` 且非回环绑定时强制禁用 shell/remote。
+  - release 移除 `panic="abort"`；删除未使用依赖 ratatui/crossterm。
+  - 详见 `HISTORY.md` 2026-07-18 两条记录；加密文档以 `docs/ENCRYPTION.md` 为准。
+- **剩余待改进（承接 2026-07-12 清单）**：
+  - Phase 6：端到端集成测试、Alpine Docker 镜像、NAT 真正落地、环境检查 stderr 分离
+  - 旧版计划中的 C-3~C-7（chacha20 时代问题）随 X-Enc 移除自然消失
+  - client.rs 测速分支（dl/ul/both/pair × TCP/UDP）模板重复，可做结构化重构
+  - untagged `ProbeContent` 改显式 type tag（涉及 wire 兼容，暂缓）
+
 ### 2026-07-12
 - **代码质量修复（fix/code-quality 分支，已提交）**：
   - 加密层硬化：C-1 nonce 改用 `getrandom`（OS 熵 CSPRNG）替代 `fastrand`，消除 nonce 复用风险；C-2 `decrypt_bytes` 加 64MiB 解压上限防 zip-bomb；C-8 解密失败明确报错不再吞错；新增 nonce 唯一性回归测试

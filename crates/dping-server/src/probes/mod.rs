@@ -43,7 +43,7 @@ pub(crate) fn get_ua(preset: &str) -> String {
         "chrome" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".into(),
         "safari" => "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15".into(),
         "ie" => "Mozilla/5.0 (Windows NT 10.0; Trident/7.0; rv:11.0) like Gecko".into(),
-        _ => "dping/2026.06.22".into(),
+        _ => format!("dping/{}", env!("CARGO_PKG_VERSION")),
     }
 }
 
@@ -104,13 +104,6 @@ impl Default for ProbeParams {
 pub async fn execute_probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     match params.probe_type.as_str() {
         "ping" => ping::probe(params).await,
-        // "icmp" is an alias for "ping" with forced native mode
-        "icmp" => {
-            let mut icmp_params = params.clone();
-            icmp_params.probe_type = "ping".into();
-            icmp_params.ping_mode = "native".into();
-            ping::probe(&icmp_params).await
-        },
         "tcping" => tcping::probe(params).await,
         "httping" => httping::probe(params).await,
         "httpcheck" => httpcheck::probe(params).await,
@@ -153,9 +146,10 @@ pub async fn resolve_host_with_dns(
         let config = ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp_and_tcp(ip)]);
         let resolver = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default()).build()?;
         
-        // Determine query type based on inet parameter
+        // Determine query type based on inet parameter (accept the same
+        // aliases as the system-DNS path below and params::parse_inet)
         let qtype = match inet {
-            Some("ipv6") => RecordType::AAAA,
+            Some("ipv6") | Some("v6") | Some("aaaa") => RecordType::AAAA,
             _ => RecordType::A,
         };
         
