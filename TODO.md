@@ -89,4 +89,4 @@
 - [x] YAML 锚点语法修复
 - [x] API 测试用例（api-unlock.hurl）
 - [x] 模块重构：mod.rs 拆分为 12 个分类文件（video/ai/music/hk_tw/japan/korea/europe/oceania/sports/gaming/sea_sa/tv）
-- [x] 实现全部 180 个平台检测函数（原仅 9 个）
+- [x] 实现全部 185 个平台检测函数（原仅 9 个）

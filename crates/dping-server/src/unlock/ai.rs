@@ -1,4 +1,4 @@
-use super::helpers::{extract_cf_loc, item, three_to_two_code};
+use super::helpers::{extract_cf_loc, extract_json_string, extract_meta_content, item, three_to_two_code};
 use super::UnlockStatus;
 use dping::proto::UnlockItem;
 
@@ -50,6 +50,26 @@ const GEMINI_SUPPORT: &[&str] = &[
     "TH", "BS", "GM", "TL", "TG", "TK", "TO", "TT", "TN", "TR", "TM", "TC", "TV", "VI", "UG", "UA",
     "AE", "GB", "US", "UM", "UY", "UZ", "VU", "VA", "VE", "VN", "WF", "EH", "YE", "ZM", "ZW",
 ];
+
+/// Grok restricted country list (alpha-2 codes)
+const GROK_RESTRICTED: &[&str] = &["CN", "RU", "IR", "KP", "CU", "SY"];
+
+/// Poe support country list (alpha-2 codes)
+const POE_SUPPORT: &[&str] = &[
+    "AD", "AL", "AG", "AR", "AU", "AT", "BS", "BB", "BE", "BA", "BW", "BR", "BN", "BG", "CA",
+    "CL", "CO", "CR", "HR", "CY", "CZ", "DK", "DM", "DO", "EC", "SV", "EE", "FJ", "FI", "FR",
+    "GM", "GE", "DE", "GH", "GR", "GD", "GT", "GY", "HT", "HN", "HU", "IS", "IN", "ID", "IQ",
+    "IE", "IL", "IT", "JM", "JP", "JO", "KE", "KI", "KW", "LV", "LB", "LS", "LR", "LI", "LT",
+    "LU", "MG", "MW", "MY", "MV", "MT", "MH", "MU", "MX", "FM", "MD", "MC", "MN", "ME", "MA",
+    "MZ", "NR", "NP", "NL", "NZ", "NI", "NE", "NG", "MK", "NO", "OM", "PK", "PW", "PA", "PG",
+    "PY", "PE", "PH", "PL", "PT", "QA", "RO", "RW", "KN", "LC", "VC", "WS", "SM", "ST", "SN",
+    "RS", "SC", "SL", "SG", "SK", "SI", "SB", "ZA", "KR", "ES", "LK", "SR", "SE", "CH", "TH",
+    "TG", "TO", "TT", "TN", "TR", "TV", "UG", "AE", "GB", "US", "UY", "VU", "ZM", "BO", "BN",
+    "CG", "CZ", "VA", "FM", "MD", "PS", "KR", "TW", "TZ", "TL",
+];
+
+/// Mistral restricted country list (alpha-2 codes)
+const MISTRAL_RESTRICTED: &[&str] = &["RU", "BY", "KP", "IR", "SY", "CU", "CN", "TM"];
 
 /// ChatGPT — Cloudflare trace for location + VPN check + rate limit
 pub async fn check_chatgpt(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
@@ -189,17 +209,233 @@ pub async fn check_gemini(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     Ok(item("Gemini", UnlockStatus::Unexpected, "", ""))
 }
 
-/// Perplexity — check accessibility
+/// Perplexity — check accessibility with WAF block detection
 pub async fn check_perplexity(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let resp = client.get("https://www.perplexity.ai/").send().await?;
-    if resp.status().is_success() {
-        Ok(item("Perplexity", UnlockStatus::Ok, "", ""))
-    } else {
-        Ok(item(
+    let status = resp.status().as_u16();
+    match status {
+        200 => Ok(item("Perplexity", UnlockStatus::Ok, "", "")),
+        403 => Ok(item(
             "Perplexity",
-            UnlockStatus::No,
+            UnlockStatus::Banned,
+            "",
+            "WAF block",
+        )),
+        451 => Ok(item("Perplexity", UnlockStatus::No, "", "Unavailable For Legal Reasons")),
+        _ => Ok(item(
+            "Perplexity",
+            UnlockStatus::Unexpected,
+            "",
+            &format!("HTTP {}", status),
+        )),
+    }
+}
+
+/// Poe (Quora) — Cloudflare trace for location + support country check
+pub async fn check_poe(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
+    let resp = client
+        .get("https://poe.com/cdn-cgi/trace")
+        .send()
+        .await?;
+    let body = resp.text().await?;
+
+    let loc = match extract_cf_loc(&body) {
+        Some(l) => l,
+        None => return Ok(item("Poe", UnlockStatus::Unexpected, "", "No loc in trace")),
+    };
+
+    if POE_SUPPORT.contains(&loc.as_str()) {
+        return Ok(item("Poe", UnlockStatus::Ok, &loc.to_lowercase(), ""));
+    }
+    Ok(item("Poe", UnlockStatus::No, &loc.to_lowercase(), ""))
+}
+
+/// Mistral AI — Cloudflare trace for location + restricted country check
+pub async fn check_mistral(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
+    let resp = client
+        .get("https://chat.mistral.ai/cdn-cgi/trace")
+        .send()
+        .await?;
+    let body = resp.text().await?;
+
+    let loc = match extract_cf_loc(&body) {
+        Some(l) => l,
+        None => {
+            return Ok(item(
+                "Mistral",
+                UnlockStatus::Unexpected,
+                "",
+                "No loc in trace",
+            ))
+        }
+    };
+
+    if MISTRAL_RESTRICTED.contains(&loc.as_str()) {
+        return Ok(item("Mistral", UnlockStatus::No, &loc.to_lowercase(), ""));
+    }
+    Ok(item("Mistral", UnlockStatus::Ok, &loc.to_lowercase(), ""))
+}
+
+/// Grok (x.AI) — Cloudflare trace for location + restricted country check
+pub async fn check_grok(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
+    let resp = client
+        .get("https://grok.com/cdn-cgi/trace")
+        .send()
+        .await?;
+    let body = resp.text().await?;
+
+    let loc = match extract_cf_loc(&body) {
+        Some(l) => l,
+        None => {
+            return Ok(item(
+                "Grok",
+                UnlockStatus::Unexpected,
+                "",
+                "No loc in trace",
+            ))
+        }
+    };
+
+    if GROK_RESTRICTED.contains(&loc.as_str()) {
+        return Ok(item("Grok", UnlockStatus::No, &loc.to_lowercase(), ""));
+    }
+    Ok(item("Grok", UnlockStatus::Ok, &loc.to_lowercase(), ""))
+}
+
+/// Coze (ByteDance) — API-based region detection
+pub async fn check_coze(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
+    let resp = client
+        .get("https://www.coze.com/api/developer/get_login_info")
+        .send()
+        .await?;
+
+    let status = resp.status().as_u16();
+    if status != 200 {
+        return Ok(item(
+            "Coze",
+            UnlockStatus::Unexpected,
+            "",
+            &format!("HTTP {}", status),
+        ));
+    }
+
+    let body = resp.text().await?;
+
+    // Check if forbidden region
+    if body.contains(r#""IsForbiddenRegion":true"#) {
+        return Ok(item("Coze", UnlockStatus::No, "", "Forbidden region"));
+    }
+
+    // Extract CountryCode from JSON
+    let region = extract_json_string(&body, "CountryCode")
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+
+    Ok(item("Coze", UnlockStatus::Ok, &region, ""))
+}
+
+/// DeepSeek — check availability + region via sign-in page
+pub async fn check_deepseek(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
+    // Step 1: Check availability via chat.deepseek.com (matches upstream)
+    let resp = client.get("https://chat.deepseek.com/").send().await?;
+    let status = resp.status().as_u16();
+
+    if status == 403 {
+        return Ok(item("DeepSeek", UnlockStatus::Banned, "", ""));
+    }
+    if status != 200 {
+        return Ok(item(
+            "DeepSeek",
+            UnlockStatus::Failed,
+            "",
+            &format!("HTTP {}", status),
+        ));
+    }
+
+    // Step 2: Get region from sign-in page (hardcoded IP with Host header)
+    // Upstream creates a fresh http.Client with InsecureSkipVerify + no connection pooling
+    let region = match reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .timeout(std::time::Duration::from_secs(10))
+        .pool_idle_timeout(std::time::Duration::from_secs(0))
+        .build()
+    {
+        Ok(insecure_client) => {
+            match insecure_client
+                .get("https://116.205.40.114/sign_in")
+                .header("Host", "chat.deepseek.com")
+                .send()
+                .await
+            {
+                Ok(r) => match r.text().await {
+                    Ok(body) => extract_meta_content(&body, "region").unwrap_or_default(),
+                    Err(_) => String::new(),
+                },
+                Err(_) => String::new(),
+            }
+        }
+        Err(_) => String::new(),
+    };
+
+    Ok(item("DeepSeek", UnlockStatus::Ok, &region.to_lowercase(), ""))
+}
+
+/// Kimi (Moonshot AI) — check availability + region via API
+pub async fn check_kimi(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
+    // Step 1: Check availability
+    let resp = client.get("https://kimi.moonshot.cn/").send().await?;
+    let status = resp.status().as_u16();
+    if status != 200 {
+        return Ok(item(
+            "Kimi",
+            if status == 403 {
+                UnlockStatus::No
+            } else {
+                UnlockStatus::Unexpected
+            },
+            "",
+            &format!("HTTP {}", status),
+        ));
+    }
+
+    // Step 2: Get region from API
+    let region = match client
+        .post("https://www.kimi.com/apiv2/kimi.gateway.order.v1.GoodsService/ListGoods")
+        .header("Content-Type", "application/json")
+        .body("{}")
+        .send()
+        .await
+    {
+        Ok(r) => match r.text().await {
+            Ok(body) => {
+                // Extract "useRegion":"REGION_XXX"
+                extract_json_string(&body, "useRegion")
+                    .map(|s| {
+                        s.strip_prefix("REGION_")
+                            .unwrap_or(&s)
+                            .to_lowercase()
+                    })
+                    .unwrap_or_default()
+            }
+            Err(_) => String::new(),
+        },
+        Err(_) => String::new(),
+    };
+
+    Ok(item("Kimi", UnlockStatus::Ok, &region, ""))
+}
+
+/// Dola AI — check accessibility
+pub async fn check_dola(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
+    let resp = client.get("https://dola-ai.com/").send().await?;
+    match resp.status().as_u16() {
+        200 => Ok(item("Dola", UnlockStatus::Ok, "", "")),
+        403 => Ok(item("Dola", UnlockStatus::No, "", "")),
+        _ => Ok(item(
+            "Dola",
+            UnlockStatus::Unexpected,
             "",
             &format!("HTTP {}", resp.status()),
-        ))
+        )),
     }
 }

@@ -2,6 +2,19 @@
 
 本文档说明媒体解锁检测功能的平台、平台组、区域组关系及程序用法。
 
+## 上游版本
+
+本功能基于 [MediaUnlockTest](https://github.com/Molly-2/MediaUnlockTest) Go 项目移植为纯 Rust 实现。
+
+| 项目 | 值 |
+|------|-----|
+| 仓库路径 | `vendor/MediaUnlockTest` |
+| 上游版本 | `v1.9.7` |
+| Git Commit | `2ddb3e53104100a8457282ad7d7506b0a72bcd3f` |
+| 同步日期 | 2026-07-20 |
+
+> **更新方法**：`cd vendor/MediaUnlockTest && git pull`，然后 `git log --oneline <旧commit>..HEAD` 查看增量变更，对照更新 Rust 实现。
+
 ## 概念说明
 
 ### 平台 (Platform)
@@ -20,7 +33,7 @@
 | `anime` | 动漫平台 | Crunchyroll, Funimation, Bahamut Anime |
 | `sports` | 体育直播 | ESPN+, NBA TV, Dazn |
 | `gaming` | 游戏平台 | Steam, Epic Games, PlayStation |
-| `ai` | AI 服务 | ChatGPT, Claude, Copilot, Gemini |
+| `ai` | AI 服务 | ChatGPT, Claude, Copilot, Gemini, Perplexity, Poe, Mistral, Grok, Coze, DeepSeek, Kimi, Dola |
 | `misc` | 其他 | V2EX, Wikipedia, Reddit |
 
 **示例**：
@@ -128,13 +141,13 @@ Spotify, Apple Music, YouTube Music, Tidal, Deezer, Pandora, SoundCloud, Amazon 
 Crunchyroll, Funimation, Bahamut Anime, AnimeFesta, NicoNico, Kancolle, Pretty Derby, PJSK, MGStage, KOCOWA+, BiliBili, iQiYi, D Anime Store, ErogameScape, Princess Connect Re:Dive Japan
 
 #### sports（体育直播）
-Dazn, ESPN+, NFL+, NBA TV, Optus Sports, Kayo Sports, Spotv Now, Setanta Sports, Eurosport RO, TNTSports
+Dazn, ESPN+, NFL+, NBA TV, Kayo Sports, Spotv Now, Setanta Sports, Eurosport RO, TNTSports
 
 #### gaming（游戏平台）
 Steam, Epic Games, EA Play, Xbox, PlayStation, Nintendo eShop, GOG, Roblox, NowGG, Kancolle, Pretty Derby, PJSK, Princess Connect Re:Dive Japan
 
 #### ai（AI 服务）
-ChatGPT, Claude, Copilot, Gemini, Perplexity
+ChatGPT, Claude, Copilot, Gemini, Perplexity, Poe, Mistral, Grok, Coze, DeepSeek, Kimi, Dola
 
 #### misc（其他）
 V2EX, Bing, Google Play Store, Reddit, Wikipedia, Rakuten Magazine
@@ -142,7 +155,7 @@ V2EX, Bing, Google Play Store, Reddit, Wikipedia, Rakuten Magazine
 ### 按区域组分类
 
 #### global（全球性平台）
-Netflix, YouTube, TikTok, Amazon Prime Video, Disney+, Apple TV+, Plex, Spotify, Apple Music, YouTube Music, Tidal, Deezer, SoundCloud, Amazon Music, NBA TV, Steam, Epic Games, EA Play, Xbox, PlayStation, Nintendo eShop, GOG, Roblox, NowGG, ChatGPT, Claude, Copilot, Gemini, Perplexity, V2EX, Netflix CDN, YouTube CDN, YouTube Premium, Bing, Google Play Store, Reddit, Wikipedia, Rakuten Magazine
+Netflix, YouTube, TikTok, Amazon Prime Video, Disney+, Apple TV+, Plex, Spotify, Apple Music, YouTube Music, Tidal, Deezer, SoundCloud, Amazon Music, NBA TV, Steam, Epic Games, EA Play, Xbox, PlayStation, Nintendo eShop, GOG, Roblox, NowGG, ChatGPT, Claude, Copilot, Gemini, Perplexity, Poe, Mistral, Grok, Coze, DeepSeek, Kimi, Dola, X, V2EX, Netflix CDN, YouTube CDN, YouTube Premium, Bing, Google Play Store, Reddit, Wikipedia, Rakuten Magazine
 
 #### hk（香港）
 MyTVSuper, ViuTV, Hoy TV, TVBAnywhere, EncoreTVB
@@ -151,7 +164,7 @@ MyTVSuper, ViuTV, Hoy TV, TVBAnywhere, EncoreTVB
 KKTV, LiTV, MyVideo, HamiVideo, FridayVideo, Catchplay, LineTV, Bahamut Anime, 4GTV, Ofiii, iQiYi, BiliBili
 
 #### jp（日本）
-U-NEXT, Hulu Japan, Lemino, TVer, FOD, Telasa, D Anime Store, Abema, NHK+, Rakuten TV, AnimeFesta, NicoNico, Kancolle, Pretty Derby, PJSK, MGStage, Radiko, Karaoke@DAM, Music.jp, DMM, DMM TV, ErogameScape, J:COM On Demand, Mora, Rakuten Magazine, VideoMarket, Wowow, Princess Connect Re:Dive Japan
+U-NEXT, Hulu Japan, Lemino, TVer, FOD, Telasa, D Anime Store, Abema, NHK+, Rakuten TV, AnimeFesta, NicoNico, Kancolle, Pretty Derby, PJSK, MGStage, Radiko, Karaoke@DAM, Music.jp, DMM, ErogameScape, J:COM On Demand, Mora, Rakuten Magazine, VideoMarket, Wowow, Princess Connect Re:Dive Japan
 
 #### kr（韩国）
 Wavve, Tving, Coupang Play, Watcha, Naver TV, SOOP, Spotv Now, KBS, Panda TV, KOCOWA+
@@ -169,18 +182,18 @@ BBC iPlayer, ITVX, Channel 4, Sky Go, Sky Showtime, Canal+, Molotov, France TV, 
 DSTV
 
 #### sea（东南亚）
-Viu, WeTV, iQiYi, BiliBili, MeWatch, TrueID, AIS Play, Hotstar, MX Player, Catchplay, LineTV, Clip TV, Galaxy Play, K+, Sooka, SonyLiv, Zee5
+Viu, WeTV, iQiYi, BiliBili, MeWatch, TrueID, AIS Play, Hotstar, MX Player, Catchplay, LineTV, Galaxy Play, K+, Sooka, SonyLiv, Zee5
 
 #### oceania（大洋洲）
-Stan, 10 Play, 7Plus, 9Now, ABC iView, Neon, ThreeNow, DocPlay, Kayo Sports, Optus Sports, Acorn TV, BritBox, AMC+, Channel 9, Maori TV, SBS on Demand, Sky Go NZ, Neon TV, Three Now, Doc Play, SevenPlus, KOCOWA+, ParamountPlus, SonyLiv
+Stan, 10 Play, 7Plus, 9Now, ABC iView, Neon, ThreeNow, DocPlay, Kayo Sports, Acorn TV, BritBox, AMC+, Channel 9, Maori TV, SBS on Demand, Sky Go NZ, Neon TV, Three Now, Doc Play, SevenPlus, KOCOWA+, ParamountPlus, SonyLiv
 
 ### 所有平台（按字母顺序）
 
-**主平台**（180个）：
-10 Play, 4GTV, 7Plus, 9Now, A&E TV, ABC iView, Abema, Acorn TV, AIS Play, Amazon Music, Amazon Prime Video, AMC+, Amediateka, AnimeFesta, Apple TV+, Apple Music, Bahamut Anime, BBC iPlayer, BiliBili, Bing, BritBox, Canal+, Catchplay, CBC Gem, Channel 4, Channel 5, Channel 9, ChatGPT, Claude, Clip TV, Copilot, Coupang Play, Copilot, Crave, Crunchyroll, CW TV, D Anime Store, Dazn, Deezer, DirecTV GO, DirecTV Stream, Discovery+, Discovery+ UK, Disney+, DMM, DMM TV, DocPlay, DSTV, EA Play, EncoreTVB, Epic Games, ErogameScape, ESPN+, Eurosport RO, FOX, France TV, FridayVideo, Fubo TV, FOD, FXNOW, Funimation, Galaxy Play, Gemini, GOG, Google Play Store, HamiVideo, HBO Max, Hotstar, Hoy TV, Hulu, Hulu Japan, ITVX, iQiYi, JioCinema, J:COM On Demand, Joyn, K+, Kancolle, Karaoke@DAM, Kayo Sports, KBS, KKTV, KOCOWA+, Lemino, LiTV, LineTV, Maori TV, Max, MeWatch, MGM+, MGStage, Molotov, Mora, Movistar Plus+, Music.jp, MX Player, MyTVSuper, MyVideo, NBA TV, NBC TV, Neon, Netflix, Netflix CDN, NFL+, NHK+, NicoNico, Nintendo eShop, NLZIET, NPO Start Plus, NowGG, Ofiii, Optus Sports, Pandora, Paramount+, Panda TV, Peacock, Perplexity, Philo, PlayStation, Pluto TV, Plex, Pretty Derby, PJSK, Princess Connect Re:Dive Japan, Radiko, Rai Play, Rakuten Magazine, Rakuten TV, Reddit, Roku Channel, SBS on Demand, Setanta Sports, Shudder, Sky CH, Sky DE, Sky Go, Sky Go NZ, Sky Showtime, Sling TV, Sooka, SOOP, SonyLiv, SoundCloud, Spotify, Spotv Now, Stan, Starz, Steam, TataPlay, Telasa, ThreeNow, Tidal, TikTok, TLC GO, TNTSports, TrueID, Tubi, Tving, TVBAnywhere, TVer, U-NEXT, Viaplay, Viu, ViuTV, V2EX, VideoLand, VideoMarket, Watcha, Wavve, WeTV, Wikipedia, Wowow, Xbox, YouTube, YouTube CDN, YouTube Music, YouTube Premium, YouTube TV, ZDF, Zee5
+**主平台**（186个）：
+10 Play, 4GTV, 7Plus, 9Now, A&E TV, ABC iView, Abema, Acorn TV, AIS Play, Amazon Music, Amazon Prime Video, AMC+, Amediateka, AnimeFesta, Apple TV+, Apple Music, Bahamut Anime, BBC iPlayer, BiliBili, Bing, BritBox, Canal+, Catchplay, CBC Gem, Channel 4, Channel 5, Channel 9, ChatGPT, Claude, Copilot, Coupang Play, Coze, Crave, Crunchyroll, CW TV, D Anime Store, Dazn, DeepSeek, Deezer, DirecTV GO, DirecTV Stream, Discovery+, Discovery+ UK, Disney+, DMM, Dola, DocPlay, DSTV, EA Play, EncoreTVB, Epic Games, ErogameScape, ESPN+, Eurosport RO, FOX, France TV, FridayVideo, Fubo TV, FOD, FXNOW, Funimation, Galaxy Play, Gemini, GOG, Google Play Store, Grok, HamiVideo, HBO Max, Hotstar, Hoy TV, Hulu, Hulu Japan, ITVX, iQiYi, JioCinema, J:COM On Demand, Joyn, K+, Kancolle, Karaoke@DAM, Kayo Sports, KBS, Kimi, KKTV, KOCOWA+, Lemino, LiTV, LineTV, Maori TV, Max, MeWatch, MGM+, MGStage, Mistral, Molotov, Mora, Movistar Plus+, Music.jp, MX Player, MyTVSuper, MyVideo, NBA TV, NBC TV, Neon, Netflix, Netflix CDN, NFL+, NHK+, NicoNico, Nintendo eShop, NLZIET, NPO Start Plus, NowGG, Ofiii, Pandora, Paramount+, Panda TV, Peacock, Perplexity, Philo, Poe, PlayStation, Pluto TV, Plex, Pretty Derby, PJSK, Princess Connect Re:Dive Japan, Radiko, Rai Play, Rakuten Magazine, Rakuten TV, Reddit, Roku Channel, SBS on Demand, Setanta Sports, Shudder, Sky CH, Sky DE, Sky Go, Sky Go NZ, Sky Showtime, Sling TV, Sooka, SOOP, SonyLiv, SoundCloud, Spotify, Spotv Now, Stan, Starz, Steam, TataPlay, Telasa, ThreeNow, Tidal, TikTok, TLC GO, TNTSports, TrueID, Tubi, Tving, TVBAnywhere, TVer, U-NEXT, Viaplay, Viu, ViuTV, V2EX, VideoLand, VideoMarket, Watcha, Wavve, WeTV, Wikipedia, Wowow, X, Xbox, YouTube, YouTube CDN, YouTube Music, YouTube Premium, YouTube TV, ZDF, Zee5
 
-**别名**（30个）：
-Spotify Registration, Viu.TV, Viu.com, TVBAnywhere+, Tata Play, Pretty Derby Japan, Project Sekai: Colorful Stage, Neon TV, Three Now, Doc Play, Hami Video, CatchPlay+, ParamountPlus, Peacock TV, Tubi TV, Bilibili Anime, Wikipedia Editability, OpenAI ChatGPT, Anthropic Claude, Microsoft Copilot, Google Gemini, Max, Apple, FOD(Fuji TV), Friday Video, Rakuten TV EU, Rakuten TV JP, SevenPlus, Sky Show Time, Video Land
+**别名**（43个）：
+Spotify Registration, Viu.TV, Viu.com, TVBAnywhere+, Tata Play, Pretty Derby Japan, Project Sekai: Colorful Stage, Neon TV, Three Now, Doc Play, Hami Video, CatchPlay+, ParamountPlus, Peacock TV, Tubi TV, Bilibili Anime, Wikipedia Editability, OpenAI ChatGPT, Anthropic Claude, Microsoft Copilot, Google Gemini, OpenAI Perplexity, x.AI Grok, ByteDance Coze, Quora Poe, Mistral AI, Moonshot Kimi, Dola AI, DeepSeek AI, Twitter, Max, Apple, FOD(Fuji TV), Friday Video, Rakuten TV EU, Rakuten TV JP, SevenPlus, Sky Show Time, Video Land
 
 ## 数据来源
 

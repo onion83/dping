@@ -176,20 +176,6 @@ pub async fn check_bing(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     Ok(item("Bing", UnlockStatus::Ok, "", ""))
 }
 
-/// ClipTV (VN) — check accessibility
-pub async fn check_cliptv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://cliptv.vn/truyen-hinh").send().await?;
-    let status = resp.status();
-    if status == reqwest::StatusCode::FORBIDDEN {
-        return Ok(item("Clip TV", UnlockStatus::Banned, "", ""));
-    }
-    let body = resp.text().await?;
-    if body.contains("Sorry, this video is not available in your country") {
-        return Ok(item("Clip TV", UnlockStatus::No, "", ""));
-    }
-    Ok(item("Clip TV", UnlockStatus::Ok, "vn", ""))
-}
-
 /// Crave (CA) — check via manifest
 pub async fn check_crave(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let resp = client
@@ -213,24 +199,6 @@ pub async fn check_dmm(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
         return Ok(item("DMM", UnlockStatus::Ok, "jp", ""));
     }
     Ok(item("DMM", UnlockStatus::Ok, "", ""))
-}
-
-/// DMM TV (JP) — check via API
-pub async fn check_dmm_tv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client
-        .post("https://api.beacon.dmm.com/v1/streaming/start")
-        .header("content-type", "application/json")
-        .body(r#"{"service_code":"adult","campaign":"","authorization":"test"}"#)
-        .send()
-        .await?;
-    let body = resp.text().await?;
-    if body.contains("FOREIGN") {
-        return Ok(item("DMM TV", UnlockStatus::No, "", ""));
-    }
-    if body.contains("UNAUTHORIZED") {
-        return Ok(item("DMM TV", UnlockStatus::Ok, "jp", ""));
-    }
-    Ok(item("DMM TV", UnlockStatus::No, "", ""))
 }
 
 /// Google Play Store — check region from page
@@ -532,4 +500,86 @@ pub async fn check_wikipedia(client: &reqwest::Client) -> anyhow::Result<UnlockI
         "",
         &format!("HTTP {}", status),
     ))
+}
+
+/// Max (formerly HBO Max) — check via API with VPN detection
+pub async fn check_max(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
+    let device_info = "beam/5.0.0 (desktop/desktop; Windows/10; afbb5daa-c327-461d-9460-d8e4b3ee4a1f/da0cdd94-5a39-42ef-aa68-54cbc1b852c3)";
+    let disco_client = "WEB:10:beam:5.2.1";
+    let disco_params = "realm=bolt";
+
+    // Step 1: Get token
+    let resp1 = client
+        .get("https://default.any-any.prd.api.max.com/token?realm=bolt&deviceId=afbb5daa-c327-461d-9460-d8e4b3ee4a1f")
+        .header("x-device-info", device_info)
+        .header("x-disco-client", disco_client)
+        .header("x-disco-params", disco_params)
+        .send()
+        .await?;
+    let body1 = resp1.text().await?;
+    let token = match serde_json::from_str::<serde_json::Value>(&body1) {
+        Ok(v) => v["data"]["attributes"]["token"]
+            .as_str()
+            .unwrap_or("")
+            .to_string(),
+        Err(_) => return Ok(item("Max", UnlockStatus::Unexpected, "", "token parse failed")),
+    };
+    if token.is_empty() {
+        return Ok(item("Max", UnlockStatus::No, "", "no token"));
+    }
+
+    // Step 2: Bootstrap to get tenant and region
+    let resp2 = client
+        .post("https://default.any-any.prd.api.max.com/session-context/headwaiter/v1/bootstrap")
+        .header("Cookie", format!("st={}", token))
+        .header("x-device-info", device_info)
+        .header("x-disco-client", disco_client)
+        .header("x-disco-params", disco_params)
+        .header("Content-Type", "application/json")
+        .body("{}")
+        .send()
+        .await?;
+    let body2 = resp2.text().await?;
+    let bootstrap: serde_json::Value = match serde_json::from_str(&body2) {
+        Ok(v) => v,
+        Err(_) => return Ok(item("Max", UnlockStatus::Unexpected, "", "bootstrap parse failed")),
+    };
+
+    let tenant = bootstrap["tenant"].as_str().unwrap_or("bolt");
+    let home_market = bootstrap["attributes"]["homeMarket"].as_str().unwrap_or("");
+    let region = home_market.to_lowercase();
+
+    if region.is_empty() {
+        return Ok(item("Max", UnlockStatus::No, "", "no region"));
+    }
+
+    // Step 3: Check playback for VPN detection
+    let playback_url = format!(
+        "https://default.{}-{}.any-any.prd.api.max.com/any/playback/v1/playbackInfo",
+        tenant, home_market
+    );
+    let resp3 = client
+        .get(&playback_url)
+        .header("Cookie", format!("st={}", token))
+        .header("x-device-info", device_info)
+        .header("x-disco-client", disco_client)
+        .header("x-disco-params", disco_params)
+        .send()
+        .await?;
+
+    // Check for VPN in redirect or response
+    if let Some(location) = resp3.headers().get("location") {
+        let loc = location.to_str().unwrap_or("");
+        if loc.contains("hbomax.com") || loc.contains("geo-availability") {
+            return Ok(item("Max", UnlockStatus::No, &region, ""));
+        }
+    }
+
+    if let Ok(body3) = resp3.text().await {
+        if body3.contains("VPN") {
+            return Ok(item("Max", UnlockStatus::Banned, &region, "VPN detected"));
+        }
+    }
+
+    Ok(item("Max", UnlockStatus::Ok, &region, ""))
 }

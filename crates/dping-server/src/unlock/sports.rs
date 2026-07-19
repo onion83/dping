@@ -47,21 +47,6 @@ pub async fn check_nba_tv(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     }
 }
 
-/// Optus Sports (AU) — check accessibility
-pub async fn check_optus_sports(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://optus.com.au/sport").send().await?;
-    if resp.status().is_success() {
-        Ok(item("Optus Sports", UnlockStatus::Ok, "au", ""))
-    } else {
-        Ok(item(
-            "Optus Sports",
-            UnlockStatus::No,
-            "",
-            &format!("HTTP {}", resp.status()),
-        ))
-    }
-}
-
 /// Kayo Sports (AU) — check accessibility
 pub async fn check_kayo_sports(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let resp = client.get("https://kayosports.com.au/").send().await?;

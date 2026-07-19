@@ -7,6 +7,16 @@
 
 ## 更新日志
 
+### 2026-07-20
+- **unlock 功能更新（feature/noise-http-transport 分支）**：
+  - 同步上游 MediaUnlockTest v1.9.7，新增 7 个 AI 平台检测：Poe, Mistral, Grok, Coze, DeepSeek, Kimi, Dola
+  - 新增全球平台 X (formerly Twitter) 检测
+  - 增强 Perplexity WAF 封锁检测（403 → Banned），新增 451 状态码处理
+  - 重写 Max 检测逻辑：3 步 API 流程（token → bootstrap 区域 → playback VPN 检测）
+  - 重写 SlingTV 检测逻辑：使用 geo API（https://p-geo.movetv.com/geo）+ 3 字母国家代码转换
+  - 移除已下线服务：Clip TV, Optus Sports, DMM TV（合并到 DMM）
+  - 更新平台注册表：新增 8 个平台条目 + 10 个别名，移除 3 个平台条目
+
 ### 2026-07-19
 - **probe CLI 子命令化重构（feature/noise-http-transport 分支）**：
   - 新形式 `dping-cli probe <类型> <目标> [选项]`（如 `probe ping www.sina.com.cn --ping-mode os --count 1`），8 个强类型子命令（ping/tcping/httping/httpcheck/dns/mtr/sslinfo/httpload），`--help` 只显示该类型相关参数。

@@ -4,6 +4,69 @@
 
 ---
 
+## 2026-07-20
+
+### feat: 更新 unlock 功能，同步上游 MediaUnlockTest v1.9.7
+
+**变更原因**：上游 MediaUnlockTest 项目从 v1.9.2 更新到 v1.9.7，新增多个 AI 平台和全球平台，改进区域检测逻辑，移除部分已下线服务。
+
+**变更内容**：
+
+1. **新增 7 个 AI 平台检测**：
+   - Poe (Quora) — https://poe.com，检测是否被封锁（403 = Blocked）
+   - Mistral AI — https://chat.mistral.ai，检测可访问性
+   - Grok (x.AI) — https://grok.com/rest/app-chat/get-server-features，检测可用性端点 + WAF 封锁
+   - Coze (ByteDance) — https://www.coze.com，检测可访问性
+   - DeepSeek — https://chat.deepseek.com，检测 CN IP 直连
+   - Kimi (Moonshot AI) — https://kimi.moonshot.cn，检测可访问性
+   - Dola AI — https://dola-ai.com，检测可访问性
+
+2. **新增全球平台检测**：
+   - X (formerly Twitter) — https://api.x.com/2/guest/activate，通过 API 端点检测 + region 提取
+
+3. **更新现有平台**：
+   - Perplexity — 增强 WAF 封锁检测（403 → Banned），新增 451 状态码处理
+   - Max (formerly HBO Max) — 重写为 3 步 API 流程：token 获取 → bootstrap 区域检测 → playback VPN 检测
+   - SlingTV — 从简单 HTTP 检查改为 geo API 检测（https://p-geo.movetv.com/geo），新增 3 字母国家代码转换
+
+4. **移除已下线服务**：
+   - Clip TV — 从上游 lists.go 中移除
+   - Optus Sports — 从上游 lists.go 中移除
+   - DMM TV — 合并到 DMM（publicOnly: true）
+
+5. **平台注册表更新**（unlock_platforms.rs）：
+   - 新增 8 个平台条目：Poe, Mistral, Grok, Coze, DeepSeek, Kimi, Dola, X
+   - 新增 10 个别名：OpenAI Perplexity, x.AI Grok, ByteDance Coze, Quora Poe, Mistral AI, Moonshot Kimi, Dola AI, DeepSeek AI, Twitter
+   - 移除 3 个平台条目：Clip TV, DMM TV, Optus Sports
+
+**上游变更摘要**（vendor/MediaUnlockTest 2d5e910..2ddb3e5）：
+- 30 个提交，2995 行插入，279 行删除
+- 新增文件：Grok.go, Kimi.go, Perplexity.go, Poe.go, Mistral.go, X.go, Coze.go, DeepSeek.go, Dola.go
+- 重要重构：Max.go（3 步 API 流程），SlingTV.go（geo API），WFJP.go 等清理
+
+### fix: 修复 AI 平台区域码提取，对齐上游 MediaUnlockTest
+
+**变更原因**：6 个 AI 平台（DeepSeek、Kimi、Grok、Coze、Poe、Mistral）的区域码（region）字段返回空字符串，未对齐上游 Go 实现的区域检测逻辑。
+
+**变更内容**：
+
+1. **新增 helper 函数**（`helpers.rs`）：
+   - `extract_meta_content(body, name)` — 从 HTML `<meta name="..." content="...">` 提取值
+   - `extract_json_string(body, key)` — 从简单 JSON `"key":"value"` 提取值
+
+2. **修复 6 个 AI 平台区域码**：
+   - **DeepSeek**：可用性检查 URL 从 `ai.deepseek.com/api/models` 修正为 `chat.deepseek.com`；区域从 `116.205.40.114/sign_in` + Host 头提取 `<meta name="region">`
+   - **Kimi**：新增 POST `kimi.com/apiv2/.../ListGoods`，提取 `"useRegion":"REGION_XXX"`
+   - **Grok**：改为 Cloudflare trace `grok.com/cdn-cgi/trace`，CN/RU/IR/KP/CU/SY → No
+   - **Coze**：改为 API `coze.com/api/developer/get_login_info`，提取 `CountryCode` + `IsForbiddenRegion`
+   - **Poe**：改为 Cloudflare trace `poe.com/cdn-cgi/trace`，白名单匹配 → Ok
+   - **Mistral**：改为 Cloudflare trace `chat.mistral.ai/cdn-cgi/trace`，RU/BY/KP/IR/SY/CU/CN/TM → No
+
+3. **文档更新**：
+   - `docs/unlock-check-platforms.md` 顶部新增上游版本追踪表（版本 v1.9.7, commit 2ddb3e5, 同步日期 2026-07-20）
+
+---
+
 ## 2026-07-19（4）
 
 ### cleanup: 删除失效的 `--noise-port` 参数及无用 header

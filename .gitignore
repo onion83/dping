@@ -29,3 +29,6 @@
 /apitest/test-report.md
 
 /vendor
+#示例，配置文件
+/examples
+.gitmodules

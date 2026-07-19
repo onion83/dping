@@ -28,6 +28,24 @@ pub fn extract_cf_loc(body: &str) -> Option<String> {
     Some(rest[..end].trim().to_string())
 }
 
+/// Extract a meta tag content value: `<meta name="region" content="XX">` -> "XX"
+pub fn extract_meta_content(body: &str, name: &str) -> Option<String> {
+    let marker = format!(r#"<meta name="{}" content=""#, name);
+    let start = body.find(&marker)? + marker.len();
+    let rest = &body[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// Extract a JSON string value by key: `"key":"value"` -> value
+pub fn extract_json_string(body: &str, key: &str) -> Option<String> {
+    let marker = format!(r#""{}":""#, key);
+    let start = body.find(&marker)? + marker.len();
+    let rest = &body[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
 /// Convert ISO 3166-1 alpha-3 country code to alpha-2.
 /// Returns empty string if not found.
 pub fn three_to_two_code(alpha3: &str) -> &str {
