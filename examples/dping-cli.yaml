@@ -1,22 +1,24 @@
 dping-cli:
   .endpoint: &endpoint
     endpoint:
-    - "192.0.2.1|home,wz,cmc,ipv4,ipv6|Site-A"
-    - "192.0.2.2|home,wz,ctc,ipv4,ipv6|Site-B"
-    - "192.0.2.3|home,wz,cuc,ipv4,ipv6|Site-C"
-    - "server1.example.com|family,wz,cmc,ipv4,ipv6|Site-D"
-    #- "192.0.2.7|office,sz,ctc,ipv4|Office-1"
-    #- "192.0.2.8|office,sz,ctc,ipv4|Office-2"
-    - "203.0.113.1|idc,th,free,ctc,ipv4|IDC-TH-1"
-    - "203.0.113.2|idc,th,free,ctc,ipv4|IDC-TH-2"
-    #- "server5.example.com|idc,sg,ctc,ipv4,ipv6|IDC-SG-5"
-    - "server2.example.com|idc,sg,ctc,free,ipv4,ipv6|IDC-SG-6"
-    - "server3.example.com|idc,jp,ctc,free,ipv4,ipv6|IDC-JP-3"
-    - "server4.example.com|idc,gz,ctc,ipv4,ipv6|IDC-GZ"
+    - "192.168.11.41|home,wz,cmc,ipv4,ipv6|梧州-移动"
+    - "192.168.11.42|home,wz,ctc,ipv4,ipv6|梧州-电信"
+    - "192.168.11.43|home,wz,cuc,ipv4,ipv6|梧州-联通"
+    - "v6.cmc.family.ning.zone|family,wz,cmc,ipv4,ipv6|梧州-移动 2"
+    #- "192.168.66.203|office,sz,ctc,ipv4|深圳-电信 1"
+    #- "192.168.66.205|office,sz,ctc,ipv4|深圳-电信 2"
+    - "192.168.66.201|office,sz,ctc,ipv4|深圳-电信 1"
+    - "192.168.66.202|office,sz,ctc,ipv4|深圳-电信 2"
+    - "122.8.150.177|idc,th,free,ctc,ipv4|泰国-华为云 1"
+    - "159.138.238.20|idc,th,free,ctc,ipv4|泰国-华为云 2"
+    #- "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
+    - "sg6.ning.zone|idc,sg,ctc,free,ipv4,ipv6|新加坡6-bytevirt"
+    - "jp3.ning.zone|idc,jp,ctc,free,ipv4,ipv6|日本3-bytevirt"
+    - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
 
   .encrypt: &encrypt
     encrypt:
-      key: your-secret-key-here
+      key: dping-secret-key-2026
       require-enc: follow
   #拨测
   probe:
@@ -77,7 +79,7 @@ dping-cli:
   # 端到端测试
   speedtest:
     endpoint:
-    - "192.0.2.1:6667"
+    - "192.168.11.41:6667"
     mode: tcp
     # Direction: dl (download), ul (upload), both (dl then ul), pair (ul+dl simultaneous)
     bidir: both
@@ -107,7 +109,7 @@ dping-cli:
       #encrypt: *encrypt
       #endpoint:
       #- "127.0.0.1"
-      #- "server2.example.com"
+      #- "sg6.ning.zone"
       # Endpoint selector: random (default) or order
       selector: random
       # Filter endpoints by tags (AND logic)
@@ -118,8 +120,8 @@ dping-cli:
       #dst-path: /tmp
     put:
       <<: *endpoint
-      #- server3.example.com
-      #- server2.example.com
+      #- jp3.ning.zone
+      #- sg6.ning.zone
       #selector: random
       tags: [ home ]
       sequence: parallel # 多目标并行上传 parallel,order
