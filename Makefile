@@ -20,9 +20,9 @@ LINKER_WIN64 = x86_64-w64-mingw32-gcc
 LINKER_LINUX_AMD64 = x86_64-linux-musl-gcc
 LINKER_LINUX_ARM64 = aarch64-linux-musl-gcc
 
-# Ansible 部署配置
-ANSIBLE_INVENTORY = /Users/onion/ansible/vps.ini
-ANSIBLE_PLAYBOOK = /Users/onion/ansible/dist-dping.yaml
+# Ansible 部署配置 (可通过环境变量覆盖)
+ANSIBLE_INVENTORY ?= $(HOME)/ansible/vps.ini
+ANSIBLE_PLAYBOOK ?= $(HOME)/ansible/dist-dping.yaml
 
 # 颜色定义
 BLUE = \033[1;34m

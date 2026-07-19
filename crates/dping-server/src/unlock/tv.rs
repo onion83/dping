@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 
 /// Sling TV (US) — check accessibility
 pub async fn check_sling_tv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
@@ -8,7 +8,12 @@ pub async fn check_sling_tv(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     if resp.status().is_success() {
         Ok(item("Sling TV", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Sling TV", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Sling TV",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -18,7 +23,12 @@ pub async fn check_fubo_tv(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("Fubo TV", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Fubo TV", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Fubo TV",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -28,7 +38,12 @@ pub async fn check_philo(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
     if resp.status().is_success() {
         Ok(item("Philo", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Philo", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Philo",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -38,7 +53,12 @@ pub async fn check_directv_stream(client: &reqwest::Client) -> anyhow::Result<Un
     if resp.status().is_success() {
         Ok(item("DirecTV Stream", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("DirecTV Stream", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "DirecTV Stream",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -48,6 +68,11 @@ pub async fn check_youtube_tv(client: &reqwest::Client) -> anyhow::Result<Unlock
     if resp.status().is_success() {
         Ok(item("YouTube TV", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("YouTube TV", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "YouTube TV",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }

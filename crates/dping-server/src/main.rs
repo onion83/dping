@@ -1,17 +1,19 @@
 mod noise_listener;
 mod probes;
 mod remote;
+mod security;
 mod shell;
 mod speedtest;
 mod unlock;
 
+use crate::noise_listener::ConnInfo;
 use axum::{
     body::{Body, Bytes},
+    extract::Request,
     extract::{ConnectInfo, DefaultBodyLimit, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{IntoResponse, Json, Response},
     middleware::{self, Next},
-    extract::Request,
+    response::{IntoResponse, Json, Response},
     routing::{get, post, put},
     Router,
 };
@@ -22,7 +24,6 @@ use dping::{
     noise,
     proto::{ApiData, ApiResponse, ClientInfo, ServerInfo},
 };
-use crate::noise_listener::ConnInfo;
 use probes::{execute_probe, ProbeParams};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -31,7 +32,11 @@ use tokio::net::TcpListener;
 
 /// dping-server - Distributed Network Probing Server
 #[derive(Parser, Debug)]
-#[command(name = "dping-server", version, about = "Distributed network probing server")]
+#[command(
+    name = "dping-server",
+    version,
+    about = "Distributed network probing server"
+)]
 struct Cli {
     #[arg(short = 'c', long = "config")]
     config: Option<String>,
@@ -81,7 +86,9 @@ async fn main() -> anyhow::Result<()> {
 
     // Config file priority: CLI -c > env DPING_SERVER_CONF > defaults
     let config_path = cli.config.clone().or_else(|| {
-        std::env::var("DPING_SERVER_CONF").ok().filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
+        std::env::var("DPING_SERVER_CONF")
+            .ok()
+            .filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
     });
     if let Some(path) = &config_path {
         tracing::info!("Loading config from: {}", path);
@@ -97,13 +104,16 @@ async fn main() -> anyhow::Result<()> {
                 Ok(dping::config::Config::Server { server }) => {
                     tracing::debug!("Parsed config as dping-server wrapper");
                     *server
-                },
+                }
                 Ok(_) => {
                     eprintln!("Warning: config file is not a server config, using defaults");
                     ServerConfig::default()
                 }
                 Err(e) => {
-                    tracing::debug!("Config enum parse failed: {}, trying direct ServerConfig", e);
+                    tracing::debug!(
+                        "Config enum parse failed: {}, trying direct ServerConfig",
+                        e
+                    );
                     // Try direct ServerConfig parsing
                     serde_yaml::from_str::<ServerConfig>(&content)?
                 }
@@ -131,8 +141,10 @@ async fn main() -> anyhow::Result<()> {
     // even a prefix reduces the brute-force search space and ends up persisted
     // in log files.
     if config.probe_server.encrypt.key.is_some() {
-        tracing::info!("Encryption configured: Noise transport tunnel, require_enc={:?}",
-            config.probe_server.encrypt.require_enc);
+        tracing::info!(
+            "Encryption configured: Noise transport tunnel, require_enc={:?}",
+            config.probe_server.encrypt.require_enc
+        );
     } else {
         tracing::info!("Encryption not configured (no key set)");
     }
@@ -142,7 +154,7 @@ async fn main() -> anyhow::Result<()> {
     // Refuse to expose them unauthenticated on a non-loopback address when no
     // encryption key is configured — that would be an open RCE/file-access
     // service for anyone who can reach the port.
-    enforce_dangerous_feature_gate(&mut config);
+    security::enforce_dangerous_feature_gate(&mut config);
 
     // Detect server network info
     let hostname = hostname::get()
@@ -183,8 +195,8 @@ async fn main() -> anyhow::Result<()> {
             put(remote::handle_remote_put).route_layer(DefaultBodyLimit::disable()),
         )
         .fallback(|| async {
-            // Reject any unregistered path to avoid info leakage
-            (StatusCode::FORBIDDEN, "403 Forbidden")
+            // Return 404 (not 403) to avoid revealing which paths exist
+            (StatusCode::NOT_FOUND, "404 Not Found")
         })
         .with_state(app_state)
         // A single app serves both plaintext and tunneled connections. The
@@ -208,7 +220,10 @@ async fn main() -> anyhow::Result<()> {
             if is_ipv6_supported() {
                 addrs.push(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], *port)));
             } else {
-                tracing::warn!("IPv6 not available, falling back to IPv4-only for port {}", port);
+                tracing::warn!(
+                    "IPv6 not available, falling back to IPv4-only for port {}",
+                    port
+                );
                 addrs.push(SocketAddr::from(([0, 0, 0, 0], *port)));
             }
         }
@@ -217,7 +232,8 @@ async fn main() -> anyhow::Result<()> {
         // Bind to specified IPs
         let mut addrs = Vec::new();
         for ip_str in &config.network.bind_ip {
-            let ip: std::net::IpAddr = ip_str.parse()
+            let ip: std::net::IpAddr = ip_str
+                .parse()
                 .map_err(|e| anyhow::anyhow!("Invalid bind IP '{}': {}", ip_str, e))?;
             for port in &ports {
                 addrs.push(SocketAddr::new(ip, *port));
@@ -229,7 +245,12 @@ async fn main() -> anyhow::Result<()> {
     // Noise tunnel PSK (if configured). The tunnel shares the API port and is
     // auto-detected per connection (see UnifiedListener), so no separate port
     // is required.
-    let noise_psk = config.probe_server.encrypt.key.as_ref().map(|k| noise::derive_psk(k));
+    let noise_psk = config
+        .probe_server
+        .encrypt
+        .key
+        .as_ref()
+        .map(|k| noise::derive_psk(k));
     if !config.network.noise_port.is_empty() {
         tracing::warn!(
             "network.noise-port is deprecated; the Noise tunnel now shares network.port (auto-detected per connection)"
@@ -256,8 +277,15 @@ async fn main() -> anyhow::Result<()> {
             // make-service injects `ConnInfo` (tunnel flag) per connection so the
             // `inject_noise_tunnel` middleware can tag tunneled requests.
             let unified = noise_listener::UnifiedListener::new(listener, noise_psk);
-            tracing::info!("Probe server listening on {} (plaintext + Noise tunnel auto-detect)", bind_addr);
-            axum::serve(unified, app.into_make_service_with_connect_info::<ConnInfo>()).await?;
+            tracing::info!(
+                "Probe server listening on {} (plaintext + Noise tunnel auto-detect)",
+                bind_addr
+            );
+            axum::serve(
+                unified,
+                app.into_make_service_with_connect_info::<ConnInfo>(),
+            )
+            .await?;
             Ok::<_, anyhow::Error>(())
         });
         handles.push(handle);
@@ -287,7 +315,9 @@ async fn main() -> anyhow::Result<()> {
 
     let speedtest_bind_ips = config.network.bind_ip.clone();
     tokio::spawn(async move {
-        if let Err(e) = speedtest::start_speedtest_servers(speedtest_config, speedtest_bind_ips).await {
+        if let Err(e) =
+            speedtest::start_speedtest_servers(speedtest_config, speedtest_bind_ips).await
+        {
             tracing::error!("Speedtest server error: {}", e);
         }
     });
@@ -300,7 +330,10 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("iperf3 server is enabled but no ports configured");
     } else {
         if speedtest::iperf3_server::is_iperf3_supported() {
-            tracing::info!("iperf3 server configured on ports: {:?}", iperf3_config.port);
+            tracing::info!(
+                "iperf3 server configured on ports: {:?}",
+                iperf3_config.port
+            );
         } else {
             tracing::warn!("iperf3 server configured but not supported on this platform");
         }
@@ -319,8 +352,8 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
-        let mut sigterm = signal(SignalKind::terminate())
-            .expect("Failed to register SIGTERM handler");
+        let mut sigterm =
+            signal(SignalKind::terminate()).expect("Failed to register SIGTERM handler");
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {
                 tracing::info!("Received SIGINT (Ctrl+C), shutting down...");
@@ -354,24 +387,35 @@ async fn handle_probe(
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::SERVER,
-        format!("dping-server/{}", state.config.version).parse().unwrap(),
+        format!("dping-server/{}", state.config.version)
+            .parse()
+            .unwrap(),
     );
-    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response)).into_response()
+    (
+        StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
+        resp_headers,
+        Json(response),
+    )
+        .into_response()
 }
 
-/// Shared implementation for POST handlers.
-///
-/// The request body is always plaintext JSON: confidentiality is provided by
-/// the Noise *transport tunnel* (the legacy `X-Enc` application-layer
-/// encryption has been removed). All three endpoints (probe/unlock/shell)
-/// funnel through this single helper; only `build_response` differs.
+// Shared implementation for POST handlers.
+//
+// The request body is always plaintext JSON: confidentiality is provided by
+// the Noise *transport tunnel* (the legacy `X-Enc` application-layer
+// encryption has been removed). All three endpoints (probe/unlock/shell)
+// funnel through this single helper; only `build_response` differs.
 
 /// Build a JSON error response as `(StatusCode, HeaderMap, Body)`.
 fn json_err(status: u16, msg: &str) -> (StatusCode, HeaderMap, Body) {
     let json = serde_json::json!({"status": status, "message": msg});
     let mut h = HeaderMap::new();
     h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-    (StatusCode::from_u16(status).unwrap(), h, Body::from(json.to_string().into_bytes()))
+    (
+        StatusCode::from_u16(status).unwrap(),
+        h,
+        Body::from(json.to_string().into_bytes()),
+    )
 }
 
 /// Shared `require-enc` policy check, used by every handler so all code paths
@@ -400,8 +444,11 @@ fn enforce_encryption(state: &AppState, headers: &HeaderMap) -> Option<Response>
         .get("x-noise-tunnel")
         .map(|v| v.to_str().unwrap_or("") == "1")
         .unwrap_or(false);
-    enc_policy_violation(&state.config.probe_server.encrypt.require_enc, transport_enc)
-        .map(|(s, m)| json_err(s, m).into_response())
+    enc_policy_violation(
+        &state.config.probe_server.encrypt.require_enc,
+        transport_enc,
+    )
+    .map(|(s, m)| json_err(s, m).into_response())
 }
 
 /// axum middleware applied to the single unified listener: tag every request
@@ -452,17 +499,19 @@ where
         .unwrap_or(false);
 
     // Validate encryption mode
-    if let Some((s, m)) =
-        enc_policy_violation(&state.config.probe_server.encrypt.require_enc, transport_enc)
-    {
+    if let Some((s, m)) = enc_policy_violation(
+        &state.config.probe_server.encrypt.require_enc,
+        transport_enc,
+    ) {
         return json_err(s, m);
     }
 
-    let params: HashMap<String, String> = match serde_json::from_slice::<HashMap<String, String>>(&body) {
-        Ok(p) => p,
-        Err(e) => return json_err(400, &format!("Invalid JSON: {}", e)),
-    };
-    let response = build_response(&*state, &headers, &params).await;
+    let params: HashMap<String, String> =
+        match serde_json::from_slice::<HashMap<String, String>>(&body) {
+            Ok(p) => p,
+            Err(e) => return json_err(400, &format!("Invalid JSON: {}", e)),
+        };
+    let response = build_response(state.as_ref(), &headers, &params).await;
     build_json_response(&state, response)
 }
 
@@ -471,7 +520,9 @@ fn build_json_response(state: &AppState, response: ApiResponse) -> (StatusCode, 
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::SERVER,
-        format!("dping-server/{}", state.config.version).parse().unwrap(),
+        format!("dping-server/{}", state.config.version)
+            .parse()
+            .unwrap(),
     );
     let response_json = serde_json::to_string(&response).unwrap_or_else(|_| {
         r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
@@ -495,7 +546,8 @@ async fn handle_probe_encrypted(
             let probe_params = build_probe_params(p);
             build_probe_response(s, h, p, probe_params).await
         })
-    }).await
+    })
+    .await
 }
 
 /// Handle GET requests to /unlock
@@ -512,9 +564,16 @@ async fn handle_unlock(
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::SERVER,
-        format!("dping-server/{}", state.config.version).parse().unwrap(),
+        format!("dping-server/{}", state.config.version)
+            .parse()
+            .unwrap(),
     );
-    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response)).into_response()
+    (
+        StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
+        resp_headers,
+        Json(response),
+    )
+        .into_response()
 }
 
 /// Handle encrypted POST requests to /unlock
@@ -525,7 +584,8 @@ async fn handle_unlock_encrypted(
 ) -> impl IntoResponse {
     handle_encrypted_post(state, headers, body, |s, h, p| {
         Box::pin(build_unlock_response(s, h, p))
-    }).await
+    })
+    .await
 }
 
 /// Build unlock response (shared by GET and POST handlers)
@@ -537,7 +597,8 @@ async fn build_unlock_response(
     use crate::unlock::UnlockChecker;
     use dping::proto::ProbeContent;
 
-    let client_request: String = params.iter()
+    let client_request: String = params
+        .iter()
         .map(|(k, v)| format!("{}={}", k, v))
         .collect::<Vec<_>>()
         .join("&");
@@ -550,8 +611,16 @@ async fn build_unlock_response(
 
     // Parse unlock parameters
     let platforms_param = params.get("platforms").cloned().unwrap_or_default();
-    let coroutine: u32 = params.get("coroutine").and_then(|c| c.parse().ok()).unwrap_or(10).clamp(1, 100);
-    let timeout: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(15).clamp(5, 300);
+    let coroutine: u32 = params
+        .get("coroutine")
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(10)
+        .clamp(1, 100);
+    let timeout: u64 = params
+        .get("timeout")
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(15)
+        .clamp(5, 300);
 
     // Parse platform list
     let platform_names: Vec<String> = if platforms_param.is_empty() {
@@ -564,7 +633,10 @@ async fn build_unlock_response(
             dping::resolve_unlock_platforms_compat(cfg_platforms, cfg_groups)
         }
     } else {
-        platforms_param.split(',').map(|s| s.trim().to_string()).collect()
+        platforms_param
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .collect()
     };
 
     // Create unlock config
@@ -579,19 +651,15 @@ async fn build_unlock_response(
 
     // Execute unlock check
     let (status, message, content) = match UnlockChecker::new(&unlock_config) {
-        Ok(checker) => {
-            match checker.check_platforms(&platform_names).await {
-                Ok(unlock_content) => {
-                    (200u16, "ok".to_string(), Some(ProbeContent::Unlock(unlock_content)))
-                }
-                Err(e) => {
-                    (500u16, format!("Error: {}", e), None)
-                }
-            }
-        }
-        Err(e) => {
-            (500u16, format!("Error: {}", e), None)
-        }
+        Ok(checker) => match checker.check_platforms(&platform_names).await {
+            Ok(unlock_content) => (
+                200u16,
+                "ok".to_string(),
+                Some(ProbeContent::Unlock(unlock_content)),
+            ),
+            Err(e) => (500u16, format!("Error: {}", e), None),
+        },
+        Err(e) => (500u16, format!("Error: {}", e), None),
     };
 
     ApiResponse {
@@ -620,25 +688,67 @@ async fn build_unlock_response(
 fn build_probe_params(params: &HashMap<String, String>) -> ProbeParams {
     use dping::params::*;
 
-    let probe_type = clamp_enum(params.get("type").map(|s| s.as_str()), PROBE_TYPES, "ping").to_string();
+    let probe_type =
+        clamp_enum(params.get("type").map(|s| s.as_str()), PROBE_TYPES, "ping").to_string();
     let target_raw = params.get("target").cloned().unwrap_or_default();
-    let port_param: u16 = params.get("port").and_then(|p| p.parse().ok()).unwrap_or(80).clamp(1, 65535);
-    let count: u32 = params.get("count").and_then(|c| c.parse().ok()).unwrap_or(10).clamp(1, 1000);
-    let interval_ms: u64 = params.get("interval").and_then(|i| i.parse().ok()).unwrap_or(500).clamp(10, 60000);
-    let timeout_ms: u64 = params.get("timeout").and_then(|t| t.parse().ok()).unwrap_or(1000).clamp(100, 300000);
+    let port_param: u16 = params
+        .get("port")
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(80)
+        .clamp(1, 65535);
+    let count: u32 = params
+        .get("count")
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(10)
+        .clamp(1, 1000);
+    let interval_ms: u64 = params
+        .get("interval")
+        .and_then(|i| i.parse().ok())
+        .unwrap_or(500)
+        .clamp(10, 60000);
+    let timeout_ms: u64 = params
+        .get("timeout")
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(1000)
+        .clamp(100, 300000);
     let inet = parse_inet(params.get("inet").map(|s| s.as_str()));
-    let tcping_mode = clamp_enum(params.get("tcping_mode").map(|s| s.as_str()), TCPING_MODES, "full").to_string();
-    let localdns = params.get("localdns").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let tcping_mode = clamp_enum(
+        params.get("tcping_mode").map(|s| s.as_str()),
+        TCPING_MODES,
+        "full",
+    )
+    .to_string();
+    let localdns = params
+        .get("localdns")
+        .map(|v| v == "yes" || v == "1")
+        .unwrap_or(false);
     let http_method = parse_method(params.get("method").map(|s| s.as_str()));
     let http_domain = params.get("http_domain").cloned();
     let http_path_param = parse_path(params.get("path").map(|s| s.as_str()));
     let ua = clamp_enum(params.get("ua").map(|s| s.as_str()), UA_PRESETS, "chrome").to_string();
-    let ssl_param = params.get("ssl").map(|v| v == "yes" || v == "1").unwrap_or(false);
+    let ssl_param = params
+        .get("ssl")
+        .map(|v| v == "yes" || v == "1")
+        .unwrap_or(false);
     let qtype = clamp_enum(params.get("qtype").map(|s| s.as_str()), DNS_QTYPES, "A").to_string();
     let dns = parse_dns(params.get("dns").map(|s| s.as_str()));
-    let ping_mode = clamp_enum(params.get("ping_mode").map(|s| s.as_str()), PING_MODES, "native").to_string();
-    let load_type = clamp_enum(params.get("load_type").map(|s| s.as_str()), LOAD_TYPES, "download").to_string();
-    let coroutine: u32 = params.get("coroutine").and_then(|c| c.parse().ok()).unwrap_or(5).clamp(1, 100);
+    let ping_mode = clamp_enum(
+        params.get("ping_mode").map(|s| s.as_str()),
+        PING_MODES,
+        "native",
+    )
+    .to_string();
+    let load_type = clamp_enum(
+        params.get("load_type").map(|s| s.as_str()),
+        LOAD_TYPES,
+        "download",
+    )
+    .to_string();
+    let coroutine: u32 = params
+        .get("coroutine")
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(5)
+        .clamp(1, 100);
 
     let parsed = dping::parse_target(&target_raw, &http_path_param);
     let target = parsed.host.clone();
@@ -651,9 +761,26 @@ fn build_probe_params(params: &HashMap<String, String>) -> ProbeParams {
     };
 
     ProbeParams {
-        probe_type, target, target_raw, port, count, interval_ms, timeout_ms,
-        inet, tcping_mode, localdns, http_method, http_domain, http_path,
-        ua, ssl, qtype, dns, ping_mode, load_type, coroutine,
+        probe_type,
+        target,
+        target_raw,
+        port,
+        count,
+        interval_ms,
+        timeout_ms,
+        inet,
+        tcping_mode,
+        localdns,
+        http_method,
+        http_domain,
+        http_path,
+        ua,
+        ssl,
+        qtype,
+        dns,
+        ping_mode,
+        load_type,
+        coroutine,
     }
 }
 
@@ -666,7 +793,8 @@ async fn build_probe_response(
 ) -> ApiResponse {
     let probe_type = probe_params.probe_type.clone();
 
-    let client_request: String = params.iter()
+    let client_request: String = params
+        .iter()
         .map(|(k, v)| format!("{}={}", k, v))
         .collect::<Vec<_>>()
         .join("&");
@@ -679,7 +807,11 @@ async fn build_probe_response(
 
     let (status, message, probe_result) = match execute_probe(&probe_params).await {
         Ok(result) => (200u16, "ok".to_string(), result),
-        Err(e) => (500u16, format!("Error: {}", e), probes::empty_error_result()),
+        Err(e) => (
+            500u16,
+            format!("Error: {}", e),
+            probes::empty_error_result(),
+        ),
     };
 
     ApiResponse {
@@ -718,9 +850,16 @@ async fn handle_shell(
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::SERVER,
-        format!("dping-server/{}", state.config.version).parse().unwrap(),
+        format!("dping-server/{}", state.config.version)
+            .parse()
+            .unwrap(),
     );
-    (StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK), resp_headers, Json(response)).into_response()
+    (
+        StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
+        resp_headers,
+        Json(response),
+    )
+        .into_response()
 }
 
 /// Handle encrypted POST requests to /shell
@@ -731,7 +870,8 @@ async fn handle_shell_encrypted(
 ) -> impl IntoResponse {
     handle_encrypted_post(state, headers, body, |s, h, p| {
         Box::pin(build_shell_response(s, h, p))
-    }).await
+    })
+    .await
 }
 
 /// Build shell response (shared by GET and POST handlers)
@@ -742,7 +882,8 @@ async fn build_shell_response(
 ) -> ApiResponse {
     use dping::proto::ProbeContent;
 
-    let client_request: String = params.iter()
+    let client_request: String = params
+        .iter()
         .map(|(k, v)| format!("{}={}", k, v))
         .collect::<Vec<_>>()
         .join("&");
@@ -803,13 +944,17 @@ async fn build_shell_response(
     }
 
     // Execute command via ShellManager (with process group isolation & timeout)
-    let (status, message, content) = match state.shell_manager.execute_command(&state.config.shell, &command, &state.server_info.hostname).await {
-        Ok(shell_content) => {
-            (200u16, "ok".to_string(), Some(ProbeContent::Shell(shell_content)))
-        }
-        Err(e) => {
-            (500u16, format!("Error: {}", e), None)
-        }
+    let (status, message, content) = match state
+        .shell_manager
+        .execute_command(&state.config.shell, &command, &state.server_info.hostname)
+        .await
+    {
+        Ok(shell_content) => (
+            200u16,
+            "ok".to_string(),
+            Some(ProbeContent::Shell(shell_content)),
+        ),
+        Err(e) => (500u16, format!("Error: {}", e), None),
     };
 
     ApiResponse {
@@ -840,40 +985,6 @@ async fn handle_health(State(state): State<Arc<AppState>>) -> impl IntoResponse 
         "server": state.server_info.hostname,
         "version": state.config.version,
     }))
-}
-
-/// Disable the shell/remote endpoints when they would be exposed without any
-/// authentication: they permit arbitrary command execution and arbitrary file
-/// read/write, so serving them on a non-loopback address with no encryption
-/// key configured is an open door. Loopback-only deployments are exempt (the
-/// threat model there is local-only).
-fn enforce_dangerous_feature_gate(config: &mut ServerConfig) {
-    if config.probe_server.encrypt.key.is_some() {
-        return;
-    }
-    let loopback_only = !config.network.bind_ip.is_empty()
-        && config
-            .network
-            .bind_ip
-            .iter()
-            .all(|ip| matches!(ip.trim(), "127.0.0.1" | "::1" | "localhost"));
-    if loopback_only {
-        return;
-    }
-    if config.shell.enable {
-        config.shell.enable = false;
-        tracing::error!(
-            "shell.enable force-DISABLED for safety: no encrypt.key configured and not bound to loopback only. \
-             Set probe-server.encrypt.key (or bind to 127.0.0.1) to enable remote command execution."
-        );
-    }
-    if config.remote.enable {
-        config.remote.enable = false;
-        tracing::error!(
-            "remote.enable force-DISABLED for safety: no encrypt.key configured and not bound to loopback only. \
-             Set probe-server.encrypt.key (or bind to 127.0.0.1) to enable remote file transfer."
-        );
-    }
 }
 
 /// Create a non-blocking tokio [`TcpListener`] bound to `bind_addr`.
@@ -908,7 +1019,9 @@ fn check_raw_socket_capability() {
     if !has_cap {
         // Yellow ANSI escape: \x1b[33m ... \x1b[0m
         eprintln!("\x1b[33mWARNING: Not running as root (uid=0). Native ICMP ping and mtr probe may not work.\x1b[0m");
-        eprintln!("\x1b[33m  Tip: Run with sudo or use ping_mode=os for system ping command.\x1b[0m");
+        eprintln!(
+            "\x1b[33m  Tip: Run with sudo or use ping_mode=os for system ping command.\x1b[0m"
+        );
     }
 }
 
@@ -931,10 +1044,7 @@ async fn detect_network_info() -> (String, String, String, String) {
     let lan_v6 = get_local_ip_v6().unwrap_or_default();
 
     // Try to detect WAN IP via external service
-    let (wan_v4, wan_v6) = tokio::join!(
-        detect_wan_ip_v4(),
-        detect_wan_ip_v6(),
-    );
+    let (wan_v4, wan_v6) = tokio::join!(detect_wan_ip_v4(), detect_wan_ip_v6(),);
 
     (lan_v4, lan_v6, wan_v4, wan_v6)
 }

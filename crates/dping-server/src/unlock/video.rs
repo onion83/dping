@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
+use super::helpers::{extract_quoted, item};
 use super::UnlockStatus;
-use super::helpers::{item, extract_quoted};
+use dping::proto::UnlockItem;
 
 /// Netflix — 3-step: check title availability + extract region from redirect URL
 pub async fn check_netflix(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
@@ -16,7 +16,12 @@ pub async fn check_netflix(client: &reqwest::Client) -> anyhow::Result<UnlockIte
 
     // Both 404 = Originals Only (restricted)
     if status1 == reqwest::StatusCode::NOT_FOUND && status2 == reqwest::StatusCode::NOT_FOUND {
-        return Ok(item("Netflix", UnlockStatus::Restricted, "", "Originals Only"));
+        return Ok(item(
+            "Netflix",
+            UnlockStatus::Restricted,
+            "",
+            "Originals Only",
+        ));
     }
 
     // Both 403 = Banned
@@ -34,7 +39,12 @@ pub async fn check_netflix(client: &reqwest::Client) -> anyhow::Result<UnlockIte
         // Handle "/-/tw-..." pattern
         let region = seg.split('-').next().unwrap_or("");
         if region.len() == 2 && region.chars().all(|c| c.is_ascii_alphabetic()) {
-            return Ok(item("Netflix", UnlockStatus::Ok, &region.to_lowercase(), ""));
+            return Ok(item(
+                "Netflix",
+                UnlockStatus::Ok,
+                &region.to_lowercase(),
+                "",
+            ));
         }
         if seg.len() == 2 && seg.chars().all(|c| c.is_ascii_alphabetic()) {
             return Ok(item("Netflix", UnlockStatus::Ok, &seg.to_lowercase(), ""));
@@ -55,11 +65,21 @@ pub async fn check_youtube(client: &reqwest::Client) -> anyhow::Result<UnlockIte
         return Ok(item("YouTube", UnlockStatus::No, "cn", ""));
     }
     if body.contains("Premium is not available in your country") {
-        return Ok(item("YouTube", UnlockStatus::No, "", "Premium not available"));
+        return Ok(item(
+            "YouTube",
+            UnlockStatus::No,
+            "",
+            "Premium not available",
+        ));
     }
 
     if let Some(region) = extract_quoted(&body, "\"countryCode\":\"") {
-        return Ok(item("YouTube", UnlockStatus::Ok, &region.to_lowercase(), ""));
+        return Ok(item(
+            "YouTube",
+            UnlockStatus::Ok,
+            &region.to_lowercase(),
+            "",
+        ));
     }
 
     // Fallback: page has purchase/manage buttons means premium is available
@@ -97,30 +117,50 @@ pub async fn check_disney_plus(client: &reqwest::Client) -> anyhow::Result<Unloc
     let device_body = r#"{"deviceFamily":"browser","applicationRuntime":"chrome","deviceProfile":"windows","attributes":{}}"#;
     let resp1 = client
         .post("https://disney.api.edge.bamgrid.com/devices")
-        .header("authorization", "Bearer ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84")
+        .header(
+            "authorization",
+            "Bearer ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84",
+        )
         .header("content-type", "application/json")
         .body(device_body)
-        .send().await?;
+        .send()
+        .await?;
 
     let body1 = resp1.text().await?;
     if body1.contains("403 ERROR") {
-        return Ok(item("Disney+", UnlockStatus::No, "", "Region not supported"));
+        return Ok(item(
+            "Disney+",
+            UnlockStatus::No,
+            "",
+            "Region not supported",
+        ));
     }
 
     // Extract assertion
     let assertion = match extract_quoted(&body1, "\"assertion\":\"") {
         Some(a) => a,
-        None => return Ok(item("Disney+", UnlockStatus::Failed, "", "Device registration failed")),
+        None => {
+            return Ok(item(
+                "Disney+",
+                UnlockStatus::Failed,
+                "",
+                "Device registration failed",
+            ))
+        }
     };
 
     // Step 2: Token exchange (note: Go uses auth key without "Bearer" prefix here)
     let token_body = format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&latitude=0&longitude=0&platform=browser&subject_token={}&subject_token_type=urn%3Abamtech%3Aparams%3Aoauth%3Atoken-type%3Adevice", assertion);
     let resp2 = client
         .post("https://disney.api.edge.bamgrid.com/token")
-        .header("authorization", "ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84")
+        .header(
+            "authorization",
+            "ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84",
+        )
         .header("content-type", "application/x-www-form-urlencoded")
         .body(token_body)
-        .send().await?;
+        .send()
+        .await?;
 
     let status2 = resp2.status();
     let body2 = resp2.text().await?;
@@ -136,8 +176,7 @@ pub async fn check_disney_plus(client: &reqwest::Client) -> anyhow::Result<Unloc
     }
 
     // Extract refresh_token from step 2 response
-    let refresh_token = extract_quoted(&body2, "\"refresh_token\":\"")
-        .unwrap_or_default();
+    let refresh_token = extract_quoted(&body2, "\"refresh_token\":\"").unwrap_or_default();
 
     // Step 4: GraphQL query using refresh_token from step 2
     let graphql_body = format!(
@@ -146,19 +185,33 @@ pub async fn check_disney_plus(client: &reqwest::Client) -> anyhow::Result<Unloc
     );
     let resp4 = client
         .post("https://disney.api.edge.bamgrid.com/graph/v1/device/graphql")
-        .header("authorization", "ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84")
+        .header(
+            "authorization",
+            "ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84",
+        )
         .header("content-type", "application/json")
         .body(graphql_body)
-        .send().await?;
+        .send()
+        .await?;
 
     let body4 = resp4.text().await?;
 
     if body4.contains("\"inSupportedLocation\":false") {
-        return Ok(item("Disney+", UnlockStatus::No, "", "Not supported location"));
+        return Ok(item(
+            "Disney+",
+            UnlockStatus::No,
+            "",
+            "Not supported location",
+        ));
     }
 
     if let Some(region) = extract_quoted(&body4, "\"countryCode\":\"") {
-        return Ok(item("Disney+", UnlockStatus::Ok, &region.to_lowercase(), ""));
+        return Ok(item(
+            "Disney+",
+            UnlockStatus::Ok,
+            &region.to_lowercase(),
+            "",
+        ));
     }
 
     Ok(item("Disney+", UnlockStatus::Unexpected, "", ""))
@@ -172,7 +225,8 @@ pub async fn check_prime_video(client: &reqwest::Client) -> anyhow::Result<Unloc
 
     // Handle 3xx redirects by following the Location header
     if status.is_redirection() {
-        let mut loc = resp.headers()
+        let mut loc = resp
+            .headers()
             .get("location")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
@@ -194,8 +248,7 @@ pub async fn check_prime_video(client: &reqwest::Client) -> anyhow::Result<Unloc
             let abs_pos = search_start + pos;
             let rest = &body[abs_pos..];
             // Find end of URL (quote, space, or >)
-            let end = rest.find(|c: char| c == '"' || c == '\'' || c == '>' || c == ' ')
-                .unwrap_or(rest.len());
+            let end = rest.find(['"', '\'', '>', ' ']).unwrap_or(rest.len());
             let url_str = &rest[..end];
             if url_str.contains("storefront") {
                 let store_url = url_str.replace("&amp;", "&");
@@ -210,12 +263,22 @@ pub async fn check_prime_video(client: &reqwest::Client) -> anyhow::Result<Unloc
 
     // WAF block or Captcha check
     if body.contains("api-services-support@amazon.com") {
-        return Ok(item("Amazon Prime Video", UnlockStatus::No, "", "WAF/Captcha"));
+        return Ok(item(
+            "Amazon Prime Video",
+            UnlockStatus::No,
+            "",
+            "WAF/Captcha",
+        ));
     }
 
     // Extract the region
     if let Some(territory) = extract_quoted(&body, "\"currentTerritory\":\"") {
-        return Ok(item("Amazon Prime Video", UnlockStatus::Ok, &territory.to_lowercase(), ""));
+        return Ok(item(
+            "Amazon Prime Video",
+            UnlockStatus::Ok,
+            &territory.to_lowercase(),
+            "",
+        ));
     }
 
     Ok(item("Amazon Prime Video", UnlockStatus::No, "", ""))
@@ -227,7 +290,8 @@ pub async fn check_hulu(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
         .post("https://auth.hulu.com/v4/web/password/authenticate")
         .header("content-type", "application/x-www-form-urlencoded")
         .body("user_email=test&password=test&scenario=web_password_login")
-        .send().await?;
+        .send()
+        .await?;
 
     let status = resp.status();
     if status == reqwest::StatusCode::NOT_ACCEPTABLE {
@@ -242,12 +306,18 @@ pub async fn check_hulu(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
         return Ok(item("Hulu", UnlockStatus::Ok, "us", ""));
     }
 
-    Ok(item("Hulu", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Hulu",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// HBO Go Asia — JSON API geog check
 pub async fn check_hbo_go_asia(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let url = "https://api2.hbogoasia.com/v1/geog?lang=undefined&version=0&bundleId=www.hbogoasia.com";
+    let url =
+        "https://api2.hbogoasia.com/v1/geog?lang=undefined&version=0&bundleId=www.hbogoasia.com";
     let resp = client.get(url).send().await?;
     let body = resp.text().await?;
 
@@ -256,7 +326,12 @@ pub async fn check_hbo_go_asia(client: &reqwest::Client) -> anyhow::Result<Unloc
         return Ok(item("HBO Max", UnlockStatus::No, "", "Not available"));
     }
     let country = extract_quoted(&body, "\"Country\":\"").unwrap_or_default();
-    Ok(item("HBO Max", UnlockStatus::Ok, &country.to_lowercase(), &territory))
+    Ok(item(
+        "HBO Max",
+        UnlockStatus::Ok,
+        &country.to_lowercase(),
+        &territory,
+    ))
 }
 
 /// Paramount+ — check HTTP status
@@ -268,7 +343,12 @@ pub async fn check_paramount_plus(client: &reqwest::Client) -> anyhow::Result<Un
     } else if status == reqwest::StatusCode::FORBIDDEN {
         Ok(item("Paramount+", UnlockStatus::Banned, "", ""))
     } else {
-        Ok(item("Paramount+", UnlockStatus::No, "", &format!("HTTP {}", status)))
+        Ok(item(
+            "Paramount+",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", status),
+        ))
     }
 }
 
@@ -278,7 +358,12 @@ pub async fn check_peacock(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("Peacock", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Peacock", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Peacock",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -301,7 +386,12 @@ pub async fn check_discovery_plus(client: &reqwest::Client) -> anyhow::Result<Un
     if resp.status().is_success() {
         Ok(item("Discovery+", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Discovery+", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Discovery+",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -312,7 +402,8 @@ pub async fn check_crunchyroll(client: &reqwest::Client) -> anyhow::Result<Unloc
         .header("Authorization", "Basic Y3Jfd2ViOg==")
         .header("content-type", "application/x-www-form-urlencoded")
         .body("grant_type=client_id")
-        .send().await?;
+        .send()
+        .await?;
 
     let body = resp.text().await?;
     if body.contains("\"country\":\"US\"") {
@@ -327,7 +418,12 @@ pub async fn check_funimation(client: &reqwest::Client) -> anyhow::Result<Unlock
     if resp.status().is_success() {
         Ok(item("Funimation", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Funimation", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Funimation",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -337,7 +433,12 @@ pub async fn check_dazn(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if resp.status().is_success() {
         Ok(item("Dazn", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Dazn", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Dazn",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -347,7 +448,12 @@ pub async fn check_tubi(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if resp.status().is_success() {
         Ok(item("Tubi", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Tubi", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Tubi",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -357,17 +463,30 @@ pub async fn check_pluto_tv(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     if resp.status().is_success() {
         Ok(item("Pluto TV", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Pluto TV", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Pluto TV",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
 /// Roku Channel — check accessibility
 pub async fn check_roku_channel(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://therokuchannel.roku.com/").send().await?;
+    let resp = client
+        .get("https://therokuchannel.roku.com/")
+        .send()
+        .await?;
     if resp.status().is_success() {
         Ok(item("Roku Channel", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Roku Channel", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Roku Channel",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -377,6 +496,11 @@ pub async fn check_plex(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if resp.status().is_success() {
         Ok(item("Plex", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Plex", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Plex",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }

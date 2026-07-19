@@ -88,7 +88,13 @@ fn seal(key: &[u8; 32], ad: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>> {
         .map_err(|e| anyhow::anyhow!("Noise cipher init failed: {}", e))?;
     let nonce = Nonce::from([0u8; 12]);
     cipher
-        .encrypt(&nonce, Payload { msg: plaintext, aad: ad })
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad: ad,
+            },
+        )
         .map_err(|e| anyhow::anyhow!("Noise seal failed: {}", e))
 }
 
@@ -99,7 +105,13 @@ fn open(key: &[u8; 32], ad: &[u8; 32], ciphertext: &[u8]) -> Result<Vec<u8>> {
         .map_err(|e| anyhow::anyhow!("Noise cipher init failed: {}", e))?;
     let nonce = Nonce::from([0u8; 12]);
     cipher
-        .decrypt(&nonce, Payload { msg: ciphertext, aad: ad })
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: ciphertext,
+                aad: ad,
+            },
+        )
         .map_err(|e| anyhow::anyhow!("Noise open failed (wrong key or tampered): {}", e))
 }
 
@@ -233,7 +245,13 @@ fn seal_chunk(key: &[u8; 32], index: u64, plaintext: &[u8]) -> Vec<u8> {
         .expect("Noise stream cipher init cannot fail with a 32-byte key");
     let nonce = chunk_nonce(index);
     cipher
-        .encrypt(&nonce, Payload { msg: plaintext, aad: b"" })
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad: b"",
+            },
+        )
         .expect("ChaChaPoly sealing of a chunk cannot fail with a valid key/nonce")
 }
 
@@ -243,7 +261,13 @@ fn open_chunk(key: &[u8; 32], index: u64, ciphertext: &[u8]) -> Result<Vec<u8>> 
         .map_err(|e| anyhow::anyhow!("Noise stream cipher init failed: {}", e))?;
     let nonce = chunk_nonce(index);
     cipher
-        .decrypt(&nonce, Payload { msg: ciphertext, aad: b"" })
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: ciphertext,
+                aad: b"",
+            },
+        )
         .map_err(|e| anyhow::anyhow!("chunk open failed: {}", e))
 }
 
@@ -300,7 +324,13 @@ impl NoiseInitiator {
         let ck = mix_key(&self.ck, shared.as_bytes());
         let (k1, k2) = split_keys(&ck);
         // Initiator transmits with k1, receives with k2.
-        Ok((payload, NoiseSession { send_key: k1, recv_key: k2 }))
+        Ok((
+            payload,
+            NoiseSession {
+                send_key: k1,
+                recv_key: k2,
+            },
+        ))
     }
 }
 
@@ -403,10 +433,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NoiseStream<S> {
     }
 
     /// Try to flush pending ciphertext to `inner`.
-    fn poll_flush_out(
-        &mut self,
-        cx: &mut Context<'_>,
-    ) -> Poll<std::io::Result<()>> {
+    fn poll_flush_out(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         while self.out_pos < self.out.len() {
             match Pin::new(&mut self.inner).poll_write(cx, &self.out[self.out_pos..]) {
                 Poll::Ready(Ok(0)) => {
@@ -573,10 +600,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for NoiseStream<S> {
         }
     }
 
-    fn poll_shutdown(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<std::io::Result<()>> {
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
         match this.poll_flush_out(cx) {
             Poll::Ready(Ok(())) => Pin::new(&mut this.inner).poll_shutdown(cx),
@@ -629,7 +653,10 @@ mod tests {
         let psk = derive_psk("k");
         let (m1, _) = begin_request(&psk, b"same").unwrap();
         let (m2, _) = begin_request(&psk, b"same").unwrap();
-        assert_ne!(m1, m2, "fresh ephemeral keys must produce different ciphertexts");
+        assert_ne!(
+            m1, m2,
+            "fresh ephemeral keys must produce different ciphertexts"
+        );
     }
 
     #[test]
@@ -669,7 +696,10 @@ mod tests {
             let mut buf = Vec::new();
             ns.read_to_end(&mut buf).await.unwrap();
             // The plaintext HTTP request must arrive intact inside the tunnel.
-            assert_eq!(buf, b"GET /probe?target=1.2.3.4 HTTP/1.1\r\nHost: x\r\n\r\n");
+            assert_eq!(
+                buf,
+                b"GET /probe?target=1.2.3.4 HTTP/1.1\r\nHost: x\r\n\r\n"
+            );
             ns.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")
                 .await
                 .unwrap();

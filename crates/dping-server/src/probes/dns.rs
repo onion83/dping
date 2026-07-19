@@ -1,12 +1,12 @@
 use super::{ProbeParams, ProbeResult};
 use dping::proto::{DnsContent, ProbeContent};
 use hickory_resolver::config::{NameServerConfig, ResolverConfig};
-use std::time::Duration;
-use tokio::time::timeout;
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::rdata::*;
 use hickory_resolver::proto::rr::{RData, RecordType};
 use hickory_resolver::TokioResolver;
+use std::time::Duration;
+use tokio::time::timeout;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let domain = &params.target;
@@ -23,9 +23,11 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
 
     let resolver: TokioResolver = if dns_server != "system" {
         // Explicit DNS server specified
-        let ip: std::net::IpAddr = dns_server.parse()
+        let ip: std::net::IpAddr = dns_server
+            .parse()
             .map_err(|e| anyhow::anyhow!("Invalid DNS server IP '{}': {}", dns_server, e))?;
-        let config = ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp_and_tcp(ip)]);
+        let config =
+            ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp_and_tcp(ip)]);
         TokioResolver::builder_with_config(config, TokioRuntimeProvider::default()).build()?
     } else {
         // Default: use system resolver
@@ -83,8 +85,8 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
             answer: answers.join("\n"),
         })),
         dns_server,
-        resolve_ip: String::new(),  // DNS probe doesn't have a single target IP
-        target_ip: domain.clone(),  // For DNS, target_ip is the domain name
+        resolve_ip: String::new(), // DNS probe doesn't have a single target IP
+        target_ip: domain.clone(), // For DNS, target_ip is the domain name
         ping_mode: None,
         tcping_mode: None,
     })
@@ -123,20 +125,11 @@ fn format_rdata(data: &RData) -> String {
         RData::NS(ns) => ns.0.to_string(),
         RData::SOA(soa) => format!(
             "{} {} {} {} {} {} {}",
-            soa.mname,
-            soa.rname,
-            soa.serial,
-            soa.refresh,
-            soa.retry,
-            soa.expire,
-            soa.minimum
+            soa.mname, soa.rname, soa.serial, soa.refresh, soa.retry, soa.expire, soa.minimum
         ),
         RData::SRV(srv) => format!(
             "{} {} {} {}",
-            srv.priority,
-            srv.weight,
-            srv.port,
-            srv.target
+            srv.priority, srv.weight, srv.port, srv.target
         ),
         RData::PTR(ptr) => ptr.0.to_string(),
         RData::CAA(caa) => format!("{} {}", caa.tag, String::from_utf8_lossy(&caa.value)),

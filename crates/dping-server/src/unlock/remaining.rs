@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
+use super::helpers::{extract_cf_loc, item};
 use super::UnlockStatus;
-use super::helpers::{item, extract_cf_loc};
+use dping::proto::UnlockItem;
 use serde_json;
 
 /// Amediateka (RU) — check redirect
@@ -22,12 +22,20 @@ pub async fn check_amediateka(client: &reqwest::Client) -> anyhow::Result<Unlock
     if status.as_u16() == 503 || status.as_u16() == 445 {
         return Ok(item("Amediateka", UnlockStatus::Banned, "", ""));
     }
-    Ok(item("Amediateka", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Amediateka",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// DirecTV GO (SA) — check status
 pub async fn check_directv_go(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://www.directvgo.com/registrarse").send().await?;
+    let resp = client
+        .get("https://www.directvgo.com/registrarse")
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::FORBIDDEN {
         return Ok(item("DirecTV GO", UnlockStatus::No, "", ""));
@@ -38,7 +46,12 @@ pub async fn check_directv_go(client: &reqwest::Client) -> anyhow::Result<Unlock
     if status == reqwest::StatusCode::MOVED_PERMANENTLY {
         return Ok(item("DirecTV GO", UnlockStatus::Ok, "", ""));
     }
-    Ok(item("DirecTV GO", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "DirecTV GO",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// Ofiii (TW) — check API
@@ -53,14 +66,20 @@ pub async fn check_ofiii(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
     if status == reqwest::StatusCode::BAD_REQUEST {
         return Ok(item("Ofiii", UnlockStatus::No, "", ""));
     }
-    Ok(item("Ofiii", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Ofiii",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// Rakuten Magazine (JP) — check accessibility
 pub async fn check_rakuten_magazine(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let resp = client
         .get("https://data-cloudauthoring.magazine.rakuten.co.jp/rem_repository/////////.key")
-        .send().await?;
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::NOT_FOUND {
         return Ok(item("Rakuten Magazine", UnlockStatus::Ok, "jp", ""));
@@ -68,12 +87,20 @@ pub async fn check_rakuten_magazine(client: &reqwest::Client) -> anyhow::Result<
     if status == reqwest::StatusCode::FORBIDDEN {
         return Ok(item("Rakuten Magazine", UnlockStatus::No, "", ""));
     }
-    Ok(item("Rakuten Magazine", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Rakuten Magazine",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// Galaxy Play (VN) — check API
 pub async fn check_galaxy_play(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://api.glxplay.io/account/device/new").send().await?;
+    let resp = client
+        .get("https://api.glxplay.io/account/device/new")
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::NOT_FOUND {
         return Ok(item("Galaxy Play", UnlockStatus::Ok, "vn", ""));
@@ -87,7 +114,12 @@ pub async fn check_galaxy_play(client: &reqwest::Client) -> anyhow::Result<Unloc
             return Ok(item("Galaxy Play", UnlockStatus::No, "", ""));
         }
     }
-    Ok(item("Galaxy Play", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Galaxy Play",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// ErogameScape (JP) — check accessibility
@@ -95,7 +127,8 @@ pub async fn check_erogamescape(client: &reqwest::Client) -> anyhow::Result<Unlo
     let resp = client
         .get("https://erogamescape.org/~ap2/ero/toukei_kaiseki/")
         .timeout(std::time::Duration::from_secs(5))
-        .send().await;
+        .send()
+        .await;
     match resp {
         Ok(resp) => {
             let status = resp.status();
@@ -106,7 +139,12 @@ pub async fn check_erogamescape(client: &reqwest::Client) -> anyhow::Result<Unlo
                 }
                 return Ok(item("ErogameScape", UnlockStatus::No, "", ""));
             }
-            Ok(item("ErogameScape", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+            Ok(item(
+                "ErogameScape",
+                UnlockStatus::Unexpected,
+                "",
+                &format!("HTTP {}", status),
+            ))
         }
         Err(_) => Ok(item("ErogameScape", UnlockStatus::No, "", "Timeout")),
     }
@@ -123,7 +161,12 @@ pub async fn check_4gtv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if status.is_success() {
         return Ok(item("4GTV", UnlockStatus::Ok, "tw", ""));
     }
-    Ok(item("4GTV", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "4GTV",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// Channel 5 (GB) — check API
@@ -155,15 +198,26 @@ pub async fn check_channel5(client: &reqwest::Client) -> anyhow::Result<UnlockIt
 
 /// NLZIET (NL) — check via cdn-cgi/trace
 pub async fn check_nlziet(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let body = client.get("https://nlziet.nl/cdn-cgi/trace").send().await?.text().await?;
+    let body = client
+        .get("https://nlziet.nl/cdn-cgi/trace")
+        .send()
+        .await?
+        .text()
+        .await?;
     let loc = match extract_cf_loc(&body) {
         Some(l) => l,
-        None => return Ok(item("NLZIET", UnlockStatus::Unexpected, "", "No loc in trace")),
+        None => {
+            return Ok(item(
+                "NLZIET",
+                UnlockStatus::Unexpected,
+                "",
+                "No loc in trace",
+            ))
+        }
     };
     let supported = [
-        "BE", "BG", "CZ", "DK", "DE", "EE", "IE", "EL", "ES", "FR", "HR", "IT",
-        "CY", "LV", "LT", "LU", "HU", "MT", "NL", "AT", "PL", "PT", "RO", "SI",
-        "SK", "FI", "SE",
+        "BE", "BG", "CZ", "DK", "DE", "EE", "IE", "EL", "ES", "FR", "HR", "IT", "CY", "LV", "LT",
+        "LU", "HU", "MT", "NL", "AT", "PL", "PT", "RO", "SI", "SK", "FI", "SE",
     ];
     if supported.contains(&loc.as_str()) {
         return Ok(item("NLZIET", UnlockStatus::Ok, &loc.to_lowercase(), ""));
@@ -193,7 +247,12 @@ pub async fn check_tntsports(client: &reqwest::Client) -> anyhow::Result<UnlockI
             if rest.len() >= 3 && &rest[2..3] == "\"" {
                 let code = &rest[..2];
                 if code.chars().all(|c| c.is_ascii_alphabetic()) {
-                    return Ok(item("TNTSports", UnlockStatus::Ok, &code.to_lowercase(), ""));
+                    return Ok(item(
+                        "TNTSports",
+                        UnlockStatus::Ok,
+                        &code.to_lowercase(),
+                        "",
+                    ));
                 }
             }
         }
@@ -202,7 +261,12 @@ pub async fn check_tntsports(client: &reqwest::Client) -> anyhow::Result<UnlockI
             if rest.len() >= 4 && &rest[2..4] == "\"" {
                 let code = &rest[..2];
                 if code.chars().all(|c| c.is_ascii_alphabetic()) {
-                    return Ok(item("TNTSports", UnlockStatus::Ok, &code.to_lowercase(), ""));
+                    return Ok(item(
+                        "TNTSports",
+                        UnlockStatus::Ok,
+                        &code.to_lowercase(),
+                        "",
+                    ));
                 }
             }
         }
@@ -241,7 +305,8 @@ pub async fn check_wowow(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
         .post("https://mapi.wowow.co.jp/api/v1/playback/auth")
         .header("content-type", "application/json")
         .body(r#"{"meta_id":81174}"#)
-        .send().await?;
+        .send()
+        .await?;
     let status = resp.status();
     let body = resp.text().await?;
     if status == reqwest::StatusCode::FORBIDDEN {
@@ -258,7 +323,12 @@ pub async fn check_wowow(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
             }
         }
     }
-    Ok(item("Wowow", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Wowow",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// VideoMarket (JP) — check GraphQL API

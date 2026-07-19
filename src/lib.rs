@@ -1,17 +1,20 @@
 pub mod config;
-pub mod noise;
 pub mod endpoint;
-pub mod proto;
 pub mod env_check;
-pub mod stats;
-pub mod target;
+pub mod noise;
 pub mod params;
+pub mod proto;
+pub mod stats;
 pub mod system_tuning;
+pub mod target;
 pub mod unlock_platforms;
 
 /// Get list of all supported unlock platforms (shared between CLI and server)
 pub fn get_unlock_supported_platforms() -> Vec<String> {
-    unlock_platforms::all_platform_names().iter().map(|s| s.to_string()).collect()
+    unlock_platforms::all_platform_names()
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
 }
 
 /// Resolve platforms from individual names and group names, with deduplication.
@@ -33,7 +36,10 @@ pub fn resolve_unlock_platforms_compat(
 }
 
 // Re-export commonly used types
-pub use proto::{ApiResponse, ProbeType, ProbeContent};
-pub use config::{Config, ServerConfig, ClientConfig, ProbeServerConfig, UnlockClientConfig, SocketTweak, SpeedtestParams};
-pub use target::{ParsedTarget, parse_target};
-pub use endpoint::{ParsedEndpoint, parse_endpoint, parse_endpoints, filter_by_tags, parse_tags};
+pub use config::{
+    ClientConfig, Config, ProbeServerConfig, ServerConfig, SocketTweak, SpeedtestParams,
+    UnlockClientConfig,
+};
+pub use endpoint::{filter_by_tags, parse_endpoint, parse_endpoints, parse_tags, ParsedEndpoint};
+pub use proto::{ApiResponse, ProbeContent, ProbeType};
+pub use target::{parse_target, ParsedTarget};

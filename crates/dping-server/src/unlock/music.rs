@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 use serde_json;
 
 /// Spotify — POST to signup API to check country availability (matches Go implementation)
@@ -23,13 +23,21 @@ pub async fn check_spotify(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
         let s = val.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
         let country = val.get("country").and_then(|v| v.as_str()).unwrap_or("");
-        let launched = val.get("is_country_launched").and_then(|v| v.as_bool()).unwrap_or(false);
+        let launched = val
+            .get("is_country_launched")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
         if s == 320 {
             return Ok(item("Spotify", UnlockStatus::No, "", ""));
         }
         if s == 311 && launched {
-            return Ok(item("Spotify", UnlockStatus::Ok, &country.to_lowercase(), ""));
+            return Ok(item(
+                "Spotify",
+                UnlockStatus::Ok,
+                &country.to_lowercase(),
+                "",
+            ));
         }
     }
 
@@ -42,7 +50,12 @@ pub async fn check_apple_music(client: &reqwest::Client) -> anyhow::Result<Unloc
     if resp.status().is_success() {
         Ok(item("Apple Music", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Apple Music", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Apple Music",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -52,7 +65,12 @@ pub async fn check_youtube_music(client: &reqwest::Client) -> anyhow::Result<Unl
     if resp.status().is_success() {
         Ok(item("YouTube Music", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("YouTube Music", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "YouTube Music",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -62,7 +80,12 @@ pub async fn check_tidal(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
     if resp.status().is_success() {
         Ok(item("Tidal", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Tidal", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Tidal",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -72,7 +95,12 @@ pub async fn check_deezer(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     if resp.status().is_success() {
         Ok(item("Deezer", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Deezer", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Deezer",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -82,7 +110,12 @@ pub async fn check_pandora(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("Pandora", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("Pandora", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Pandora",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -92,7 +125,12 @@ pub async fn check_soundcloud(client: &reqwest::Client) -> anyhow::Result<Unlock
     if resp.status().is_success() {
         Ok(item("SoundCloud", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("SoundCloud", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "SoundCloud",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -102,6 +140,11 @@ pub async fn check_amazon_music(client: &reqwest::Client) -> anyhow::Result<Unlo
     if resp.status().is_success() {
         Ok(item("Amazon Music", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Amazon Music", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Amazon Music",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }

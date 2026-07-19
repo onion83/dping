@@ -10,9 +10,12 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         &params.target,
         params.dns.as_deref(),
         params.inet.as_deref(),
-    ).await?;
-    
-    let target_ip = dns_result.resolve_ips.first()
+    )
+    .await?;
+
+    let target_ip = dns_result
+        .resolve_ips
+        .first()
         .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", params.target))?
         .clone();
 
@@ -80,7 +83,10 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         let port = parsed.port_or_known_default().unwrap_or(80);
         let scheme = parsed.scheme();
         let path = parsed.path();
-        let query = parsed.query().map(|q| format!("?{}", q)).unwrap_or_default();
+        let query = parsed
+            .query()
+            .map(|q| format!("?{}", q))
+            .unwrap_or_default();
         let host_str = dping::endpoint::ipv6_bracket(&target_ip);
         let port_str = if port == 80 || port == 443 {
             String::new()
@@ -99,29 +105,25 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         let method_str = params.http_method.clone();
         let host_hdr = host_header.clone();
 
-        let result = timeout(
-            Duration::from_millis(params.timeout_ms),
-            async move {
-                let start = Instant::now();
-                let method = reqwest::Method::from_bytes(method_str.as_bytes())?;
-                let mut request = client_clone
-                    .request(method, &url_clone);
+        let result = timeout(Duration::from_millis(params.timeout_ms), async move {
+            let start = Instant::now();
+            let method = reqwest::Method::from_bytes(method_str.as_bytes())?;
+            let mut request = client_clone.request(method, &url_clone);
 
-                // Set Host header for HTTP (IP-based URL needs original domain)
-                if let Some(ref host_val) = host_hdr {
-                    request = request.header("host", host_val.as_str());
-                }
+            // Set Host header for HTTP (IP-based URL needs original domain)
+            if let Some(ref host_val) = host_hdr {
+                request = request.header("host", host_val.as_str());
+            }
 
-                // send() completes when response headers are received (TTFB)
-                let response = request.send().await?;
-                let ttfb = start.elapsed().as_secs_f64() * 1000.0;
+            // send() completes when response headers are received (TTFB)
+            let response = request.send().await?;
+            let ttfb = start.elapsed().as_secs_f64() * 1000.0;
 
-                // Consume the response body to complete the request
-                let _ = response.bytes().await;
+            // Consume the response body to complete the request
+            let _ = response.bytes().await;
 
-                Ok::<f64, anyhow::Error>(ttfb)
-            },
-        )
+            Ok::<f64, anyhow::Error>(ttfb)
+        })
         .await;
 
         match result {

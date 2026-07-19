@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 use serde_json;
 
 /// Starz (US) — check geolocation API
@@ -8,7 +8,8 @@ pub async fn check_starz(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
     let resp1 = client
         .get("https://www.starz.com/sapi/header/v1/starz/us/109448574b2147ccbc494b429ff5ef1b")
         .header("referer", "https://www.starz.com/us/en/")
-        .send().await?;
+        .send()
+        .await?;
     if resp1.status() == reqwest::StatusCode::FORBIDDEN {
         return Ok(item("Starz", UnlockStatus::Banned, "", ""));
     }
@@ -21,12 +22,22 @@ pub async fn check_starz(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
         .header("Origin", "https://www.starz.com")
         .header("Referer", "https://www.starz.com/")
         .header("X-Client-Features", "DeviceCount")
-        .send().await?;
+        .send()
+        .await?;
     let body2 = resp2.text().await?;
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body2) {
-        let allowed_access = val.get("isAllowedAccess").and_then(|v| v.as_bool()).unwrap_or(false);
-        let allowed_country = val.get("isAllowedCountry").and_then(|v| v.as_bool()).unwrap_or(false);
-        let known_proxy = val.get("isKnownProxy").and_then(|v| v.as_bool()).unwrap_or(true);
+        let allowed_access = val
+            .get("isAllowedAccess")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let allowed_country = val
+            .get("isAllowedCountry")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let known_proxy = val
+            .get("isKnownProxy")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
         if allowed_access && allowed_country && !known_proxy {
             return Ok(item("Starz", UnlockStatus::Ok, "", ""));
         }
@@ -52,7 +63,12 @@ pub async fn check_mgm_plus(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     }
     let session_token = serde_json::from_str::<serde_json::Value>(&body1)
         .ok()
-        .and_then(|v| v.get("device_session")?.get("session_token")?.as_str().map(String::from))
+        .and_then(|v| {
+            v.get("device_session")?
+                .get("session_token")?
+                .as_str()
+                .map(String::from)
+        })
         .unwrap_or_default();
 
     let graphql = r#"{"operationName":"PlayFlow","variables":{"id":"c2VyaWVzOzEwMTc=","supportedActions":["open_url","show_notice","start_billing","play_content","log_in","noop","confirm_provider","unlinked_provider"],"streamTypes":[{"encryptionScheme":"CBCS","packagingSystem":"DASH"},{"encryptionScheme":"CENC","packagingSystem":"DASH"},{"encryptionScheme":"NONE","packagingSystem":"HLS"},{"encryptionScheme":"SAMPLE_AES","packagingSystem":"HLS"}]},"query":"query PlayFlow($id: String!, $supportedActions: [PlayFlowActionEnum!]!) {\n  playFlow(id: $id, supportedActions: $supportedActions) {\n    ... on StartBilling { type __typename }\n    ... on PlayContent { type __typename }\n    ... on ShowNotice { type title __typename }\n    __typename\n  }\n}"}"#;
@@ -63,7 +79,8 @@ pub async fn check_mgm_plus(client: &reqwest::Client) -> anyhow::Result<UnlockIt
         .header("origin", "https://www.mgmplus.com")
         .header("referer", "https://www.mgmplus.com/")
         .body(graphql)
-        .send().await?;
+        .send()
+        .await?;
     let body2 = resp2.text().await?;
     if body2.contains("Restricted") {
         return Ok(item("MGM+", UnlockStatus::No, "", ""));
@@ -81,13 +98,23 @@ pub async fn check_eurosport_ro(client: &reqwest::Client) -> anyhow::Result<Unlo
         .header("accept", "*/*")
         .header("origin", "https://www.eurosport.ro")
         .header("referer", "https://www.eurosport.ro/")
-        .header("x-device-info", "escom/0.295.1 (unknown/unknown; Windows/10; d1a4a5d25212400d1e6985984604d740)")
+        .header(
+            "x-device-info",
+            "escom/0.295.1 (unknown/unknown; Windows/10; d1a4a5d25212400d1e6985984604d740)",
+        )
         .header("x-disco-client", "WEB:UNKNOWN:escom:0.295.1")
-        .send().await?;
+        .send()
+        .await?;
     let body1 = resp1.text().await?;
     let token = serde_json::from_str::<serde_json::Value>(&body1)
         .ok()
-        .and_then(|v| v.get("data")?.get("attributes")?.get("token")?.as_str().map(String::from))
+        .and_then(|v| {
+            v.get("data")?
+                .get("attributes")?
+                .get("token")?
+                .as_str()
+                .map(String::from)
+        })
         .unwrap_or_default();
 
     let resp2 = client
@@ -110,13 +137,16 @@ pub async fn check_mora(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
         .post("https://mora.jp/env/regist")
         .header("content-type", "application/x-www-form-urlencoded")
         .body("returnUrl=%2Fbuy&userAgent=Mozilla%2F5.0&onTouchend=true")
-        .send().await;
+        .send()
+        .await;
 
     let resp2 = client
         .get("https://mora.jp/buy?__requestToken=1713764407153&returnUrl=https%3A%2F%2Fmora.jp%2Fpackage%2F43000087%2FTFDS01006B00Z")
         .send().await?;
     let status = resp2.status();
-    if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::INTERNAL_SERVER_ERROR {
+    if status == reqwest::StatusCode::FORBIDDEN
+        || status == reqwest::StatusCode::INTERNAL_SERVER_ERROR
+    {
         return Ok(item("Mora", UnlockStatus::No, "", ""));
     }
     if status.is_redirection() {
@@ -130,7 +160,12 @@ pub async fn check_mora(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
             }
         }
     }
-    Ok(item("Mora", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Mora",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// NPO Start Plus (NL) — check via token + stream-link
@@ -138,7 +173,8 @@ pub async fn check_npo_start_plus(client: &reqwest::Client) -> anyhow::Result<Un
     let resp1 = client
         .get("https://npo.nl/start/api/domain/player-token?productId=LI_NL1_4188102")
         .header("referer", "https://npo.nl/start/live?channel=NPO1")
-        .send().await?;
+        .send()
+        .await?;
     if resp1.status() == reqwest::StatusCode::FORBIDDEN {
         return Ok(item("NPO Start Plus", UnlockStatus::Banned, "", ""));
     }
@@ -166,7 +202,12 @@ pub async fn check_npo_start_plus(client: &reqwest::Client) -> anyhow::Result<Un
     if status == reqwest::StatusCode::OK {
         return Ok(item("NPO Start Plus", UnlockStatus::Ok, "nl", ""));
     }
-    Ok(item("NPO Start Plus", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "NPO Start Plus",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// Discovery+ UK (GB) — check via token + users/me
@@ -177,13 +218,20 @@ pub async fn check_discovery_plus_uk(client: &reqwest::Client) -> anyhow::Result
     let body1 = resp1.text().await?;
     let token = serde_json::from_str::<serde_json::Value>(&body1)
         .ok()
-        .and_then(|v| v.get("data")?.get("attributes")?.get("token")?.as_str().map(String::from))
+        .and_then(|v| {
+            v.get("data")?
+                .get("attributes")?
+                .get("token")?
+                .as_str()
+                .map(String::from)
+        })
         .unwrap_or_default();
 
     let resp2 = client
         .get("https://disco-api.discoveryplus.co.uk/users/me")
         .header("Cookie", &format!("st={}", token))
-        .send().await?;
+        .send()
+        .await?;
     let body2 = resp2.text().await?;
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body2) {
         let territory = val
@@ -205,14 +253,23 @@ pub async fn check_aetv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     let step1_data = "dai-dlid=default_delivery_60101&afid=59946479&adobe_id=17218268117322661452685981206066538688&asnw=171213&caid=305489&resp=vmap1&cld=1&ctv=0&correlator=3412237903465914&ptt=20&osd=2&sdr=1&sdki=41&sdkv=h.3.740.0";
     let resp1 = client
         .post(step1_url)
-        .header("content-type", "application/x-www-form-urlencoded;charset=UTF-8")
+        .header(
+            "content-type",
+            "application/x-www-form-urlencoded;charset=UTF-8",
+        )
         .header("origin", "https://play.aetv.com")
         .header("referer", "https://play.aetv.com/")
         .body(step1_data)
-        .send().await?;
+        .send()
+        .await?;
     let status1 = resp1.status();
     if status1 != reqwest::StatusCode::OK && status1 != reqwest::StatusCode::CREATED {
-        return Ok(item("A&E TV", UnlockStatus::Unexpected, "", &format!("Step1 HTTP {}", status1)));
+        return Ok(item(
+            "A&E TV",
+            UnlockStatus::Unexpected,
+            "",
+            &format!("Step1 HTTP {}", status1),
+        ));
     }
     let body1 = resp1.text().await?;
     let manifest_url = serde_json::from_str::<serde_json::Value>(&body1)
@@ -220,7 +277,12 @@ pub async fn check_aetv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
         .and_then(|v| v.get("stream_manifest")?.as_str().map(String::from))
         .unwrap_or_default();
     if manifest_url.is_empty() {
-        return Ok(item("A&E TV", UnlockStatus::Unexpected, "", "No stream manifest"));
+        return Ok(item(
+            "A&E TV",
+            UnlockStatus::Unexpected,
+            "",
+            "No stream manifest",
+        ));
     }
     // Extract originpath from manifest URL query
     let origin_path = if let Some(idx) = manifest_url.find("originpath=") {
@@ -238,7 +300,8 @@ pub async fn check_aetv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
         .get(&step2_url)
         .header("origin", "https://play.aetv.com")
         .header("referer", "https://play.aetv.com/")
-        .send().await?;
+        .send()
+        .await?;
     let status2 = resp2.status();
     if status2 == reqwest::StatusCode::FORBIDDEN {
         let body2 = resp2.text().await?;
@@ -249,5 +312,10 @@ pub async fn check_aetv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
             return Ok(item("A&E TV", UnlockStatus::Ok, "", ""));
         }
     }
-    Ok(item("A&E TV", UnlockStatus::Unexpected, "", &format!("Step2 HTTP {}", status2)))
+    Ok(item(
+        "A&E TV",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("Step2 HTTP {}", status2),
+    ))
 }

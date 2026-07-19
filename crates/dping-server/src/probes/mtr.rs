@@ -28,7 +28,13 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         tokio::task::spawn_blocking(move || cmd.output()),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("mtr subprocess timed out after {}ms for {}", MTR_SUBPROCESS_TIMEOUT_MS, domain_owned))?
+    .map_err(|_| {
+        anyhow::anyhow!(
+            "mtr subprocess timed out after {}ms for {}",
+            MTR_SUBPROCESS_TIMEOUT_MS,
+            domain_owned
+        )
+    })?
     .map_err(|e| anyhow::anyhow!("mtr task join error: {}", e))?;
 
     let output = output?;
@@ -42,8 +48,8 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
 
     Ok(ProbeResult {
         content: Some(ProbeContent::Mtr(dping::proto::MtrContent { report })),
-        dns_server: "system".to_string(),  // MTR doesn't use custom DNS
-        resolve_ip: String::new(),  // MTR resolves internally
+        dns_server: "system".to_string(), // MTR doesn't use custom DNS
+        resolve_ip: String::new(),        // MTR resolves internally
         target_ip: domain.clone(),
         ping_mode: None,
         tcping_mode: None,

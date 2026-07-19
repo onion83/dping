@@ -12,14 +12,12 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     let port = if params.port == 80 { 443 } else { params.port };
 
     // Resolve host using DNS
-    let dns_result = super::resolve_host_with_dns(
-        domain,
-        params.dns.as_deref(),
-        params.inet.as_deref(),
-    ).await?;
-    
+    let dns_result =
+        super::resolve_host_with_dns(domain, params.dns.as_deref(), params.inet.as_deref()).await?;
+
     let ips = dns_result.resolve_ips.clone();
-    let target_ip = ips.first()
+    let target_ip = ips
+        .first()
         .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", domain))?
         .clone();
 
@@ -82,7 +80,12 @@ struct SslCertInfo {
     valid_days: i64,
 }
 
-async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16, timeout_ms: u64) -> anyhow::Result<SslCertInfo> {
+async fn get_ssl_cert_info(
+    ip: &str,
+    domain: &str,
+    port: u16,
+    timeout_ms: u64,
+) -> anyhow::Result<SslCertInfo> {
     let addr = dping::endpoint::format_socket_addr(ip, port);
 
     // Build root cert store
@@ -106,20 +109,20 @@ async fn get_ssl_cert_info(ip: &str, domain: &str, port: u16, timeout_ms: u64) -
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
 
     // TCP connect (bounded by timeout_ms to avoid an indefinite hang)
-    let tcp = tokio::time::timeout(
-        Duration::from_millis(timeout_ms),
-        TcpStream::connect(&addr),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("SSL connection to {}:{} timed out", ip, port))?
-    .map_err(|e| anyhow::anyhow!("SSL connect to {}:{} failed: {}", ip, port, e))?;
+    let tcp = tokio::time::timeout(Duration::from_millis(timeout_ms), TcpStream::connect(&addr))
+        .await
+        .map_err(|_| anyhow::anyhow!("SSL connection to {}:{} timed out", ip, port))?
+        .map_err(|e| anyhow::anyhow!("SSL connect to {}:{} failed: {}", ip, port, e))?;
     tcp.set_nodelay(true)?;
 
     // TLS connect (full handshake completes here)
     let mut tls = connector.connect(server_name, tcp).await?;
 
     // Send minimal HTTP request to ensure data flows
-    let http_req = format!("GET / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", domain);
+    let http_req = format!(
+        "GET / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        domain
+    );
     tls.write_all(http_req.as_bytes()).await?;
 
     // Read at least 1 byte to confirm server responded

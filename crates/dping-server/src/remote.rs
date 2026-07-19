@@ -149,15 +149,15 @@ fn resolve_output_path(dest_dir: &Path, filename: &str, overwrite: bool) -> Path
 
 /// Enforce the remote module's `require-enc` policy. Encryption is provided
 /// exclusively by the Noise transport tunnel — the legacy `X-Enc`
-/// application-layer encryption has been removed. Returns an error response
-/// when the request violates the policy.
-fn enforce_remote_enc(
+/// application-layer encryption has been removed. Returns `Some(error
+/// response)` when the request violates the policy, `None` when it passes.
+fn remote_enc_violation(
     headers: &HeaderMap,
     config: &dping::config::EncryptConfig,
-) -> Result<(), Response> {
+) -> Option<Response> {
     // Reject legacy application-layer requests explicitly so the failure is obvious.
     if headers.contains_key("X-Enc") {
-        return Err(json_error(
+        return Some(json_error(
             StatusCode::BAD_REQUEST,
             "X-Enc application-layer encryption was removed; use the Noise transport tunnel (dping-cli --enc)",
         ));
@@ -167,9 +167,9 @@ fn enforce_remote_enc(
         .map(|v| v.to_str().unwrap_or("") == "1")
         .unwrap_or(false);
     if let Some((s, m)) = crate::enc_policy_violation(&config.require_enc, transport_enc) {
-        return Err(json_error(StatusCode::from_u16(s).unwrap(), m));
+        return Some(json_error(StatusCode::from_u16(s).unwrap(), m));
     }
-    Ok(())
+    None
 }
 
 /// Handle GET /remote/get — stream a local file or fetch a remote URL.
@@ -192,7 +192,7 @@ pub async fn handle_remote_get(
         return json_error(StatusCode::FORBIDDEN, "Remote GET (download) is disabled");
     }
 
-    if let Err(resp) = enforce_remote_enc(&headers, &config.encrypt) {
+    if let Some(resp) = remote_enc_violation(&headers, &config.encrypt) {
         return resp;
     }
 
@@ -231,11 +231,7 @@ pub async fn handle_remote_get(
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("unknown");
-    tracing::info!(
-        "[remote/get] source={} client={}",
-        source,
-        client_version,
-    );
+    tracing::info!("[remote/get] source={} client={}", source, client_version,);
 
     if source.starts_with("http://") || source.starts_with("https://") {
         serve_remote_url(&source).await
@@ -298,7 +294,10 @@ async fn serve_local_file(path_str: &str) -> Response {
             .header(header::CONTENT_LENGTH, file_size)
             .header(
                 header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{}\"", sanitize_header_filename(&filename)),
+                format!(
+                    "attachment; filename=\"{}\"",
+                    sanitize_header_filename(&filename)
+                ),
             )
             .header("X-Source-Type", "file"),
         body,
@@ -357,7 +356,7 @@ async fn serve_remote_url(url: &str) -> Response {
         .to_string();
 
     // Convert reqwest stream to axum body
-    let byte_stream = resp.bytes_stream().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e));
+    let byte_stream = resp.bytes_stream().map_err(std::io::Error::other);
     let body = Body::from_stream(byte_stream);
 
     let mut builder = Response::builder()
@@ -365,7 +364,10 @@ async fn serve_remote_url(url: &str) -> Response {
         .header(header::CONTENT_TYPE, &content_type)
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{}\"", sanitize_header_filename(&filename)),
+            format!(
+                "attachment; filename=\"{}\"",
+                sanitize_header_filename(&filename)
+            ),
         )
         .header("X-Source-Type", "url");
 
@@ -396,7 +398,7 @@ pub async fn handle_remote_put(
         return json_error(StatusCode::FORBIDDEN, "Remote PUT (upload) is disabled");
     }
 
-    if let Err(resp) = enforce_remote_enc(&headers, &config.encrypt) {
+    if let Some(resp) = remote_enc_violation(&headers, &config.encrypt) {
         return resp;
     }
 
@@ -475,10 +477,7 @@ pub async fn handle_remote_put(
     let output_path = canon_parent.join(&safe_filename);
     if let Ok(meta) = std::fs::symlink_metadata(&output_path) {
         if meta.file_type().is_symlink() {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "Refusing to write through a symlink",
-            );
+            return json_error(StatusCode::FORBIDDEN, "Refusing to write through a symlink");
         }
     }
 
@@ -501,7 +500,10 @@ pub async fn handle_remote_put(
     let total_bytes = file_bytes.len() as u64;
     if let Err(e) = tokio::fs::write(&output_path, &file_bytes).await {
         let _ = tokio::fs::remove_file(&output_path).await;
-        return json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("Failed to write file: {}", e));
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Failed to write file: {}", e),
+        );
     }
 
     tracing::info!(

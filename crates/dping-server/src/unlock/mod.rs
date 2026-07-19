@@ -1,31 +1,31 @@
-pub mod platforms;
-pub mod helpers;
-pub mod video;
 pub mod ai;
-pub mod music;
+pub mod europe;
+pub mod extras;
+pub mod gaming;
+pub mod helpers;
 pub mod hk_tw;
 pub mod japan;
 pub mod korea;
-pub mod europe;
-pub mod oceania;
-pub mod sports;
-pub mod gaming;
-pub mod sea_sa;
-pub mod tv;
 pub mod misc;
+pub mod music;
 pub mod na_more;
+pub mod oceania;
+pub mod platforms;
 pub mod remaining;
 pub mod remaining_complex;
-pub mod extras;
+pub mod sea_sa;
+pub mod sports;
+pub mod tv;
+pub mod video;
 
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
-use anyhow::Result;
 
-use dping::proto::{UnlockItem, UnlockContent};
 use dping::config::UnlockServerConfig;
+use dping::proto::{UnlockContent, UnlockItem};
 
 /// Status codes matching MediaUnlockTest Go implementation
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -314,7 +314,12 @@ impl UnlockChecker {
             "Sky Show Time" => europe::check_sky_showtime(client).await,
             "Video Land" => remaining::check_videoland(client).await,
             // ── Fallback ──
-            other => Ok(helpers::item(other, UnlockStatus::No, "", "Not implemented")),
+            other => Ok(helpers::item(
+                other,
+                UnlockStatus::No,
+                "",
+                "Not implemented",
+            )),
         }
     }
 
@@ -333,8 +338,9 @@ impl UnlockChecker {
                     let _permit = semaphore.acquire_owned().await.unwrap();
                     let result = tokio::time::timeout(
                         timeout,
-                        Self::detect_platform(&client, &platform_name)
-                    ).await;
+                        Self::detect_platform(&client, &platform_name),
+                    )
+                    .await;
 
                     match result {
                         Ok(Ok(item)) => item,
@@ -364,9 +370,10 @@ impl UnlockChecker {
         let total = items.len() as u32;
         let ok_count = items.iter().filter(|i| i.status == "ok").count() as u32;
         let no_count = items.iter().filter(|i| i.status == "no").count() as u32;
-        let error_count = items.iter().filter(|i|
-            i.status == "error" || i.status == "network_error" || i.status == "failed"
-        ).count() as u32;
+        let error_count = items
+            .iter()
+            .filter(|i| i.status == "error" || i.status == "network_error" || i.status == "failed")
+            .count() as u32;
 
         Ok(UnlockContent {
             items,
@@ -381,5 +388,8 @@ impl UnlockChecker {
 
 /// Get list of all supported platforms
 pub fn get_supported_platforms() -> Vec<String> {
-    platforms::all_platform_names().iter().map(|s| s.to_string()).collect()
+    platforms::all_platform_names()
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
 }

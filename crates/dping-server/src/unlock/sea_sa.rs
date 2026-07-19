@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 
 /// MeWatch (SG) — check accessibility
 pub async fn check_mewatch(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
@@ -8,7 +8,12 @@ pub async fn check_mewatch(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("MeWatch", UnlockStatus::Ok, "sg", ""))
     } else {
-        Ok(item("MeWatch", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "MeWatch",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -18,7 +23,12 @@ pub async fn check_trueid(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     if resp.status().is_success() {
         Ok(item("TrueID", UnlockStatus::Ok, "th", ""))
     } else {
-        Ok(item("TrueID", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "TrueID",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -28,7 +38,12 @@ pub async fn check_ais_play(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     if resp.status().is_success() {
         Ok(item("AIS Play", UnlockStatus::Ok, "th", ""))
     } else {
-        Ok(item("AIS Play", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "AIS Play",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -38,7 +53,12 @@ pub async fn check_hotstar(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("Hotstar", UnlockStatus::Ok, "in", ""))
     } else {
-        Ok(item("Hotstar", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Hotstar",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -48,7 +68,12 @@ pub async fn check_mx_player(client: &reqwest::Client) -> anyhow::Result<UnlockI
     if resp.status().is_success() {
         Ok(item("MX Player", UnlockStatus::Ok, "in", ""))
     } else {
-        Ok(item("MX Player", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "MX Player",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -58,7 +83,12 @@ pub async fn check_sonyliv(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("SonyLiv", UnlockStatus::Ok, "in", ""))
     } else {
-        Ok(item("SonyLiv", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "SonyLiv",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -68,7 +98,12 @@ pub async fn check_jiocinema(client: &reqwest::Client) -> anyhow::Result<UnlockI
     if resp.status().is_success() {
         Ok(item("JioCinema", UnlockStatus::Ok, "in", ""))
     } else {
-        Ok(item("JioCinema", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "JioCinema",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -78,7 +113,12 @@ pub async fn check_zee5(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if resp.status().is_success() {
         Ok(item("Zee5", UnlockStatus::Ok, "in", ""))
     } else {
-        Ok(item("Zee5", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Zee5",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -88,6 +128,11 @@ pub async fn check_dstv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if resp.status().is_success() {
         Ok(item("DSTV", UnlockStatus::Ok, "za", ""))
     } else {
-        Ok(item("DSTV", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "DSTV",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }

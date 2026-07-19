@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 
 /// ESPN+ (US) — check accessibility
 pub async fn check_espn_plus(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
@@ -8,7 +8,12 @@ pub async fn check_espn_plus(client: &reqwest::Client) -> anyhow::Result<UnlockI
     if resp.status().is_success() {
         Ok(item("ESPN+", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("ESPN+", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "ESPN+",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -18,7 +23,12 @@ pub async fn check_nfl_plus(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     if resp.status().is_success() {
         Ok(item("NFL+", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("NFL+", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "NFL+",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -28,7 +38,12 @@ pub async fn check_nba_tv(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     if resp.status().is_success() {
         Ok(item("NBA TV", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("NBA TV", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "NBA TV",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -38,7 +53,12 @@ pub async fn check_optus_sports(client: &reqwest::Client) -> anyhow::Result<Unlo
     if resp.status().is_success() {
         Ok(item("Optus Sports", UnlockStatus::Ok, "au", ""))
     } else {
-        Ok(item("Optus Sports", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Optus Sports",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -48,6 +68,11 @@ pub async fn check_kayo_sports(client: &reqwest::Client) -> anyhow::Result<Unloc
     if resp.status().is_success() {
         Ok(item("Kayo Sports", UnlockStatus::Ok, "au", ""))
     } else {
-        Ok(item("Kayo Sports", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Kayo Sports",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }

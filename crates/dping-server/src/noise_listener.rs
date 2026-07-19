@@ -352,7 +352,10 @@ impl Listener for UnifiedListener {
                 }
             });
             return (
-                Conn::Handshaking(ClassifyFut { flag: flag.clone(), inner }),
+                Conn::Handshaking(ClassifyFut {
+                    flag: flag.clone(),
+                    inner,
+                }),
                 ConnInfo { tunnel: flag },
             );
         }

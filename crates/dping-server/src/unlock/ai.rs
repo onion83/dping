@@ -1,71 +1,74 @@
-use dping::proto::UnlockItem;
+use super::helpers::{extract_cf_loc, item, three_to_two_code};
 use super::UnlockStatus;
-use super::helpers::{item, extract_cf_loc, three_to_two_code};
+use dping::proto::UnlockItem;
 
 /// ChatGPT support country list (alpha-2 codes)
 const GPT_SUPPORT: &[&str] = &[
-    "AL","DZ","AD","AO","AG","AR","AM","AU","AT","AZ","BS","BD","BB","BE","BZ","BJ","BT","BA",
-    "BW","BR","BG","BF","CV","CA","CL","CO","KM","CR","HR","CY","DK","DJ","DM","DO","EC","SV",
-    "EE","FJ","FI","FR","GA","GM","GE","DE","GH","GR","GD","GT","GN","GW","GY","HT","HN","HU",
-    "IS","IN","ID","IQ","IE","IL","IT","JM","JP","JO","KZ","KE","KI","KW","KG","LV","LB","LS",
-    "LR","LI","LT","LU","MG","MW","MY","MV","ML","MT","MH","MR","MU","MX","MC","MN","ME","MA",
-    "MZ","MM","NA","NR","NP","NL","NZ","NI","NE","NG","MK","NO","OM","PK","PW","PA","PG","PE",
-    "PH","PL","PT","QA","RO","RW","KN","LC","VC","WS","SM","ST","SN","RS","SC","SL","SG","SK",
-    "SI","SB","ZA","ES","LK","SR","SE","CH","TH","TG","TO","TT","TN","TR","TV","UG","AE","US",
-    "UY","VU","ZM","BO","BN","CG","CZ","VA","FM","MD","PS","KR","TW","TZ","TL","GB","AQ",
+    "AL", "DZ", "AD", "AO", "AG", "AR", "AM", "AU", "AT", "AZ", "BS", "BD", "BB", "BE", "BZ", "BJ",
+    "BT", "BA", "BW", "BR", "BG", "BF", "CV", "CA", "CL", "CO", "KM", "CR", "HR", "CY", "DK", "DJ",
+    "DM", "DO", "EC", "SV", "EE", "FJ", "FI", "FR", "GA", "GM", "GE", "DE", "GH", "GR", "GD", "GT",
+    "GN", "GW", "GY", "HT", "HN", "HU", "IS", "IN", "ID", "IQ", "IE", "IL", "IT", "JM", "JP", "JO",
+    "KZ", "KE", "KI", "KW", "KG", "LV", "LB", "LS", "LR", "LI", "LT", "LU", "MG", "MW", "MY", "MV",
+    "ML", "MT", "MH", "MR", "MU", "MX", "MC", "MN", "ME", "MA", "MZ", "MM", "NA", "NR", "NP", "NL",
+    "NZ", "NI", "NE", "NG", "MK", "NO", "OM", "PK", "PW", "PA", "PG", "PE", "PH", "PL", "PT", "QA",
+    "RO", "RW", "KN", "LC", "VC", "WS", "SM", "ST", "SN", "RS", "SC", "SL", "SG", "SK", "SI", "SB",
+    "ZA", "ES", "LK", "SR", "SE", "CH", "TH", "TG", "TO", "TT", "TN", "TR", "TV", "UG", "AE", "US",
+    "UY", "VU", "ZM", "BO", "BN", "CG", "CZ", "VA", "FM", "MD", "PS", "KR", "TW", "TZ", "TL", "GB",
+    "AQ",
 ];
 
 /// Claude support country list (alpha-2 codes)
 const CLAUDE_SUPPORT: &[&str] = &[
-    "AL","DZ","AD","AO","AG","AR","AM","AU","AT","AZ","BS","BH","BD","BB","BE","BZ",
-    "BJ","BT","BO","BA","BW","BR","BN","BG","BF","BI","CV","KH","CM","CA","TD","CL",
-    "CO","KM","CG","CR","CI","HR","CY","CZ","DK","DJ","DM","DO","EC","EG","SV","GQ",
-    "EE","SZ","FJ","FI","FR","GA","GM","GE","DE","GH","GR","GD","GT","GN","GW","GY",
-    "HT","HN","HU","IS","IN","ID","IQ","IE","IL","IT","JM","JP","JO","KZ","KE","KI",
-    "KW","KG","LA","LV","LB","LS","LR","LI","LT","LU","MG","MW","MY","MV","MT","MH",
-    "MR","MU","MX","FM","MD","MC","MN","ME","MA","MZ","NA","NR","NP","NL","NZ","NE",
-    "NG","MK","NO","OM","PK","PW","PS","PA","PG","PY","PE","PH","PL","PT","QA","RO",
-    "RW","KN","LC","VC","WS","SM","ST","SA","SN","RS","SC","SL","SG","SK","SI","SB",
-    "ZA","KR","ES","LK","SR","SE","CH","TW","TJ","TZ","TH","TL","TG","TO","TT","TN",
-    "TR","TM","TV","UG","UA","AE","GB","US","UY","UZ","UZ","VU","VA","VN","ZM","ZW",
+    "AL", "DZ", "AD", "AO", "AG", "AR", "AM", "AU", "AT", "AZ", "BS", "BH", "BD", "BB", "BE", "BZ",
+    "BJ", "BT", "BO", "BA", "BW", "BR", "BN", "BG", "BF", "BI", "CV", "KH", "CM", "CA", "TD", "CL",
+    "CO", "KM", "CG", "CR", "CI", "HR", "CY", "CZ", "DK", "DJ", "DM", "DO", "EC", "EG", "SV", "GQ",
+    "EE", "SZ", "FJ", "FI", "FR", "GA", "GM", "GE", "DE", "GH", "GR", "GD", "GT", "GN", "GW", "GY",
+    "HT", "HN", "HU", "IS", "IN", "ID", "IQ", "IE", "IL", "IT", "JM", "JP", "JO", "KZ", "KE", "KI",
+    "KW", "KG", "LA", "LV", "LB", "LS", "LR", "LI", "LT", "LU", "MG", "MW", "MY", "MV", "MT", "MH",
+    "MR", "MU", "MX", "FM", "MD", "MC", "MN", "ME", "MA", "MZ", "NA", "NR", "NP", "NL", "NZ", "NE",
+    "NG", "MK", "NO", "OM", "PK", "PW", "PS", "PA", "PG", "PY", "PE", "PH", "PL", "PT", "QA", "RO",
+    "RW", "KN", "LC", "VC", "WS", "SM", "ST", "SA", "SN", "RS", "SC", "SL", "SG", "SK", "SI", "SB",
+    "ZA", "KR", "ES", "LK", "SR", "SE", "CH", "TW", "TJ", "TZ", "TH", "TL", "TG", "TO", "TT", "TN",
+    "TR", "TM", "TV", "UG", "UA", "AE", "GB", "US", "UY", "UZ", "UZ", "VU", "VA", "VN", "ZM", "ZW",
 ];
 
 /// Gemini support country list (alpha-2 codes)
 const GEMINI_SUPPORT: &[&str] = &[
-    "AX","AL","DZ","AS","AD","AO","AI","AQ","AG","AR",
-    "AM","AW","AU","AT","AZ","BH","BD","BB","BE","BZ",
-    "BJ","BM","BT","BO","BA","BW","BR","IO","VG","BN",
-    "BG","BF","BI","CV","KH","CM","CA","BQ","KY","CF",
-    "TD","CL","CX","CC","CO","KM","CK","CR","CI","HR",
-    "CW","CZ","CD","DK","DJ","DM","DO","EC","EG","SV",
-    "GQ","ER","EE","SZ","ET","FK","FO","FJ","FI","FR",
-    "GF","PF","TF","GA","GE","DE","GH","GI","GR","GL",
-    "GD","GP","GU","GT","GG","GN","GW","GY","HT","HM",
-    "HN","HU","IS","IN","ID","IQ","IE","IM","IL","IT",
-    "JM","JP","JE","JO","KZ","KE","KI","XK","KW","KG",
-    "LA","LV","LB","LS","LR","LY","LI","LT","LU","MG",
-    "MW","MY","MV","ML","MT","MH","MQ","MR","MU","YT",
-    "MX","FM","MD","MC","MN","ME","MS","MA","MZ","MM",
-    "NA","NR","NP","NL","NC","NZ","NI","NE","NG","NU",
-    "NF","MK","MP","NO","OM","PK","PW","PS","PA","PG",
-    "PY","PE","PH","PN","PL","PT","PR","QA","CY","CG",
-    "RE","RO","RW","BL","SH","KN","LC","MF","PM","VC",
-    "WS","SM","ST","SA","SN","RS","SC","SL","SG","SX",
-    "SK","SI","SB","SO","ZA","GS","KR","SS","ES","LK",
-    "SD","SR","SJ","SE","CH","TW","TJ","TZ","TH","BS",
-    "GM","TL","TG","TK","TO","TT","TN","TR","TM","TC",
-    "TV","VI","UG","UA","AE","GB","US","UM","UY","UZ",
-    "VU","VA","VE","VN","WF","EH","YE","ZM","ZW",
+    "AX", "AL", "DZ", "AS", "AD", "AO", "AI", "AQ", "AG", "AR", "AM", "AW", "AU", "AT", "AZ", "BH",
+    "BD", "BB", "BE", "BZ", "BJ", "BM", "BT", "BO", "BA", "BW", "BR", "IO", "VG", "BN", "BG", "BF",
+    "BI", "CV", "KH", "CM", "CA", "BQ", "KY", "CF", "TD", "CL", "CX", "CC", "CO", "KM", "CK", "CR",
+    "CI", "HR", "CW", "CZ", "CD", "DK", "DJ", "DM", "DO", "EC", "EG", "SV", "GQ", "ER", "EE", "SZ",
+    "ET", "FK", "FO", "FJ", "FI", "FR", "GF", "PF", "TF", "GA", "GE", "DE", "GH", "GI", "GR", "GL",
+    "GD", "GP", "GU", "GT", "GG", "GN", "GW", "GY", "HT", "HM", "HN", "HU", "IS", "IN", "ID", "IQ",
+    "IE", "IM", "IL", "IT", "JM", "JP", "JE", "JO", "KZ", "KE", "KI", "XK", "KW", "KG", "LA", "LV",
+    "LB", "LS", "LR", "LY", "LI", "LT", "LU", "MG", "MW", "MY", "MV", "ML", "MT", "MH", "MQ", "MR",
+    "MU", "YT", "MX", "FM", "MD", "MC", "MN", "ME", "MS", "MA", "MZ", "MM", "NA", "NR", "NP", "NL",
+    "NC", "NZ", "NI", "NE", "NG", "NU", "NF", "MK", "MP", "NO", "OM", "PK", "PW", "PS", "PA", "PG",
+    "PY", "PE", "PH", "PN", "PL", "PT", "PR", "QA", "CY", "CG", "RE", "RO", "RW", "BL", "SH", "KN",
+    "LC", "MF", "PM", "VC", "WS", "SM", "ST", "SA", "SN", "RS", "SC", "SL", "SG", "SX", "SK", "SI",
+    "SB", "SO", "ZA", "GS", "KR", "SS", "ES", "LK", "SD", "SR", "SJ", "SE", "CH", "TW", "TJ", "TZ",
+    "TH", "BS", "GM", "TL", "TG", "TK", "TO", "TT", "TN", "TR", "TM", "TC", "TV", "VI", "UG", "UA",
+    "AE", "GB", "US", "UM", "UY", "UZ", "VU", "VA", "VE", "VN", "WF", "EH", "YE", "ZM", "ZW",
 ];
 
 /// ChatGPT — Cloudflare trace for location + VPN check + rate limit
 pub async fn check_chatgpt(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://chatgpt.com/cdn-cgi/trace").send().await?;
+    let resp = client
+        .get("https://chatgpt.com/cdn-cgi/trace")
+        .send()
+        .await?;
     let body = resp.text().await?;
 
     let loc = match extract_cf_loc(&body) {
         Some(l) => l,
-        None => return Ok(item("ChatGPT", UnlockStatus::Unexpected, "", "No loc in trace")),
+        None => {
+            return Ok(item(
+                "ChatGPT",
+                UnlockStatus::Unexpected,
+                "",
+                "No loc in trace",
+            ))
+        }
     };
 
     // Second request to check VPN blocking and rate limit
@@ -74,10 +77,20 @@ pub async fn check_chatgpt(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     let body2 = resp2.text().await?;
 
     if body2.contains("VPN") {
-        return Ok(item("ChatGPT", UnlockStatus::Banned, &loc.to_lowercase(), "VPN Blocked"));
+        return Ok(item(
+            "ChatGPT",
+            UnlockStatus::Banned,
+            &loc.to_lowercase(),
+            "VPN Blocked",
+        ));
     }
     if status2 == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Ok(item("ChatGPT", UnlockStatus::Restricted, &loc.to_lowercase(), "429 Rate limit"));
+        return Ok(item(
+            "ChatGPT",
+            UnlockStatus::Restricted,
+            &loc.to_lowercase(),
+            "429 Rate limit",
+        ));
     }
     if loc == "T1" {
         return Ok(item("ChatGPT", UnlockStatus::Ok, "tor", ""));
@@ -95,7 +108,14 @@ pub async fn check_claude(client: &reqwest::Client) -> anyhow::Result<UnlockItem
 
     let loc = match extract_cf_loc(&body) {
         Some(l) => l,
-        None => return Ok(item("Claude", UnlockStatus::Unexpected, "", "No loc in trace")),
+        None => {
+            return Ok(item(
+                "Claude",
+                UnlockStatus::Unexpected,
+                "",
+                "No loc in trace",
+            ))
+        }
     };
 
     if loc == "T1" {
@@ -113,7 +133,12 @@ pub async fn check_copilot(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("Copilot", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Copilot", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Copilot",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -170,6 +195,11 @@ pub async fn check_perplexity(client: &reqwest::Client) -> anyhow::Result<Unlock
     if resp.status().is_success() {
         Ok(item("Perplexity", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Perplexity", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Perplexity",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }

@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 
 /// V2EX — check accessibility
 pub async fn check_v2ex(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
@@ -9,6 +9,11 @@ pub async fn check_v2ex(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if status.is_success() {
         Ok(item("V2EX", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("V2EX", UnlockStatus::No, "", &format!("HTTP {}", status)))
+        Ok(item(
+            "V2EX",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", status),
+        ))
     }
 }

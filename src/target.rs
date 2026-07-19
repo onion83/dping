@@ -1,13 +1,13 @@
 /// Parsed target information extracted from URL or hostname
 #[derive(Debug, Clone)]
 pub struct ParsedTarget {
-    pub host: String,           // 主机名、IP 或 IPv6 地址（不含括号）
-    pub port: Option<u16>,      // 端口（URL 中指定时）
-    pub ssl: Option<bool>,      // 是否 HTTPS（URL 中指定时）
-    pub http_path: String,      // 路径（URL 中指定时，默认 "/"）
-    pub is_ip: bool,            // 是否是 IP 地址（v4 或 v6）
-    pub is_ipv6: bool,          // 是否是 IPv6 地址
-    pub original: String,       // 原始 target 字符串
+    pub host: String,      // 主机名、IP 或 IPv6 地址（不含括号）
+    pub port: Option<u16>, // 端口（URL 中指定时）
+    pub ssl: Option<bool>, // 是否 HTTPS（URL 中指定时）
+    pub http_path: String, // 路径（URL 中指定时，默认 "/"）
+    pub is_ip: bool,       // 是否是 IP 地址（v4 或 v6）
+    pub is_ipv6: bool,     // 是否是 IPv6 地址
+    pub original: String,  // 原始 target 字符串
 }
 
 impl ParsedTarget {
@@ -54,7 +54,7 @@ pub fn parse_target(target: &str, default_path: &str) -> ParsedTarget {
 
             // 清理 IPv6 地址的方括号
             let clean_host = if host.starts_with('[') && host.ends_with(']') {
-                host[1..host.len()-1].to_string()
+                host[1..host.len() - 1].to_string()
             } else {
                 host
             };
@@ -63,7 +63,11 @@ pub fn parse_target(target: &str, default_path: &str) -> ParsedTarget {
                 host: clean_host,
                 port,
                 ssl,
-                http_path: if path.is_empty() { "/".to_string() } else { path },
+                http_path: if path.is_empty() {
+                    "/".to_string()
+                } else {
+                    path
+                },
                 is_ip,
                 is_ipv6,
                 original,
@@ -111,7 +115,7 @@ pub fn parse_target(target: &str, default_path: &str) -> ParsedTarget {
 
     // 不是 URL，当作裸主机名处理
     let (clean_host, is_ipv6) = if target.starts_with('[') && target.ends_with(']') {
-        let inner = &target[1..target.len()-1];
+        let inner = &target[1..target.len() - 1];
         (inner.to_string(), ParsedTarget::is_ipv6_addr(inner))
     } else {
         (target.to_string(), ParsedTarget::is_ipv6_addr(target))

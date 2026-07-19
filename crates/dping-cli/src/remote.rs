@@ -1,11 +1,11 @@
 use anyhow::{Context, Result};
+use dping::noise;
 use futures::StreamExt;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::path::Path;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use url::form_urlencoded;
-use dping::noise;
 
 use crate::client::tunnel_endpoint;
 use crate::noise_http;
@@ -60,7 +60,9 @@ pub async fn download(
             let pb = ProgressBar::new(0);
             pb.set_style(
                 ProgressStyle::default_bar()
-                    .template("{msg}\n{wide_bar} {bytes}/{total_bytes} ({bytes_per_sec}) ETA: {eta}")
+                    .template(
+                        "{msg}\n{wide_bar} {bytes}/{total_bytes} ({bytes_per_sec}) ETA: {eta}",
+                    )
                     .unwrap()
                     .progress_chars("=>-"),
             );
@@ -80,38 +82,48 @@ pub async fn download(
             })
         };
 
-        let (status, body) = noise_http::tunnel_request(
-            &ep,
-            &psk,
-            "GET",
-            &path,
-            None,
-            None,
-            &[],
-            &ua,
-            on_progress,
-        )
-        .await
-        .context("Noise tunnel download failed")?;
-
-        // Do NOT save error responses as the downloaded file (a 404/500 JSON
-        // body would otherwise be written to disk looking like real data).
-        if status != 200 {
-            let msg = serde_json::from_slice::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|v| v.get("message").map(|m| m.as_str().unwrap_or("").to_string()))
-                .filter(|m| !m.is_empty())
-                .unwrap_or_else(|| String::from_utf8_lossy(&body).chars().take(200).collect());
-            anyhow::bail!("Server returned error ({}): {}", status, msg);
-        }
-
         let output_path = dest_path.join(&filename);
         if !silent {
             eprintln!("Saving to: {}", output_path.display());
         }
-        tokio::fs::write(&output_path, &body)
+
+        // Stream directly to file via tunnel_download — avoids buffering
+        // the entire response body in memory (prevents OOM on large files).
+        let mut file = tokio::fs::File::create(&output_path)
             .await
-            .with_context(|| format!("Failed to write {}", output_path.display()))?;
+            .with_context(|| format!("Failed to create {}", output_path.display()))?;
+
+        if let Err(e) = noise_http::tunnel_download(
+            &noise_http::TunnelRequest {
+                endpoint: &ep,
+                psk: &psk,
+                method: "GET",
+                path_and_query: &path,
+                body: None,
+                content_type: None,
+                extra_headers: &[],
+                user_agent: &ua,
+                on_progress,
+            },
+            &mut file,
+        )
+        .await
+        {
+            // Remove the empty/partial file so a failed download (404, network
+            // error, mid-stream abort) never leaves a plausible-looking file
+            // behind on disk.
+            drop(file);
+            let _ = tokio::fs::remove_file(&output_path).await;
+            return Err(e).context("Noise tunnel download failed");
+        }
+
+        // Flush to ensure all data is on disk before reading file size.
+        file.flush().await?;
+        drop(file);
+
+        let file_size = std::fs::metadata(&output_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
 
         pb.finish_with_message(format!("Downloaded {}", filename));
 
@@ -119,14 +131,16 @@ pub async fn download(
             eprintln!(
                 "Download complete: {} ({})",
                 output_path.display(),
-                format_size(body.len() as u64)
+                format_size(file_size)
             );
         }
         return Ok(());
     }
 
     // --- Plaintext (no encryption) ---
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(3600)).build()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3600))
+        .build()?;
     let encoded_source: String = form_urlencoded::byte_serialize(source.as_bytes()).collect();
     let full_url = format!("http://{}/remote/get?source={}", endpoint, encoded_source);
 
@@ -243,7 +257,9 @@ pub async fn upload(
     if let Some(key) = enc_key {
         let psk = noise::derive_psk(key);
         let ep = tunnel_endpoint(endpoint, noise_port);
-        let file_bytes = tokio::fs::read(path).await.context("Failed to read local file")?;
+        let file_bytes = tokio::fs::read(path)
+            .await
+            .context("Failed to read local file")?;
         let file_size = file_bytes.len() as u64;
 
         let encoded_dest: String = form_urlencoded::byte_serialize(dest.as_bytes()).collect();
@@ -259,24 +275,24 @@ pub async fn upload(
 
         let pb = build_progress_bar(silent, file_size, "Uploading", &filename);
 
-        let (_status, body) = noise_http::tunnel_request(
-            &ep,
-            &psk,
-            "PUT",
-            &path_and_query,
-            Some(file_bytes),
-            Some("application/octet-stream"),
-            &extra_headers,
-            &ua,
-            None,
-        )
+        let (_status, body) = noise_http::tunnel_request(&noise_http::TunnelRequest {
+            endpoint: &ep,
+            psk: &psk,
+            method: "PUT",
+            path_and_query: &path_and_query,
+            body: Some(file_bytes),
+            content_type: Some("application/octet-stream"),
+            extra_headers: &extra_headers,
+            user_agent: &ua,
+            on_progress: None,
+        })
         .await
         .context("Noise tunnel upload failed")?;
 
         pb.finish_with_message(format!("Uploaded {}", filename));
 
-        let resp_body: serde_json::Value = serde_json::from_slice(&body)
-            .context("Failed to parse server response")?;
+        let resp_body: serde_json::Value =
+            serde_json::from_slice(&body).context("Failed to parse server response")?;
 
         let remote_path = resp_body
             .get("path")
@@ -285,7 +301,10 @@ pub async fn upload(
         let remote_size = resp_body.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
 
         if debug {
-            eprintln!("[debug] response: {}", serde_json::to_string_pretty(&resp_body)?);
+            eprintln!(
+                "[debug] response: {}",
+                serde_json::to_string_pretty(&resp_body)?
+            );
         }
 
         if !silent {
@@ -296,9 +315,14 @@ pub async fn upload(
     }
 
     // --- Plaintext (no encryption) ---
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(3600)).build()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3600))
+        .build()?;
     let url = format!("http://{}/remote/put", endpoint);
-    let file_size = tokio::fs::metadata(path).await.context("Failed to stat file")?.len();
+    let file_size = tokio::fs::metadata(path)
+        .await
+        .context("Failed to stat file")?
+        .len();
 
     if debug {
         eprintln!("[debug] PUT {}?dest={}", url, dest);
@@ -307,7 +331,9 @@ pub async fn upload(
 
     let pb = build_progress_bar(silent, file_size, "Uploading", &filename);
 
-    let file = tokio::fs::File::open(path).await.context("Failed to open local file")?;
+    let file = tokio::fs::File::open(path)
+        .await
+        .context("Failed to open local file")?;
     let pb_clone = pb.clone();
     let stream = tokio_util::io::ReaderStream::new(file).map(move |chunk| {
         if let Ok(ref data) = chunk {
@@ -351,13 +377,13 @@ pub async fn upload(
         .get("path")
         .and_then(|v| v.as_str())
         .unwrap_or("unknown");
-    let remote_size = resp_body
-        .get("size")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
+    let remote_size = resp_body.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
 
     if debug {
-        eprintln!("[debug] response: {}", serde_json::to_string_pretty(&resp_body)?);
+        eprintln!(
+            "[debug] response: {}",
+            serde_json::to_string_pretty(&resp_body)?
+        );
     }
 
     if !silent {

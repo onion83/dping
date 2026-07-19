@@ -25,4 +25,7 @@
 *.tmp
 *.temp
 
+# 测试报告（生成产物）
+/apitest/test-report.md
+
 /vendor

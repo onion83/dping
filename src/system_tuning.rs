@@ -74,7 +74,9 @@ impl SystemTuningGuard {
                 if debug {
                     eprintln!(
                         "[tuning] net.core.rmem_max: {} -> {} (current too low for {} KiB buffers)",
-                        current, target, desired / 1024
+                        current,
+                        target,
+                        desired / 1024
                     );
                 }
                 if write_sysctl("net.core.rmem_max", target) {
@@ -87,7 +89,9 @@ impl SystemTuningGuard {
                         "[warn] Failed to set net.core.rmem_max (need root?). \
                          UDP recv buffer will be capped at {} ({} KiB). \
                          Fix: sudo sysctl -w net.core.rmem_max={}",
-                        current, current / 1024, target
+                        current,
+                        current / 1024,
+                        target
                     );
                 }
             }
@@ -101,7 +105,9 @@ impl SystemTuningGuard {
                 if debug {
                     eprintln!(
                         "[tuning] net.core.wmem_max: {} -> {} (current too low for {} KiB buffers)",
-                        current, target, desired / 1024
+                        current,
+                        target,
+                        desired / 1024
                     );
                 }
                 if write_sysctl("net.core.wmem_max", target) {
@@ -114,7 +120,9 @@ impl SystemTuningGuard {
                         "[warn] Failed to set net.core.wmem_max (need root?). \
                          UDP send buffer will be capped at {} ({} KiB). \
                          Fix: sudo sysctl -w net.core.wmem_max={}",
-                        current, current / 1024, target
+                        current,
+                        current / 1024,
+                        target
                     );
                 }
             }
@@ -171,15 +179,10 @@ impl SystemTuningGuard {
                 if let Some(msb) = maxsockbuf {
                     if msb < target * 2 {
                         if debug {
-                            eprintln!(
-                                "[tuning] kern.ipc.maxsockbuf: {} -> {}",
-                                msb, target * 2
-                            );
+                            eprintln!("[tuning] kern.ipc.maxsockbuf: {} -> {}", msb, target * 2);
                         }
-                        if write_sysctl("kern.ipc.maxsockbuf", target * 2) {
-                            if debug {
-                                eprintln!("[tuning] kern.ipc.maxsockbuf set to {}", target * 2);
-                            }
+                        if write_sysctl("kern.ipc.maxsockbuf", target * 2) && debug {
+                            eprintln!("[tuning] kern.ipc.maxsockbuf set to {}", target * 2);
                         }
                     }
                 }
@@ -333,7 +336,10 @@ pub fn check_buffer_limits(desired_recv: usize, desired_send: usize) -> Vec<Stri
                 warnings.push(format!(
                     "net.core.rmem_max={} ({} KiB) < desired {} KiB → \
                      sysctl -w net.core.rmem_max={}",
-                    v, v / 1024, desired_recv / 1024, desired_recv
+                    v,
+                    v / 1024,
+                    desired_recv / 1024,
+                    desired_recv
                 ));
             }
         }
@@ -342,7 +348,10 @@ pub fn check_buffer_limits(desired_recv: usize, desired_send: usize) -> Vec<Stri
                 warnings.push(format!(
                     "net.core.wmem_max={} ({} KiB) < desired {} KiB → \
                      sysctl -w net.core.wmem_max={}",
-                    v, v / 1024, desired_send / 1024, desired_send
+                    v,
+                    v / 1024,
+                    desired_send / 1024,
+                    desired_send
                 ));
             }
         }
@@ -352,7 +361,10 @@ pub fn check_buffer_limits(desired_recv: usize, desired_send: usize) -> Vec<Stri
                 warnings.push(format!(
                     "net.inet.udp.recvspace={} ({} KiB) < desired {} KiB → \
                      sysctl -w net.inet.udp.recvspace={}",
-                    v, v / 1024, desired_recv / 1024, desired_recv
+                    v,
+                    v / 1024,
+                    desired_recv / 1024,
+                    desired_recv
                 ));
             }
         }
@@ -361,7 +373,10 @@ pub fn check_buffer_limits(desired_recv: usize, desired_send: usize) -> Vec<Stri
                 warnings.push(format!(
                     "net.inet.udp.sendspace={} ({} KiB) < desired {} KiB → \
                      sysctl -w net.inet.udp.sendspace={}",
-                    v, v / 1024, desired_send / 1024, desired_send
+                    v,
+                    v / 1024,
+                    desired_send / 1024,
+                    desired_send
                 ));
             }
         }

@@ -80,13 +80,13 @@ pub struct SslinfoContent {
 /// Content for httpload (download/upload) results
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HttploadContent {
-    pub load_type: String,       // "download" or "upload"
-    pub coroutine: u32,          // number of concurrent connections
-    pub duration_ms: u64,        // actual test duration in ms
-    pub total_bytes: u64,        // total bytes transferred
-    pub avg_mbps: f64,           // average speed in Mbps
-    pub p95_mbps: f64,           // P95 speed in Mbps (per-second throughput samples)
-    pub p99_mbps: f64,           // P99 speed in Mbps
+    pub load_type: String, // "download" or "upload"
+    pub coroutine: u32,    // number of concurrent connections
+    pub duration_ms: u64,  // actual test duration in ms
+    pub total_bytes: u64,  // total bytes transferred
+    pub avg_mbps: f64,     // average speed in Mbps
+    pub p95_mbps: f64,     // P95 speed in Mbps (per-second throughput samples)
+    pub p99_mbps: f64,     // P99 speed in Mbps
 }
 
 /// Single media unlock test result

@@ -4,6 +4,90 @@
 
 ---
 
+## 2026-07-19（2）
+
+### fix: GLM 重构评估修补 + clippy 存量警告清零
+
+**变更内容**：
+
+1. **GLM 重构缺陷修补**（评估发现 4 处）：
+   - `.github/workflows/ci.yml` 为 0 字节空文件（HISTORY 声称有完整 CI 但未写入），补全 fmt/clippy/test + Linux musl/macOS x64/arm64 构建矩阵。
+   - `remote.rs` 流式下载回归：文件在请求前创建，下载失败（404/网络中断）会残留空文件或半截文件；改为失败时清理。
+   - `docs/unlock-check-platforms.md` 别名数 "32个" 改为实测的 30 个。
+   - `security.rs` 门禁函数复用自身导出的 `is_loopback`。
+
+2. **clippy 存量警告 28 → 0**（CI 升级为 `-D warnings` 强制）：
+   - `config.rs`：4 个手写 Default 实现改为 `#[derive(Default)]`。
+   - `noise_http.rs`：9/10 参数的 `tunnel_request`/`tunnel_download` 收敛为 `TunnelRequest` 参数结构体（4 个调用点同步更新）。
+   - `tui.rs`：8 参数的 `render_speedtest_results` 改为接收 `&SpeedtestArgs`（展示参数已在其中）。
+   - `client.rs`：两处 `loop { match timeout ... }` 改 `while let`。
+   - server `remote.rs`：`Result<(), Response>` 大 Err 变体改 `Option<Response>`（`remote_enc_violation`）。
+   - 杂项：`io::Error::other`、char 数组匹配、needless deref、doc 注释格式、可折叠 if。
+   - 全仓库执行 `cargo fmt`（此前未统一格式，CI fmt 检查将强制）。
+
+**验证**：`cargo clippy --workspace --all-targets -- -D warnings` 零警告；74 测试全过；冒烟：8MB 流式下载 MD5 一致、404 不残留文件、隧道 probe 正常。
+
+---
+
+## 2026-07-19
+
+### review-fix: 全项目 review 后修复所有 P0-P2 问题
+
+**P0 Bug 修复**：
+
+1. **`regeions` 拼写修复** (`src/config.rs`)：为 `UnlockServerConfig` 和 `UnlockClientConfig` 的 `regeions` 字段添加 `alias = "regions"`，YAML 配置现在同时接受 `regeions`（旧）和 `regions`（新）两种写法，实现平滑迁移。
+2. **tui.rs 字节切片 panic 修复** (`crates/dping-cli/src/tui.rs:1028`)：`&r[..2]` 改为 `r.chars().take(2).collect()`，避免多字节 UTF-8 字符导致 panic。
+3. **UDP speedtest out_of_order/duplicate 指标修复** (`crates/dping-cli/src/client.rs`)：`udp_download` 返回类型从 5 元组扩展为 7 元组，增加 `out_of_order` 和 `duplicate`；`run_udp_speedtest_single` 所有分支（dl/ul/both/pair）适配新返回类型，`SpeedtestResult` 使用实际收集值替代硬编码 0。
+4. **tui.rs 字节长度 vs 字符数不一致修复** (`crates/dping-cli/src/tui.rs:933`)：`issuer.len() > 20`（字节）改为 `issuer_chars.len() > 20`（字符数），与 `chars().take(20)` 一致。
+5. **并行 speedtest 失败静默丢弃修复** (`crates/dping-cli/src/client.rs`)：`run_speedtest` 的 endpoint 循环从 `?` 传播错误改为容错模式——单个 endpoint 失败输出 `[warn]` 并继续测试其他 endpoint；同时修复 `rsplit_once(':').unwrap()` 改为 `ok_or_else()` 安全处理。
+
+**P2 代码质量修复**：
+
+6. 移除 `run_speedtest` 未使用的 `_data: &str` 参数及其调用处。
+7. `--ssl` 参数改为 `num_args = 0..=1, default_missing_value = "true"`，支持 `--ssl`（无值）和 `--ssl false` 两种形式。
+8. `examples/dping-cli.yaml` 中私有 IP/域名替换为 RFC 5737 TEST-NET 地址和 example.com；unlock 注释从"124 个平台"更新为"170+ 平台"。
+9. server fallback 从 403 改为 404，避免暴露端点存在性。
+10. Makefile Ansible 路径从硬编码改为 `?=` 可配置。
+11. `shell/windows.rs` 添加模块文档标注 Windows 支持限制（用户切换未实现）。
+
+**P2 资源管理修复**：
+
+12. **Noise 隧道流式下载** (`crates/dping-cli/src/noise_http.rs`)：新增 `tunnel_download` 函数，流式写入 writer 避免大文件 OOM；`remote.rs` 下载路径改用 `tunnel_download` 直接写入文件。
+13. **并行上传 join_all** (`crates/dping-cli/src/main.rs`)：从 `handle.await??`（首个失败中断）改为收集所有错误后统一输出，避免已启动的上传任务继续运行产生不必要负载。
+
+**P2 文档清理**：
+
+14. 删除 `docs/CHANGELOG_2026-06-26.md`（严重过时，展示已废弃配置格式）。
+15. 删除 `docs/Makefile`（旧项目 rust-speedtest 遗留）。
+16. `docs/CODE_REVIEW.md` 顶部标注"已过时 — 所有问题已修复"。
+17. `docs/unlock-check-platforms.md` 中 `unlockcheck` 命令名更新为 `unlock`；平台数从 170 更新为 180。
+18. `README.md` 平台数从 179 更新为 210（180 主 + 30 别名）。
+19. `TODO.md` 平台数从 124 更新为 180。
+20. `.gitignore` 添加 `/apitest/test-report.md`（生成产物）。
+
+**P1 单元测试补充**：
+
+21. `src/config.rs`：新增 8 个测试（ServerConfig 默认值/YAML 解析、regeions/regions alias、ClientConfig、Config 枚举、EncryptConfig、legacy algorithm 忽略）。
+22. `src/params.rs`：新增 8 个测试（clamp_enum、parse_inet、parse_dns、parse_path、parse_method、UDP/TCP 控制常量）。
+23. `crates/dping-cli/src/client.rs`：新增 8 个测试（parse_udp_ctrl PROG/RESULT/无前缀/超长/格式错误、UdpSeqTracker 基本/丢包/重复）。
+24. `crates/dping-server/src/security.rs`：新增 6 个测试（安全门禁各种场景、is_loopback）。
+
+**P1 CI/CD**：
+
+25. 新增 `.github/workflows/ci.yml`：fmt 检查 + clippy + test + 多平台构建（Linux musl、macOS x64/arm64）。
+
+**P1 文件拆分（部分）**：
+
+26. 提取 `crates/dping-server/src/security.rs` 模块：`enforce_dangerous_feature_gate` 和 `is_loopback` 函数从 main.rs 提取，含 6 个单元测试。完整的大文件拆分（client.rs/tui.rs/main.rs）建议后续分步进行。
+
+**Cargo.toml**：
+
+27. 添加 `[dev-dependencies] serde_yaml.workspace = true` 支持 lib 测试。
+
+**测试结果**：74 个测试全部通过（lib 60 + cli 8 + server 6）。
+
+---
+
 ## 2026-07-18（2）
 
 ### refactor(encryption)!: 移除 legacy X-Enc 应用层加密，只保留 Noise transport 隧道

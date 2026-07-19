@@ -1,6 +1,6 @@
-use dping::config::SpeedtestServerConfig;
 use dping::config::SpeedtestParams;
-use dping::params::{TCP_CTRL_MAGIC, CTRL_PROG, CTRL_RESULT, TCP_CTRL_MSG_LEN};
+use dping::config::SpeedtestServerConfig;
+use dping::params::{CTRL_PROG, CTRL_RESULT, TCP_CTRL_MAGIC, TCP_CTRL_MSG_LEN};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,7 +19,10 @@ const DEFAULT_DURATION_SECS: u64 = 10;
 /// Hard upper bound on test duration to prevent abuse.
 const MAX_DURATION_SECS: u64 = 120;
 
-pub async fn run_tcp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -> anyhow::Result<()> {
+pub async fn run_tcp_speedtest(
+    config: Arc<SpeedtestServerConfig>,
+    addr: &str,
+) -> anyhow::Result<()> {
     let addr: std::net::SocketAddr = addr.parse()?;
     let params = SpeedtestParams::from_tweak(&config.tweak);
 
@@ -30,11 +33,8 @@ pub async fn run_tcp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
         } else {
             socket2::Domain::IPV4
         };
-        let socket = socket2::Socket::new(
-            domain,
-            socket2::Type::STREAM,
-            Some(socket2::Protocol::TCP),
-        )?;
+        let socket =
+            socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
         if addr.is_ipv6() {
             let _ = socket.set_only_v6(false); // dual-stack
         }
@@ -123,14 +123,26 @@ async fn handle_tcp_connection(
 
     match cmd {
         "DOWNLOAD" => {
-            send_data(&mut stream, use_random, duration_secs, params.tcp_packet_size).await?;
+            send_data(
+                &mut stream,
+                use_random,
+                duration_secs,
+                params.tcp_packet_size,
+            )
+            .await?;
         }
         "UPLOAD" => {
             receive_data(&mut stream, duration_secs, params.tcp_packet_size).await?;
         }
         _ => {
             // Default: download then upload
-            send_data(&mut stream, use_random, duration_secs, params.tcp_packet_size).await?;
+            send_data(
+                &mut stream,
+                use_random,
+                duration_secs,
+                params.tcp_packet_size,
+            )
+            .await?;
             receive_data(&mut stream, duration_secs, params.tcp_packet_size).await?;
         }
     }
@@ -150,7 +162,12 @@ fn build_ctrl_msg(msg_type: u8, byte_count: u64) -> [u8; TCP_CTRL_MSG_LEN] {
 /// Stream data to the client for `duration_secs` seconds, counting bytes sent.
 /// At deadline, append a RESULT control message (17 bytes) so the client can
 /// compare its received count with the server's sent count. Then shutdown.
-async fn send_data(stream: &mut TcpStream, use_random: bool, duration_secs: u64, chunk_size: usize) -> anyhow::Result<()> {
+async fn send_data(
+    stream: &mut TcpStream,
+    use_random: bool,
+    duration_secs: u64,
+    chunk_size: usize,
+) -> anyhow::Result<()> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(duration_secs);
     let mut rng = fastrand::Rng::new();
 
@@ -184,7 +201,11 @@ async fn send_data(stream: &mut TcpStream, use_random: bool, duration_secs: u64,
 /// (or until the client closes the connection). Counts bytes received and
 /// sends periodic PROG control messages every 1s on the reverse channel,
 /// then a final RESULT when EOF/timeout is observed.
-async fn receive_data(stream: &mut TcpStream, duration_secs: u64, chunk_size: usize) -> anyhow::Result<()> {
+async fn receive_data(
+    stream: &mut TcpStream,
+    duration_secs: u64,
+    chunk_size: usize,
+) -> anyhow::Result<()> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(duration_secs);
     let mut buf = vec![0u8; chunk_size];
     let mut bytes_received: u64 = 0;

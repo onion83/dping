@@ -12,9 +12,12 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         &params.target,
         params.dns.as_deref(),
         params.inet.as_deref(),
-    ).await?;
-    
-    let target_ip = dns_result.resolve_ips.first()
+    )
+    .await?;
+
+    let target_ip = dns_result
+        .resolve_ips
+        .first()
         .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", params.target))?
         .clone();
 
@@ -81,10 +84,9 @@ async fn do_tcping(addr: &SocketAddr, params: &ProbeParams) -> anyhow::Result<f6
 
     // Use tokio's async connect so we never block a runtime worker thread.
     // The caller in `probe()` already wraps this in an outer timeout.
-    let _stream = TcpStream::connect(addr).await
+    let _stream = TcpStream::connect(addr)
+        .await
         .map_err(|e| anyhow::anyhow!("tcping connect failed: {}", e))?;
     let elapsed = start.elapsed().as_secs_f64() * 1000.0;
     Ok(elapsed)
 }
-
-

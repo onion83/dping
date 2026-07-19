@@ -1,11 +1,11 @@
-pub mod ping;
-pub mod tcping;
-pub mod httping;
-pub mod httpcheck;
 pub mod dns;
-pub mod mtr;
-pub mod sslinfo;
+pub mod httpcheck;
+pub mod httping;
 pub mod httpload;
+pub mod mtr;
+pub mod ping;
+pub mod sslinfo;
+pub mod tcping;
 
 use dping::proto::ProbeContent;
 use hickory_resolver::config::{NameServerConfig, ResolverConfig};
@@ -52,14 +52,14 @@ pub(crate) fn get_ua(preset: &str) -> String {
 #[allow(dead_code)]
 pub struct ProbeParams {
     pub probe_type: String,
-    pub target: String,          // 解析后的纯主机名/IP
-    pub target_raw: String,      // 原始 target 字符串（可能是完整 URL）
+    pub target: String,     // 解析后的纯主机名/IP
+    pub target_raw: String, // 原始 target 字符串（可能是完整 URL）
     pub port: u16,
     pub count: u32,
     pub interval_ms: u64,
     pub timeout_ms: u64,
     pub inet: Option<String>,
-    pub tcping_mode: String,  // "syn" or "full", default "full"
+    pub tcping_mode: String, // "syn" or "full", default "full"
     pub localdns: bool,
     pub http_method: String,
     pub http_domain: Option<String>,
@@ -68,9 +68,9 @@ pub struct ProbeParams {
     pub ssl: bool,
     pub qtype: String,
     pub dns: Option<String>,
-    pub ping_mode: String,  // "os" or "native", default "native"
-    pub load_type: String,  // "download" or "upload", default "download" (httpload)
-    pub coroutine: u32,     // concurrent connections for httpload, default 5
+    pub ping_mode: String, // "os" or "native", default "native"
+    pub load_type: String, // "download" or "upload", default "download" (httpload)
+    pub coroutine: u32,    // concurrent connections for httpload, default 5
 }
 
 impl Default for ProbeParams {
@@ -141,20 +141,23 @@ pub async fn resolve_host_with_dns(
 
     if let Some(dns) = dns_server {
         // Use custom DNS server
-        let ip: std::net::IpAddr = dns.parse()
+        let ip: std::net::IpAddr = dns
+            .parse()
             .map_err(|e| anyhow::anyhow!("Invalid DNS server IP '{}': {}", dns, e))?;
-        let config = ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp_and_tcp(ip)]);
-        let resolver = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default()).build()?;
-        
+        let config =
+            ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp_and_tcp(ip)]);
+        let resolver =
+            TokioResolver::builder_with_config(config, TokioRuntimeProvider::default()).build()?;
+
         // Determine query type based on inet parameter (accept the same
         // aliases as the system-DNS path below and params::parse_inet)
         let qtype = match inet {
             Some("ipv6") | Some("v6") | Some("aaaa") => RecordType::AAAA,
             _ => RecordType::A,
         };
-        
+
         let lookup = resolver.lookup(host, qtype).await?;
-        
+
         let mut ips = Vec::new();
         for record in lookup.answers() {
             match &record.data {
@@ -167,11 +170,14 @@ pub async fn resolve_host_with_dns(
                 _ => {}
             }
         }
-        
+
         if ips.is_empty() {
-            return Err(anyhow::anyhow!("DNS resolution returned no results for '{}'", host));
+            return Err(anyhow::anyhow!(
+                "DNS resolution returned no results for '{}'",
+                host
+            ));
         }
-        
+
         Ok(DnsResolveResult {
             dns_server: dns.to_string(),
             resolve_ips: ips,
@@ -180,7 +186,7 @@ pub async fn resolve_host_with_dns(
         // Use system DNS
         let addr_str = format!("{}:0", host);
         let addrs: Vec<_> = tokio::net::lookup_host(&addr_str).await?.collect();
-        
+
         let ips: Vec<String> = match inet {
             Some("ipv4") | Some("v4") => addrs
                 .iter()
@@ -194,11 +200,11 @@ pub async fn resolve_host_with_dns(
                 .collect(),
             _ => addrs.iter().map(|a| a.ip().to_string()).collect(),
         };
-        
+
         if ips.is_empty() {
             return Err(anyhow::anyhow!("Failed to resolve host: {}", host));
         }
-        
+
         Ok(DnsResolveResult {
             dns_server: "system".to_string(),
             resolve_ips: ips,

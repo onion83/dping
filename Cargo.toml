@@ -102,6 +102,9 @@ getrandom.workspace = true
 bytesize.workspace = true
 globset.workspace = true
 
+[dev-dependencies]
+serde_yaml.workspace = true
+
 [profile.release]
 opt-level = "z"
 lto = true

@@ -7,25 +7,36 @@ pub fn clamp_enum<'a>(value: Option<&'a str>, allowed: &[&str], default: &'a str
 }
 
 /// 已知 probe 类型
-pub const PROBE_TYPES: &[&str] = &["ping","tcping","httping","httpcheck","dns","mtr","sslinfo","httpload"];
+pub const PROBE_TYPES: &[&str] = &[
+    "ping",
+    "tcping",
+    "httping",
+    "httpcheck",
+    "dns",
+    "mtr",
+    "sslinfo",
+    "httpload",
+];
 
 /// tcping_mode 枚举
-pub const TCPING_MODES: &[&str] = &["syn","full"];
+pub const TCPING_MODES: &[&str] = &["syn", "full"];
 
 /// ping_mode 枚举
-pub const PING_MODES: &[&str] = &["os","native"];
+pub const PING_MODES: &[&str] = &["os", "native"];
 
 /// HTTP 方法
-pub const HTTP_METHODS: &[&str] = &["GET","POST","PUT","DELETE","HEAD","OPTIONS","PATCH"];
+pub const HTTP_METHODS: &[&str] = &["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH"];
 
 /// User-Agent 预设
-pub const UA_PRESETS: &[&str] = &["chrome","safari","ie"];
+pub const UA_PRESETS: &[&str] = &["chrome", "safari", "ie"];
 
 /// DNS 记录类型
-pub const DNS_QTYPES: &[&str] = &["A","AAAA","CNAME","MX","TXT","NS","SOA","SRV","PTR","CAA","HTTPS","SVCB","ANY"];
+pub const DNS_QTYPES: &[&str] = &[
+    "A", "AAAA", "CNAME", "MX", "TXT", "NS", "SOA", "SRV", "PTR", "CAA", "HTTPS", "SVCB", "ANY",
+];
 
 /// load_type 枚举 (httpload)
-pub const LOAD_TYPES: &[&str] = &["download","upload"];
+pub const LOAD_TYPES: &[&str] = &["download", "upload"];
 
 /// inet 参数解析，无效值返回 None（走自动检测）
 pub fn parse_inet(value: Option<&str>) -> Option<String> {
@@ -38,9 +49,7 @@ pub fn parse_inet(value: Option<&str>) -> Option<String> {
 
 /// dns 参数解析，非合法 IP 返回 None（回退系统 DNS）
 pub fn parse_dns(value: Option<&str>) -> Option<String> {
-    value.and_then(|v| {
-        v.parse::<std::net::IpAddr>().ok().map(|_| v.to_string())
-    })
+    value.and_then(|v| v.parse::<std::net::IpAddr>().ok().map(|_| v.to_string()))
 }
 
 /// path 参数解析，不以 / 开头自动补全
@@ -83,3 +92,71 @@ pub const UDP_CTRL_CHALLENGE: &str = "CHALLENGE";
 pub const UDP_CTRL_READY: &str = "READY";
 /// UDP 控制包最大长度阈值（短于此值视为控制包）
 pub const UDP_CTRL_MAX_LEN: usize = 64;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_clamp_enum_valid() {
+        assert_eq!(clamp_enum(Some("syn"), TCPING_MODES, "full"), "syn");
+        assert_eq!(clamp_enum(Some("full"), TCPING_MODES, "syn"), "full");
+    }
+
+    #[test]
+    fn test_clamp_enum_invalid() {
+        assert_eq!(clamp_enum(Some("invalid"), TCPING_MODES, "full"), "full");
+        assert_eq!(clamp_enum(None, TCPING_MODES, "full"), "full");
+    }
+
+    #[test]
+    fn test_parse_inet() {
+        assert_eq!(parse_inet(Some("ipv4")), Some("ipv4".to_string()));
+        assert_eq!(parse_inet(Some("v4")), Some("ipv4".to_string()));
+        assert_eq!(parse_inet(Some("ipv6")), Some("ipv6".to_string()));
+        assert_eq!(parse_inet(Some("v6")), Some("ipv6".to_string()));
+        assert_eq!(parse_inet(Some("invalid")), None);
+        assert_eq!(parse_inet(None), None);
+    }
+
+    #[test]
+    fn test_parse_dns() {
+        assert_eq!(parse_dns(Some("8.8.8.8")), Some("8.8.8.8".to_string()));
+        assert_eq!(parse_dns(Some("::1")), Some("::1".to_string()));
+        assert_eq!(parse_dns(Some("not-an-ip")), None);
+        assert_eq!(parse_dns(None), None);
+    }
+
+    #[test]
+    fn test_parse_path() {
+        assert_eq!(parse_path(Some("/api/v1")), "/api/v1");
+        assert_eq!(parse_path(Some("api/v1")), "/api/v1");
+        assert_eq!(parse_path(None), "/");
+    }
+
+    #[test]
+    fn test_parse_method() {
+        assert_eq!(parse_method(Some("get")), "GET");
+        assert_eq!(parse_method(Some("POST")), "POST");
+        assert_eq!(parse_method(Some("invalid")), "GET");
+        assert_eq!(parse_method(None), "GET");
+    }
+
+    #[test]
+    fn test_udp_ctrl_constants() {
+        assert_eq!(UDP_CTRL_PROG, "PROG");
+        assert_eq!(UDP_CTRL_RESULT, "RESULT");
+        assert_eq!(UDP_CTRL_DONE, b"DONE");
+        assert_eq!(UDP_CTRL_CHALLENGE, "CHALLENGE");
+        assert_eq!(UDP_CTRL_READY, "READY");
+        assert_eq!(UDP_CTRL_MAX_LEN, 64);
+    }
+
+    #[test]
+    fn test_tcp_ctrl_constants() {
+        assert_eq!(TCP_CTRL_MAGIC, b"DPINGCTR");
+        assert_eq!(CTRL_PROG, 1);
+        assert_eq!(CTRL_RESULT, 2);
+        assert_eq!(TCP_CTRL_MSG_LEN, 17);
+    }
+}

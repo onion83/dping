@@ -21,7 +21,10 @@ fn is_ipv6_supported() -> bool {
 /// Start speedtest servers on configured ports (non-blocking spawn)
 /// Both speedtest and iperf3 use `enable` field to control activation.
 /// `bind_ips`: if empty, tries IPv6 dual-stack [::] first, falls back to 0.0.0.0.
-pub async fn start_speedtest_servers(config: Arc<SpeedtestServerConfig>, bind_ips: Vec<String>) -> anyhow::Result<()> {
+pub async fn start_speedtest_servers(
+    config: Arc<SpeedtestServerConfig>,
+    bind_ips: Vec<String>,
+) -> anyhow::Result<()> {
     let active_ports: Vec<u16> = config.port.iter().copied().filter(|p| *p != 0).collect();
     if active_ports.is_empty() {
         tracing::info!("Speedtest server disabled (no active ports)");

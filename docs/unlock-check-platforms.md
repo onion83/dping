@@ -54,28 +54,28 @@
 
 ```bash
 # 检测单个平台
-dping-cli unlockcheck --platform Netflix
+dping-cli unlock --platform Netflix
 
 # 检测多个平台（逗号分隔）
-dping-cli unlockcheck --platform Netflix,YouTube,TikTok
+dping-cli unlock --platform Netflix,YouTube,TikTok
 
 # 按平台组检测
-dping-cli unlockcheck --platform-group video
+dping-cli unlock --platform-group video
 
 # 按区域检测
-dping-cli unlockcheck --region na
+dping-cli unlock --region na
 
 # 组合使用（平台组 + 区域）
-dping-cli unlockcheck --platform-group anime --region jp
+dping-cli unlock --platform-group anime --region jp
 
 # 检测所有平台
-dping-cli unlockcheck --platform all
+dping-cli unlock --platform all
 
 # 列出所有支持的平台
-dping-cli unlockcheck --list-platform
+dping-cli unlock --list-platform
 
 # 自定义并发数和超时
-dping-cli unlockcheck --platform Netflix --coroutine 10 --timeout 5
+dping-cli unlock --platform Netflix --coroutine 10 --timeout 5
 ```
 
 ### API 端点
@@ -176,10 +176,10 @@ Stan, 10 Play, 7Plus, 9Now, ABC iView, Neon, ThreeNow, DocPlay, Kayo Sports, Opt
 
 ### 所有平台（按字母顺序）
 
-**主平台**（170个）：
+**主平台**（180个）：
 10 Play, 4GTV, 7Plus, 9Now, A&E TV, ABC iView, Abema, Acorn TV, AIS Play, Amazon Music, Amazon Prime Video, AMC+, Amediateka, AnimeFesta, Apple TV+, Apple Music, Bahamut Anime, BBC iPlayer, BiliBili, Bing, BritBox, Canal+, Catchplay, CBC Gem, Channel 4, Channel 5, Channel 9, ChatGPT, Claude, Clip TV, Copilot, Coupang Play, Copilot, Crave, Crunchyroll, CW TV, D Anime Store, Dazn, Deezer, DirecTV GO, DirecTV Stream, Discovery+, Discovery+ UK, Disney+, DMM, DMM TV, DocPlay, DSTV, EA Play, EncoreTVB, Epic Games, ErogameScape, ESPN+, Eurosport RO, FOX, France TV, FridayVideo, Fubo TV, FOD, FXNOW, Funimation, Galaxy Play, Gemini, GOG, Google Play Store, HamiVideo, HBO Max, Hotstar, Hoy TV, Hulu, Hulu Japan, ITVX, iQiYi, JioCinema, J:COM On Demand, Joyn, K+, Kancolle, Karaoke@DAM, Kayo Sports, KBS, KKTV, KOCOWA+, Lemino, LiTV, LineTV, Maori TV, Max, MeWatch, MGM+, MGStage, Molotov, Mora, Movistar Plus+, Music.jp, MX Player, MyTVSuper, MyVideo, NBA TV, NBC TV, Neon, Netflix, Netflix CDN, NFL+, NHK+, NicoNico, Nintendo eShop, NLZIET, NPO Start Plus, NowGG, Ofiii, Optus Sports, Pandora, Paramount+, Panda TV, Peacock, Perplexity, Philo, PlayStation, Pluto TV, Plex, Pretty Derby, PJSK, Princess Connect Re:Dive Japan, Radiko, Rai Play, Rakuten Magazine, Rakuten TV, Reddit, Roku Channel, SBS on Demand, Setanta Sports, Shudder, Sky CH, Sky DE, Sky Go, Sky Go NZ, Sky Showtime, Sling TV, Sooka, SOOP, SonyLiv, SoundCloud, Spotify, Spotv Now, Stan, Starz, Steam, TataPlay, Telasa, ThreeNow, Tidal, TikTok, TLC GO, TNTSports, TrueID, Tubi, Tving, TVBAnywhere, TVer, U-NEXT, Viaplay, Viu, ViuTV, V2EX, VideoLand, VideoMarket, Watcha, Wavve, WeTV, Wikipedia, Wowow, Xbox, YouTube, YouTube CDN, YouTube Music, YouTube Premium, YouTube TV, ZDF, Zee5
 
-**别名**（32个）：
+**别名**（30个）：
 Spotify Registration, Viu.TV, Viu.com, TVBAnywhere+, Tata Play, Pretty Derby Japan, Project Sekai: Colorful Stage, Neon TV, Three Now, Doc Play, Hami Video, CatchPlay+, ParamountPlus, Peacock TV, Tubi TV, Bilibili Anime, Wikipedia Editability, OpenAI ChatGPT, Anthropic Claude, Microsoft Copilot, Google Gemini, Max, Apple, FOD(Fuji TV), Friday Video, Rakuten TV EU, Rakuten TV JP, SevenPlus, Sky Show Time, Video Land
 
 ## 数据来源

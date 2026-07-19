@@ -35,9 +35,12 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         &params.target,
         params.dns.as_deref(),
         params.inet.as_deref(),
-    ).await?;
+    )
+    .await?;
 
-    let target_ip = dns_result.resolve_ips.first()
+    let target_ip = dns_result
+        .resolve_ips
+        .first()
         .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", params.target))?
         .clone();
 
@@ -80,7 +83,10 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         let port = parsed.port_or_known_default().unwrap_or(80);
         let scheme = parsed.scheme();
         let path = parsed.path();
-        let query = parsed.query().map(|q| format!("?{}", q)).unwrap_or_default();
+        let query = parsed
+            .query()
+            .map(|q| format!("?{}", q))
+            .unwrap_or_default();
         let host_str = dping::endpoint::ipv6_bracket(&target_ip);
         let port_str = if port == 80 || port == 443 {
             String::new()
@@ -108,8 +114,9 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         .join("\n");
 
     let body_bytes = response.bytes().await?;
-    let body = String::from_utf8_lossy(&body_bytes[..body_bytes.len().min(HTTPCHECK_BODY_MAX_BYTES)])
-        .to_string();
+    let body =
+        String::from_utf8_lossy(&body_bytes[..body_bytes.len().min(HTTPCHECK_BODY_MAX_BYTES)])
+            .to_string();
 
     Ok(ProbeResult {
         content: Some(ProbeContent::Httpcheck(HttpcheckContent {

@@ -3,7 +3,7 @@ use dping::proto::{PingContent, ProbeContent};
 use dping::stats::calculate_ping_stats;
 use std::net::IpAddr;
 use std::time::Duration;
-use surge_ping::{Client as PingClient, Config, ICMP, PingIdentifier, PingSequence};
+use surge_ping::{Client as PingClient, Config, PingIdentifier, PingSequence, ICMP};
 use tokio::time::timeout;
 
 pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
@@ -12,21 +12,32 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         &params.target,
         params.dns.as_deref(),
         params.inet.as_deref(),
-    ).await?;
+    )
+    .await?;
 
-    let addr = dns_result.resolve_ips.first()
+    let addr = dns_result
+        .resolve_ips
+        .first()
         .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", params.target))?
         .clone();
 
     // Create the native ICMP client once (opening a raw socket is expensive) and
     // reuse it across all packets. Only needed for native ping mode.
-    let ip: IpAddr = addr.parse().map_err(|_| anyhow::anyhow!("Invalid IP: {}", addr))?;
+    let ip: IpAddr = addr
+        .parse()
+        .map_err(|_| anyhow::anyhow!("Invalid IP: {}", addr))?;
     let native_client: Option<PingClient> = if params.ping_mode == "native" {
         let client = if ip.is_ipv4() {
             PingClient::new(&Config::default())
         } else {
             PingClient::new(&Config::builder().kind(ICMP::V6).build())
-        }.map_err(|e| anyhow::anyhow!("surge-ping client init failed: {} (hint: requires root or CAP_NET_RAW)", e))?;
+        }
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "surge-ping client init failed: {} (hint: requires root or CAP_NET_RAW)",
+                e
+            )
+        })?;
         Some(client)
     } else {
         None
@@ -108,7 +119,9 @@ async fn do_ping_native(
     provided: Option<&PingClient>,
     identifier: PingIdentifier,
 ) -> anyhow::Result<f64> {
-    let ip: IpAddr = addr.parse().map_err(|_| anyhow::anyhow!("Invalid IP: {}", addr))?;
+    let ip: IpAddr = addr
+        .parse()
+        .map_err(|_| anyhow::anyhow!("Invalid IP: {}", addr))?;
     let timeout = Duration::from_millis(params.timeout_ms);
     let seq = fastrand::u16(..);
 
@@ -120,7 +133,13 @@ async fn do_ping_native(
                 PingClient::new(&Config::default())
             } else {
                 PingClient::new(&Config::builder().kind(ICMP::V6).build())
-            }.map_err(|e| anyhow::anyhow!("surge-ping client init failed: {} (hint: requires root or CAP_NET_RAW)", e))?,
+            }
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "surge-ping client init failed: {} (hint: requires root or CAP_NET_RAW)",
+                    e
+                )
+            })?,
         )
     } else {
         None
@@ -133,7 +152,9 @@ async fn do_ping_native(
     let mut pinger = client.pinger(ip, identifier).await;
     pinger.timeout(timeout);
 
-    let (_packet, rtt) = pinger.ping(PingSequence(seq), &[]).await
+    let (_packet, rtt) = pinger
+        .ping(PingSequence(seq), &[])
+        .await
         .map_err(|e| anyhow::anyhow!("ICMP ping failed: {}", e))?;
 
     Ok(rtt.as_secs_f64() * 1000.0)
@@ -173,7 +194,13 @@ async fn do_ping_system(addr: &str, params: &ProbeParams) -> anyhow::Result<f64>
     let hard_cap = Duration::from_millis(params.timeout_ms.saturating_add(1500));
     let output = tokio::time::timeout(hard_cap, cmd.output())
         .await
-        .map_err(|_| anyhow::anyhow!("ping subprocess timed out after {}ms for {}", hard_cap.as_millis(), addr))??;
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "ping subprocess timed out after {}ms for {}",
+                hard_cap.as_millis(),
+                addr
+            )
+        })??;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -202,12 +229,12 @@ fn extract_rtt_from_line(line: &str) -> Option<f64> {
     // Look for "time=" followed by a number
     let time_pos = line.find("time=")?;
     let after_time = &line[time_pos + 5..];
-    
+
     // Find the end of the number (space or "ms")
-    let end = after_time.find(|c: char| c.is_whitespace() || c == 'm').unwrap_or(after_time.len());
+    let end = after_time
+        .find(|c: char| c.is_whitespace() || c == 'm')
+        .unwrap_or(after_time.len());
     let time_str = &after_time[..end];
-    
+
     time_str.parse::<f64>().ok()
 }
-
-

@@ -1,4 +1,9 @@
 //! Windows-specific shell implementation using Windows API for process management and user switching.
+//!
+//! **WARNING: Windows support is incomplete.** User switching (runas) is not
+//! implemented — commands always run as the dping-server process owner. Process
+//! group isolation and cleanup are also limited compared to the Unix
+//! implementation. For production use, prefer the Unix build.
 
 use dping::config::ShellServerConfig;
 use dping::proto::{ShellContent, ShellItem};
@@ -35,7 +40,11 @@ impl ShellManager {
         let timeout_secs = config.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
         let timeout_dur = Duration::from_secs(timeout_secs);
 
-        tracing::info!("Executing shell command (timeout {}s): {}", timeout_secs, command);
+        tracing::info!(
+            "Executing shell command (timeout {}s): {}",
+            timeout_secs,
+            command
+        );
 
         // Windows implementation using cmd.exe
         let mut cmd = tokio::process::Command::new("cmd.exe");
@@ -64,7 +73,8 @@ impl ShellManager {
                 // Timeout: kill the process
                 tracing::warn!(
                     "Shell command timed out after {}s, killing process {}",
-                    timeout_secs, child_handle
+                    timeout_secs,
+                    child_handle
                 );
                 // Windows doesn't have a direct equivalent to process groups
                 // We'll just kill the process

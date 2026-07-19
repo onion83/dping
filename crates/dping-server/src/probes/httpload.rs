@@ -33,9 +33,12 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
         &params.target,
         params.dns.as_deref(),
         params.inet.as_deref(),
-    ).await?;
+    )
+    .await?;
 
-    let target_ip = dns_result.resolve_ips.first()
+    let target_ip = dns_result
+        .resolve_ips
+        .first()
         .ok_or_else(|| anyhow::anyhow!("No IP resolved for '{}'", params.target))?
         .clone();
 
@@ -225,8 +228,8 @@ async fn download_worker(
                         last_report = Instant::now();
                     }
                 }
-                Ok(Ok(None)) => break,    // EOF
-                Ok(Err(_)) => break,      // Read error, try new connection
+                Ok(Ok(None)) => break, // EOF
+                Ok(Err(_)) => break,   // Read error, try new connection
                 Err(_) => {
                     // Timeout on read — report accumulated and check channel
                     if accumulated > 0 {
@@ -249,4 +252,3 @@ async fn download_worker(
         }
     }
 }
-

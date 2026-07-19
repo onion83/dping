@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 
 /// Wavve (KR) — check accessibility
 pub async fn check_wavve(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
@@ -8,7 +8,12 @@ pub async fn check_wavve(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
     if resp.status().is_success() {
         Ok(item("Wavve", UnlockStatus::Ok, "kr", ""))
     } else {
-        Ok(item("Wavve", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Wavve",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -18,7 +23,12 @@ pub async fn check_tving(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
     if resp.status().is_success() {
         Ok(item("Tving", UnlockStatus::Ok, "kr", ""))
     } else {
-        Ok(item("Tving", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Tving",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -28,7 +38,12 @@ pub async fn check_coupang_play(client: &reqwest::Client) -> anyhow::Result<Unlo
     if resp.status().is_success() {
         Ok(item("Coupang Play", UnlockStatus::Ok, "kr", ""))
     } else {
-        Ok(item("Coupang Play", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Coupang Play",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -38,7 +53,12 @@ pub async fn check_watcha(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     if resp.status().is_success() {
         Ok(item("Watcha", UnlockStatus::Ok, "kr", ""))
     } else {
-        Ok(item("Watcha", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Watcha",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -48,7 +68,12 @@ pub async fn check_naver_tv(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     if resp.status().is_success() {
         Ok(item("Naver TV", UnlockStatus::Ok, "kr", ""))
     } else {
-        Ok(item("Naver TV", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Naver TV",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -58,7 +83,12 @@ pub async fn check_soop(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if resp.status().is_success() {
         Ok(item("SOOP", UnlockStatus::Ok, "kr", ""))
     } else {
-        Ok(item("SOOP", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "SOOP",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -68,7 +98,12 @@ pub async fn check_spotv_now(client: &reqwest::Client) -> anyhow::Result<UnlockI
     if resp.status().is_success() {
         Ok(item("Spotv Now", UnlockStatus::Ok, "kr", ""))
     } else {
-        Ok(item("Spotv Now", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Spotv Now",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -78,6 +113,11 @@ pub async fn check_kocowa_plus(client: &reqwest::Client) -> anyhow::Result<Unloc
     if resp.status().is_success() {
         Ok(item("KOCOWA+", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("KOCOWA+", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "KOCOWA+",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }

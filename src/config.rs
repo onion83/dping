@@ -153,7 +153,7 @@ pub struct UnlockServerConfig {
     #[serde(default, rename = "platforms-groups")]
     pub platforms_groups: Vec<String>,
     /// List of regions to test (e.g., ["hk", "tw", "jp"])
-    #[serde(default, rename = "regeions")]
+    #[serde(default, rename = "regeions", alias = "regions")]
     pub regeions: Vec<String>,
 }
 
@@ -179,7 +179,7 @@ impl Default for UnlockServerConfig {
 }
 
 /// Shell command execution server configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ShellServerConfig {
     /// Enable or disable shell command execution (default: false)
     #[serde(default)]
@@ -193,18 +193,8 @@ pub struct ShellServerConfig {
     pub user: Option<String>,
 }
 
-impl Default for ShellServerConfig {
-    fn default() -> Self {
-        Self {
-            enable: false,
-            timeout: None,
-            user: None,
-        }
-    }
-}
-
 /// Remote file transfer server configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RemoteServerConfig {
     /// Enable or disable remote file transfer (default: false)
     #[serde(default)]
@@ -218,17 +208,6 @@ pub struct RemoteServerConfig {
     /// PUT (upload) configuration
     #[serde(default)]
     pub put: RemotePutConfig,
-}
-
-impl Default for RemoteServerConfig {
-    fn default() -> Self {
-        Self {
-            enable: false,
-            encrypt: EncryptConfig::default(),
-            get: RemoteGetConfig::default(),
-            put: RemotePutConfig::default(),
-        }
-    }
 }
 
 /// Remote GET (download) configuration
@@ -276,7 +255,7 @@ impl Default for RemotePutConfig {
 }
 
 /// iperf3 server configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Iperf3Config {
     /// Enable or disable iperf3 server (default: false)
     #[serde(default)]
@@ -284,15 +263,6 @@ pub struct Iperf3Config {
     /// List of ports for iperf3 servers.
     #[serde(default)]
     pub port: Vec<u16>,
-}
-
-impl Default for Iperf3Config {
-    fn default() -> Self {
-        Self {
-            enable: false,
-            port: Vec::new(),
-        }
-    }
 }
 
 /// Socket tuning parameters for speedtest.
@@ -556,11 +526,21 @@ pub struct SpeedtestClientConfig {
     pub tweak: SocketTweak,
 }
 
-fn default_speedtest_port() -> u16 { 6667 }
-fn default_speedtest_mode() -> String { "tcp".into() }
-fn default_bidir() -> String { "dl".into() }
-fn default_concurrency() -> u32 { 5 }
-fn default_timeout() -> u64 { 10 }
+fn default_speedtest_port() -> u16 {
+    6667
+}
+fn default_speedtest_mode() -> String {
+    "tcp".into()
+}
+fn default_bidir() -> String {
+    "dl".into()
+}
+fn default_concurrency() -> u32 {
+    5
+}
+fn default_timeout() -> u64 {
+    10
+}
 
 impl Default for SpeedtestClientConfig {
     fn default() -> Self {
@@ -604,7 +584,7 @@ pub struct UnlockClientConfig {
     #[serde(default, rename = "platforms-groups")]
     pub platforms_groups: Vec<String>,
     /// List of regions to test
-    #[serde(default, rename = "regeions")]
+    #[serde(default, rename = "regeions", alias = "regions")]
     pub regeions: Vec<String>,
     /// Encryption key
     #[serde(default)]
@@ -631,7 +611,7 @@ impl Default for UnlockClientConfig {
 }
 
 /// Client-side remote file transfer configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RemoteClientConfig {
     /// GET (download) configuration
     #[serde(default)]
@@ -639,15 +619,6 @@ pub struct RemoteClientConfig {
     /// PUT (upload) configuration
     #[serde(default)]
     pub put: RemotePutClientConfig,
-}
-
-impl Default for RemoteClientConfig {
-    fn default() -> Self {
-        Self {
-            get: RemoteGetClientConfig::default(),
-            put: RemotePutClientConfig::default(),
-        }
-    }
 }
 
 /// Client-side remote GET (download) configuration
@@ -755,5 +726,136 @@ impl std::fmt::Display for RequestMethod {
             Self::Get => write!(f, "GET"),
             Self::Post => write!(f, "POST"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_server_config_default() {
+        let cfg = ServerConfig::default();
+        assert_eq!(cfg.name, "dping-server");
+        assert_eq!(cfg.network.port, vec![6666]);
+        assert!(cfg.network.noise_port.is_empty());
+        assert!(cfg.probe_server.enable);
+        assert!(!cfg.shell.enable); // shell disabled by default
+    }
+
+    #[test]
+    fn test_server_config_yaml_basic() {
+        let yaml = r#"
+name: test-server
+network:
+  port: [7000, 7001]
+  noise-port: [8000]
+probe:
+  enable: true
+shell:
+  enable: true
+  timeout: 60
+"#;
+        let cfg: ServerConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(cfg.name, "test-server");
+        assert_eq!(cfg.network.port, vec![7000, 7001]);
+        assert_eq!(cfg.network.noise_port, vec![8000]);
+        assert!(cfg.shell.enable);
+        assert_eq!(cfg.shell.timeout, Some(60));
+    }
+
+    #[test]
+    fn test_unlock_config_regeions_alias() {
+        // "regeions" (legacy typo) should still work
+        let yaml_regeions = r#"
+unlock:
+  regeions: [hk, jp]
+"#;
+        let cfg: ServerConfig = serde_yaml::from_str(yaml_regeions).unwrap();
+        assert_eq!(cfg.unlock.regeions, vec!["hk", "jp"]);
+
+        // "regions" (correct spelling) should also work via alias
+        let yaml_regions = r#"
+unlock:
+  regions: [hk, jp]
+"#;
+        let cfg: ServerConfig = serde_yaml::from_str(yaml_regions).unwrap();
+        assert_eq!(cfg.unlock.regeions, vec!["hk", "jp"]);
+    }
+
+    #[test]
+    fn test_client_config_default() {
+        let cfg = ClientConfig::default();
+        // Default endpoint is 127.0.0.1:6666 (see default_probe_endpoint)
+        assert_eq!(cfg.probe.endpoint, vec!["127.0.0.1:6666"]);
+        assert!(cfg.unlock.platforms.is_empty());
+    }
+
+    #[test]
+    fn test_client_config_yaml() {
+        let yaml = r#"
+probe:
+  endpoint: ["192.0.2.1:6666|tag1|Label1"]
+  type: ping
+  count: 5
+unlock:
+  platforms: [Netflix, YouTube]
+  coroutine: 20
+"#;
+        let cfg: ClientConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(cfg.probe.endpoint, vec!["192.0.2.1:6666|tag1|Label1"]);
+        assert_eq!(cfg.probe.r#type, "ping");
+        assert_eq!(cfg.probe.count, Some(5));
+        assert_eq!(cfg.unlock.platforms, vec!["Netflix", "YouTube"]);
+        assert_eq!(cfg.unlock.coroutine, 20);
+    }
+
+    #[test]
+    fn test_config_enum_server() {
+        let yaml = r#"
+dping-server:
+  name: via-enum
+"#;
+        let cfg: Config = serde_yaml::from_str(yaml).unwrap();
+        match cfg {
+            Config::Server { server } => assert_eq!(server.name, "via-enum"),
+            _ => panic!("expected Server variant"),
+        }
+    }
+
+    #[test]
+    fn test_config_enum_client() {
+        let yaml = r#"
+dping-cli:
+  probe:
+    type: tcping
+"#;
+        let cfg: Config = serde_yaml::from_str(yaml).unwrap();
+        match cfg {
+            Config::Client { client } => assert_eq!(client.probe.r#type, "tcping"),
+            _ => panic!("expected Client variant"),
+        }
+    }
+
+    #[test]
+    fn test_encrypt_config() {
+        let yaml = r#"
+key: my-secret
+require-enc: yes
+"#;
+        let cfg: EncryptConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(cfg.key.as_deref(), Some("my-secret"));
+        assert_eq!(cfg.require_enc, EncryptMode::Yes);
+    }
+
+    #[test]
+    fn test_encrypt_config_legacy_algorithm_ignored() {
+        // Old configs with `algorithm` field should still parse (field is ignored)
+        let yaml = r#"
+key: my-secret
+algorithm: chacha20
+"#;
+        let cfg: EncryptConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(cfg.key.as_deref(), Some("my-secret"));
     }
 }

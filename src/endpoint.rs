@@ -3,7 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 /// Parsed endpoint with metadata
 #[derive(Debug, Clone)]
 pub struct ParsedEndpoint {
-    pub addr: String,    // host:port
+    pub addr: String, // host:port
     pub tags: Vec<String>,
     pub label: String,
 }
@@ -118,7 +118,8 @@ pub fn parse_endpoint(ep: &str, default_port: u16) -> ParsedEndpoint {
         2 => (parts[0].to_string(), Vec::new(), parts[1].to_string()),
         _ => {
             // 3+ parts: addr|tags|label (extra parts joined into label)
-            let tags: Vec<String> = parts[1].split(',')
+            let tags: Vec<String> = parts[1]
+                .split(',')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
@@ -135,7 +136,8 @@ pub fn parse_endpoint(ep: &str, default_port: u16) -> ParsedEndpoint {
 
 /// Parse a list of endpoint strings into ParsedEndpoint list.
 pub fn parse_endpoints(endpoints: &[String], default_port: u16) -> Vec<ParsedEndpoint> {
-    endpoints.iter()
+    endpoints
+        .iter()
         .map(|ep| parse_endpoint(ep, default_port))
         .collect()
 }
@@ -154,28 +156,28 @@ pub fn filter_by_tags<'a>(
         return endpoints.iter().collect();
     }
 
-    let filter_lower: Vec<String> = tags_filter.iter()
-        .map(|t| t.to_lowercase())
-        .collect();
+    let filter_lower: Vec<String> = tags_filter.iter().map(|t| t.to_lowercase()).collect();
 
-    endpoints.iter()
+    endpoints
+        .iter()
         .filter(|ep| {
             // If endpoint has no tags, always include it (tags filter doesn't apply)
             if ep.tags.is_empty() {
                 return true;
             }
-            let ep_tags_lower: Vec<String> = ep.tags.iter()
-                .map(|t| t.to_lowercase())
-                .collect();
+            let ep_tags_lower: Vec<String> = ep.tags.iter().map(|t| t.to_lowercase()).collect();
             // AND logic: all filter tags must be present in endpoint tags
-            filter_lower.iter().all(|ft| ep_tags_lower.iter().any(|et| et == ft))
+            filter_lower
+                .iter()
+                .all(|ft| ep_tags_lower.iter().any(|et| et == ft))
         })
         .collect()
 }
 
 /// Parse comma-separated tags string into Vec<String>.
 pub fn parse_tags(tags_str: &str) -> Vec<String> {
-    tags_str.split(',')
+    tags_str
+        .split(',')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
@@ -247,7 +249,10 @@ mod tests {
 
     #[test]
     fn test_normalize_hostname_with_port() {
-        assert_eq!(normalize_addr("gz.ning.zone:6667", 6666), "gz.ning.zone:6667");
+        assert_eq!(
+            normalize_addr("gz.ning.zone:6667", 6666),
+            "gz.ning.zone:6667"
+        );
     }
 
     #[test]
@@ -318,21 +323,21 @@ mod tests {
 
     #[test]
     fn test_filter_by_tags_empty() {
-        let eps = parse_endpoints(&[
-            "a|home,ctc|A".into(),
-            "b|office,ctc|B".into(),
-        ], 6666);
+        let eps = parse_endpoints(&["a|home,ctc|A".into(), "b|office,ctc|B".into()], 6666);
         let filtered = filter_by_tags(&eps, &[]);
         assert_eq!(filtered.len(), 2);
     }
 
     #[test]
     fn test_filter_by_tags_single() {
-        let eps = parse_endpoints(&[
-            "a|home,ctc|A".into(),
-            "b|office,ctc|B".into(),
-            "c|home,cmc|C".into(),
-        ], 6666);
+        let eps = parse_endpoints(
+            &[
+                "a|home,ctc|A".into(),
+                "b|office,ctc|B".into(),
+                "c|home,cmc|C".into(),
+            ],
+            6666,
+        );
         let filtered = filter_by_tags(&eps, &["home".into()]);
         assert_eq!(filtered.len(), 2);
         assert_eq!(filtered[0].label, "A");
@@ -341,11 +346,14 @@ mod tests {
 
     #[test]
     fn test_filter_by_tags_and_logic() {
-        let eps = parse_endpoints(&[
-            "a|home,ctc,ipv4|A".into(),
-            "b|home,cmc,ipv4|B".into(),
-            "c|office,ctc,ipv4|C".into(),
-        ], 6666);
+        let eps = parse_endpoints(
+            &[
+                "a|home,ctc,ipv4|A".into(),
+                "b|home,cmc,ipv4|B".into(),
+                "c|office,ctc,ipv4|C".into(),
+            ],
+            6666,
+        );
         // home AND ctc → only A
         let filtered = filter_by_tags(&eps, &["home".into(), "ctc".into()]);
         assert_eq!(filtered.len(), 1);
@@ -354,9 +362,7 @@ mod tests {
 
     #[test]
     fn test_filter_by_tags_case_insensitive() {
-        let eps = parse_endpoints(&[
-            "a|Home,CTC|A".into(),
-        ], 6666);
+        let eps = parse_endpoints(&["a|Home,CTC|A".into()], 6666);
         let filtered = filter_by_tags(&eps, &["home".into(), "ctc".into()]);
         assert_eq!(filtered.len(), 1);
     }

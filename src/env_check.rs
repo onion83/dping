@@ -53,9 +53,7 @@ fn detect_kernel_version() -> String {
 
 fn detect_memory() -> f64 {
     if cfg!(target_os = "macos") {
-        let output = Command::new("sysctl")
-            .args(["-n", "hw.memsize"])
-            .output();
+        let output = Command::new("sysctl").args(["-n", "hw.memsize"]).output();
         match output {
             Ok(o) => {
                 let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
@@ -70,7 +68,8 @@ fn detect_memory() -> f64 {
                 if line.starts_with("MemTotal:") {
                     let parts: Vec<&str> = line.split_whitespace().collect();
                     if parts.len() >= 2 {
-                        return parts[1].parse::<f64>().unwrap_or(0.0) / 1_048_576.0; // kB -> GB
+                        return parts[1].parse::<f64>().unwrap_or(0.0) / 1_048_576.0;
+                        // kB -> GB
                     }
                 }
             }
@@ -121,7 +120,14 @@ fn print_env_info(info: &EnvInfo) {
     eprintln!("  CPU Cores       : {}", info.cpu_count);
     eprintln!("  Memory          : {:.1} GB", info.memory_gb);
     eprintln!("  Virtualization  : {}", info.virtualization);
-    eprintln!("  MTR available   : {}", if info.mtr_available { "yes" } else { "NO (soft warning)" });
+    eprintln!(
+        "  MTR available   : {}",
+        if info.mtr_available {
+            "yes"
+        } else {
+            "NO (soft warning)"
+        }
+    );
     if !info.mtr_available {
         eprintln!("  WARNING: mtr not found, MTR probe will be unavailable.");
     }

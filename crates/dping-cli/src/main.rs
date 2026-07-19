@@ -1,7 +1,7 @@
-mod tui;
 mod client;
-mod remote;
 mod noise_http;
+mod remote;
+mod tui;
 
 use clap::{Parser, Subcommand};
 use dping::params::*;
@@ -50,7 +50,6 @@ fn apply_merge_keys(value: &mut serde_yaml::Value) {
         _ => {}
     }
 }
-
 
 /// dping-cli - Distributed Network Probing Client
 #[derive(Parser, Debug)]
@@ -140,8 +139,8 @@ struct ProbeArgs {
     #[arg(long)]
     ua: Option<String>,
 
-    /// Use SSL/TLS (httping only)
-    #[arg(long)]
+    /// Use SSL/TLS (httping only). Use `--ssl` or `--ssl true` to enable, `--ssl false` to disable.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     ssl: Option<bool>,
 
     /// DNS query type (dns only)
@@ -442,10 +441,13 @@ fn builtin_httpload_presets() -> std::collections::HashMap<String, Vec<String>> 
         "https://issuecdn.baidupcs.com/issue/netdisk/apk/BaiduNetdiskSetup_wap_share.apk".into(),
         "https://wwwstatic.vivo.com.cn/vivoportal/files/resource/funtouch/1651200648928/images/os2-jude-video.mp4".into(),
     ]);
-    m.insert("cb".into(), vec![
-        "https://cachefly.cachefly.net/100mb.test".into(),
-        "https://speed.cloudflare.com/__down?bytes=1000000".into(),
-    ]);
+    m.insert(
+        "cb".into(),
+        vec![
+            "https://cachefly.cachefly.net/100mb.test".into(),
+            "https://speed.cloudflare.com/__down?bytes=1000000".into(),
+        ],
+    );
     m
 }
 
@@ -470,12 +472,13 @@ fn pick_httpload_preset(
 ) -> anyhow::Result<String> {
     let presets = merge_presets(config_presets);
 
-    let urls = presets.get(preset_name)
-        .ok_or_else(|| anyhow::anyhow!(
+    let urls = presets.get(preset_name).ok_or_else(|| {
+        anyhow::anyhow!(
             "httpload preset '{}' not found. Available: {}",
             preset_name,
             presets.keys().cloned().collect::<Vec<_>>().join(", ")
-        ))?;
+        )
+    })?;
 
     if urls.is_empty() {
         anyhow::bail!("httpload preset '{}' has empty URL list", preset_name);
@@ -499,7 +502,9 @@ async fn main() -> anyhow::Result<()> {
 
     // Config file priority: CLI -c > env DPING_CLI_CONF > none
     let config_path = cli.config.clone().or_else(|| {
-        std::env::var("DPING_CLI_CONF").ok().filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
+        std::env::var("DPING_CLI_CONF")
+            .ok()
+            .filter(|p| !p.is_empty() && std::path::Path::new(p).exists())
     });
     if let Some(path) = &config_path {
         tracing::debug!("Loading config from: {}", path);
@@ -520,7 +525,9 @@ async fn main() -> anyhow::Result<()> {
                         match serde_yaml::from_value::<dping::config::Config>(value.clone()) {
                             Ok(dping::config::Config::Client { client }) => Some(*client),
                             Ok(dping::config::Config::Server { .. }) => {
-                                eprintln!("Warning: config file appears to be a server config, ignoring");
+                                eprintln!(
+                                    "Warning: config file appears to be a server config, ignoring"
+                                );
                                 None
                             }
                             Err(_) => {
@@ -561,24 +568,31 @@ async fn main() -> anyhow::Result<()> {
             let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
             let filtered = dping::filter_by_tags(&parsed, &tags_filter);
 
-            let (endpoints, labels): (Vec<String>, Vec<String>) = filtered.iter()
+            let (endpoints, labels): (Vec<String>, Vec<String>) = filtered
+                .iter()
                 .map(|ep| (ep.addr.clone(), ep.label.clone()))
                 .unzip();
 
             // Resolve all params: CLI > config > default
-            let probe_type_str = args.r#type.clone()
+            let probe_type_str = args
+                .r#type
+                .clone()
                 .or_else(|| cfg_probe.map(|c| c.r#type.clone()))
                 .unwrap_or_else(|| "ping".into());
             let probe_type = clamp_enum(Some(&probe_type_str), PROBE_TYPES, "ping").to_string();
 
-            let sequence = args.sequence.clone()
+            let sequence = args
+                .sequence
+                .clone()
                 .or_else(|| cfg_probe.map(|c| c.sequence.clone()))
                 .unwrap_or_else(|| "order".into());
 
             let target = {
                 // Priority: CLI --target > config target > httpload preset (httpload only)
                 let cli_target = args.target.clone();
-                let cfg_target = cfg_probe.and_then(|c| c.target.clone()).filter(|t| !t.is_empty());
+                let cfg_target = cfg_probe
+                    .and_then(|c| c.target.clone())
+                    .filter(|t| !t.is_empty());
 
                 if let Some(t) = cli_target.or(cfg_target) {
                     t
@@ -595,12 +609,17 @@ async fn main() -> anyhow::Result<()> {
             };
 
             // Get encryption key from CLI args or config file
-            let enc_key = args.enc.clone()
-                .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+            let enc_key = args.enc.clone().or_else(|| {
+                client_config
+                    .as_ref()
+                    .and_then(|c| c.probe.encrypt.key.clone())
+            });
 
             // Determine request method: if encryption is enabled, force POST
             let use_encryption = enc_key.is_some();
-            let request_method_str = args.request_method.clone()
+            let request_method_str = args
+                .request_method
+                .clone()
                 .or_else(|| cfg_probe.and_then(|c| c.request_method.clone()))
                 .unwrap_or_else(|| "GET".into());
             let request_method = if use_encryption {
@@ -610,7 +629,9 @@ async fn main() -> anyhow::Result<()> {
             };
 
             // Resolve view mode: CLI > config > default
-            let view = args.view.clone()
+            let view = args
+                .view
+                .clone()
                 .or_else(|| cfg_probe.and_then(|c| c.view.clone()))
                 .unwrap_or_else(|| "simple".into());
 
@@ -620,20 +641,47 @@ async fn main() -> anyhow::Result<()> {
                 r#type: Some(probe_type.clone()),
                 target: Some(target.clone()),
                 port: args.port.or(cfg_probe.and_then(|c| c.port)),
-                inet: args.inet.clone().or_else(|| cfg_probe.and_then(|c| c.inet.clone())),
+                inet: args
+                    .inet
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.inet.clone())),
                 timeout: args.timeout.or(cfg_probe.and_then(|c| c.timeout)),
                 count: args.count.or(cfg_probe.and_then(|c| c.count)),
                 interval: args.interval.or(cfg_probe.and_then(|c| c.interval)),
                 sequence: Some(sequence.clone()),
-                tcping_mode: args.tcping_mode.clone().or_else(|| cfg_probe.and_then(|c| c.tcping_mode.clone())),
-                ping_mode: args.ping_mode.clone().or_else(|| cfg_probe.and_then(|c| c.ping_mode.clone())),
-                method: args.method.clone().or_else(|| cfg_probe.and_then(|c| c.method.clone())),
-                http_domain: args.http_domain.clone().or_else(|| cfg_probe.and_then(|c| c.http_domain.clone())),
-                path: args.path.clone().or_else(|| cfg_probe.and_then(|c| c.path.clone())),
-                ua: args.ua.clone().or_else(|| cfg_probe.and_then(|c| c.ua.clone())),
+                tcping_mode: args
+                    .tcping_mode
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.tcping_mode.clone())),
+                ping_mode: args
+                    .ping_mode
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.ping_mode.clone())),
+                method: args
+                    .method
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.method.clone())),
+                http_domain: args
+                    .http_domain
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.http_domain.clone())),
+                path: args
+                    .path
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.path.clone())),
+                ua: args
+                    .ua
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.ua.clone())),
                 ssl: args.ssl.or(cfg_probe.and_then(|c| c.ssl)),
-                qtype: args.qtype.clone().or_else(|| cfg_probe.and_then(|c| c.qtype.clone())),
-                dns: args.dns.clone().or_else(|| cfg_probe.and_then(|c| c.dns.clone())),
+                qtype: args
+                    .qtype
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.qtype.clone())),
+                dns: args
+                    .dns
+                    .clone()
+                    .or_else(|| cfg_probe.and_then(|c| c.dns.clone())),
                 load_type: args.load_type.clone(),
                 coroutine: args.coroutine,
                 httpload_preset: args.httpload_preset.clone(),
@@ -648,9 +696,25 @@ async fn main() -> anyhow::Result<()> {
             let query_params = client::build_probe_query(&resolved_args);
             let noise_port = args.noise_port.unwrap_or(6667);
             let results = if sequence == "parallel" {
-                client::probe_parallel(&endpoints, &query_params, enc_key.as_deref(), &request_method, noise_port, args.debug).await?
+                client::probe_parallel(
+                    &endpoints,
+                    &query_params,
+                    enc_key.as_deref(),
+                    &request_method,
+                    noise_port,
+                    args.debug,
+                )
+                .await?
             } else {
-                client::probe_sequential(&endpoints, &query_params, enc_key.as_deref(), &request_method, noise_port, args.debug).await?
+                client::probe_sequential(
+                    &endpoints,
+                    &query_params,
+                    enc_key.as_deref(),
+                    &request_method,
+                    noise_port,
+                    args.debug,
+                )
+                .await?
             };
 
             // Render results based on view mode
@@ -680,30 +744,44 @@ async fn main() -> anyhow::Result<()> {
             let labels: Vec<String> = filtered.iter().map(|ep| ep.label.clone()).collect();
 
             // Resolve all params: CLI > config > default
-            let mode = args.mode.clone()
+            let mode = args
+                .mode
+                .clone()
                 .or_else(|| cfg_speedtest.map(|c| c.mode.clone()))
                 .unwrap_or_else(|| "tcp".into());
-            let bidir = args.bidir.clone()
+            let bidir = args
+                .bidir
+                .clone()
                 .or_else(|| cfg_speedtest.map(|c| c.bidir.clone()))
                 .unwrap_or_else(|| "dl".into());
-            let dl_concurrency = args.dl_concurrency
+            let dl_concurrency = args
+                .dl_concurrency
                 .or_else(|| cfg_speedtest.map(|c| c.dl_concurrency))
                 .unwrap_or(5);
-            let ul_concurrency = args.ul_concurrency
+            let ul_concurrency = args
+                .ul_concurrency
                 .or_else(|| cfg_speedtest.map(|c| c.ul_concurrency))
                 .unwrap_or(5);
-            let dl_timeout = args.dl_timeout
+            let dl_timeout = args
+                .dl_timeout
                 .or_else(|| cfg_speedtest.map(|c| c.dl_timeout))
                 .unwrap_or(10);
-            let ul_timeout = args.ul_timeout
+            let ul_timeout = args
+                .ul_timeout
                 .or_else(|| cfg_speedtest.map(|c| c.ul_timeout))
                 .unwrap_or(10);
-            let sequence = args.sequence.clone()
+            let sequence = args
+                .sequence
+                .clone()
                 .or_else(|| cfg_speedtest.map(|c| c.sequence.clone()))
                 .unwrap_or_else(|| "order".into());
-            let inet = args.inet.clone()
+            let inet = args
+                .inet
+                .clone()
                 .or_else(|| cfg_speedtest.and_then(|c| c.inet.clone()));
-            let data = args.data.clone()
+            let data = args
+                .data
+                .clone()
                 .or_else(|| cfg_speedtest.map(|c| c.data.clone()))
                 .unwrap_or_else(|| "random".to_string());
 
@@ -728,27 +806,41 @@ async fn main() -> anyhow::Result<()> {
             // Resolve speedtest socket params: CLI > config > default
             let params = {
                 use bytesize::ByteSize;
-                use dping::config::{SpeedtestParams, DEFAULT_TCP_PACKET_SIZE, DEFAULT_UDP_PACKET_SIZE};
+                use dping::config::{
+                    SpeedtestParams, DEFAULT_TCP_PACKET_SIZE, DEFAULT_UDP_PACKET_SIZE,
+                };
 
                 let cfg_tweak = cfg_speedtest.map(|c| &c.tweak);
 
-                let tcp_packet_size = args.tcp_packet_size.as_deref()
+                let tcp_packet_size = args
+                    .tcp_packet_size
+                    .as_deref()
                     .and_then(|s| s.parse::<ByteSize>().ok())
                     .or_else(|| cfg_tweak.and_then(|t| t.tcp_packet_size))
                     .map(|s| s.as_u64() as usize)
                     .unwrap_or(DEFAULT_TCP_PACKET_SIZE);
 
-                let udp_packet_size = args.udp_packet_size.as_deref()
+                let udp_packet_size = args
+                    .udp_packet_size
+                    .as_deref()
                     .and_then(|s| s.parse::<ByteSize>().ok())
                     .or_else(|| cfg_tweak.and_then(|t| t.udp_packet_size))
                     .map(|s| s.as_u64() as usize)
                     .unwrap_or(DEFAULT_UDP_PACKET_SIZE);
 
                 // Buffer sizes come from config only (no CLI override)
-                let tcp_recv_buffer = cfg_tweak.and_then(|t| t.tcp_recv_buffer).map(|s| s.as_u64() as usize);
-                let tcp_send_buffer = cfg_tweak.and_then(|t| t.tcp_send_buffer).map(|s| s.as_u64() as usize);
-                let udp_recv_buffer = cfg_tweak.and_then(|t| t.udp_recv_buffer).map(|s| s.as_u64() as usize);
-                let udp_send_buffer = cfg_tweak.and_then(|t| t.udp_send_buffer).map(|s| s.as_u64() as usize);
+                let tcp_recv_buffer = cfg_tweak
+                    .and_then(|t| t.tcp_recv_buffer)
+                    .map(|s| s.as_u64() as usize);
+                let tcp_send_buffer = cfg_tweak
+                    .and_then(|t| t.tcp_send_buffer)
+                    .map(|s| s.as_u64() as usize);
+                let udp_recv_buffer = cfg_tweak
+                    .and_then(|t| t.udp_recv_buffer)
+                    .map(|s| s.as_u64() as usize);
+                let udp_send_buffer = cfg_tweak
+                    .and_then(|t| t.udp_send_buffer)
+                    .map(|s| s.as_u64() as usize);
                 let tcp_nodelay = cfg_tweak.and_then(|t| t.tcp_nodelay).unwrap_or(true);
 
                 SpeedtestParams {
@@ -767,12 +859,15 @@ async fn main() -> anyhow::Result<()> {
                     mode, bidir, dl_concurrency, ul_concurrency, dl_timeout, ul_timeout, data, inet);
             }
 
-            let results = client::run_speedtest(&endpoints, &resolved_args, &params, inet.as_deref(), &data, args.debug).await?;
-            tui::render_speedtest_results(
-                &labels, &results, &mode, &bidir,
-                dl_concurrency, ul_concurrency,
-                dl_timeout, ul_timeout,
-            )?;
+            let results = client::run_speedtest(
+                &endpoints,
+                &resolved_args,
+                &params,
+                inet.as_deref(),
+                args.debug,
+            )
+            .await?;
+            tui::render_speedtest_results(&labels, &results, &resolved_args)?;
         }
         Commands::Unlock(args) => {
             // --list-platform: print platform list and exit
@@ -800,25 +895,35 @@ async fn main() -> anyhow::Result<()> {
             let labels: Vec<String> = filtered.iter().map(|ep| ep.label.clone()).collect();
 
             // Get encryption key: CLI > config > probe config
-            let enc_key = args.enc.clone()
+            let enc_key = args
+                .enc
+                .clone()
                 .or_else(|| cfg_unlock.and_then(|c| c.enc.clone()))
-                .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+                .or_else(|| {
+                    client_config
+                        .as_ref()
+                        .and_then(|c| c.probe.encrypt.key.clone())
+                });
 
             // Determine request method: if encryption is enabled, force POST
             let use_encryption = enc_key.is_some();
             let request_method = if use_encryption { "POST" } else { "GET" };
 
             // Resolve view mode: CLI > config > default
-            let view = args.view.clone()
+            let view = args
+                .view
+                .clone()
                 .or_else(|| cfg_unlock.and_then(|c| c.view.clone()))
                 .unwrap_or_else(|| "simple".into());
 
             // Build unlock parameters: CLI > config > default
-            let coroutine = args.coroutine
+            let coroutine = args
+                .coroutine
                 .or_else(|| cfg_unlock.map(|c| c.coroutine))
                 .unwrap_or(10)
                 .clamp(1, 100);
-            let timeout = args.timeout
+            let timeout = args
+                .timeout
                 .or_else(|| cfg_unlock.map(|c| c.timeout))
                 .unwrap_or(15)
                 .clamp(5, 300);
@@ -826,32 +931,42 @@ async fn main() -> anyhow::Result<()> {
             // Build platforms list with deduplication
             // CLI --platform and --platform-group override config; if both empty, use config
             let cli_platforms: Vec<String> = if let Some(platform_str) = &args.platform {
-                platform_str.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+                platform_str
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
             } else {
                 Vec::new()
             };
             let cli_groups: Vec<String> = if let Some(group_str) = &args.platform_group {
-                group_str.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+                group_str
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
             } else {
                 Vec::new()
             };
 
-            let (platforms, platform_groups) = if !cli_platforms.is_empty() || !cli_groups.is_empty() {
-                // CLI overrides config
-                (cli_platforms, cli_groups)
-            } else if let Some(cfg) = cfg_unlock {
-                // Use config values
-                (cfg.platforms.clone(), cfg.platforms_groups.clone())
-            } else {
-                (Vec::new(), Vec::new())
-            };
+            let (platforms, platform_groups) =
+                if !cli_platforms.is_empty() || !cli_groups.is_empty() {
+                    // CLI overrides config
+                    (cli_platforms, cli_groups)
+                } else if let Some(cfg) = cfg_unlock {
+                    // Use config values
+                    (cfg.platforms.clone(), cfg.platforms_groups.clone())
+                } else {
+                    (Vec::new(), Vec::new())
+                };
 
             // Resolve and deduplicate platforms with validation
-            let (resolved_platforms, invalid_platforms) = if platforms.is_empty() && platform_groups.is_empty() {
-                (dping::get_unlock_supported_platforms(), Vec::new())
-            } else {
-                dping::resolve_unlock_platforms(&platforms, &platform_groups)
-            };
+            let (resolved_platforms, invalid_platforms) =
+                if platforms.is_empty() && platform_groups.is_empty() {
+                    (dping::get_unlock_supported_platforms(), Vec::new())
+                } else {
+                    dping::resolve_unlock_platforms(&platforms, &platform_groups)
+                };
 
             // Warn about invalid platform names with suggestions
             if !invalid_platforms.is_empty() {
@@ -860,8 +975,11 @@ async fn main() -> anyhow::Result<()> {
                     if suggestions.is_empty() {
                         eprintln!("Warning: unknown platform '{}'", invalid);
                     } else {
-                        eprintln!("Warning: unknown platform '{}'. Did you mean: {}?", 
-                            invalid, suggestions.join(", "));
+                        eprintln!(
+                            "Warning: unknown platform '{}'. Did you mean: {}?",
+                            invalid,
+                            suggestions.join(", ")
+                        );
                     }
                 }
                 eprintln!("Use --list-platform to see all supported platforms.");
@@ -873,7 +991,8 @@ async fn main() -> anyhow::Result<()> {
             }
 
             // Build query string with proper URL encoding
-            let platforms_encoded = resolved_platforms.iter()
+            let platforms_encoded = resolved_platforms
+                .iter()
                 .map(|p| url::form_urlencoded::byte_serialize(p.as_bytes()).collect::<String>())
                 .collect::<Vec<_>>()
                 .join(",");
@@ -886,12 +1005,18 @@ async fn main() -> anyhow::Result<()> {
             ];
 
             // Region: CLI > config
-            let region_str = args.region.clone()
-                .or_else(|| cfg_unlock.and_then(|c| {
-                    if c.regeions.is_empty() { None } else { Some(c.regeions.join(",")) }
-                }));
+            let region_str = args.region.clone().or_else(|| {
+                cfg_unlock.and_then(|c| {
+                    if c.regeions.is_empty() {
+                        None
+                    } else {
+                        Some(c.regeions.join(","))
+                    }
+                })
+            });
             if let Some(region) = &region_str {
-                let region_encoded: String = url::form_urlencoded::byte_serialize(region.as_bytes()).collect();
+                let region_encoded: String =
+                    url::form_urlencoded::byte_serialize(region.as_bytes()).collect();
                 query_parts.push(format!("regeions={}", region_encoded));
             }
 
@@ -904,7 +1029,8 @@ async fn main() -> anyhow::Result<()> {
                 request_method,
                 args.noise_port.unwrap_or(6667),
                 args.debug,
-            ).await?;
+            )
+            .await?;
 
             // Render results
             match view.as_str() {
@@ -932,8 +1058,11 @@ async fn main() -> anyhow::Result<()> {
             let labels: Vec<String> = filtered.iter().map(|ep| ep.label.clone()).collect();
 
             // Get encryption key: CLI > config
-            let enc_key = args.enc.clone()
-                .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+            let enc_key = args.enc.clone().or_else(|| {
+                client_config
+                    .as_ref()
+                    .and_then(|c| c.probe.encrypt.key.clone())
+            });
 
             // Determine request method: if encryption is enabled, force POST
             let use_encryption = enc_key.is_some();
@@ -943,7 +1072,8 @@ async fn main() -> anyhow::Result<()> {
             let view = args.view.clone().unwrap_or_else(|| "simple".into());
 
             // Build query string
-            let command_encoded: String = url::form_urlencoded::byte_serialize(args.command.as_bytes()).collect();
+            let command_encoded: String =
+                url::form_urlencoded::byte_serialize(args.command.as_bytes()).collect();
             let query_string = format!("command={}", command_encoded);
 
             let results = client::probe_parallel(
@@ -953,7 +1083,8 @@ async fn main() -> anyhow::Result<()> {
                 request_method,
                 args.noise_port.unwrap_or(6667),
                 args.debug,
-            ).await?;
+            )
+            .await?;
 
             // Render results
             match view.as_str() {
@@ -964,7 +1095,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::Remote(args) => {
             let cfg_remote = client_config.as_ref().map(|c| &c.remote);
-            
+
             match args.action {
                 RemoteAction::Get {
                     source,
@@ -997,7 +1128,8 @@ async fn main() -> anyhow::Result<()> {
                     }
 
                     // Select endpoint
-                    let sel = selector.clone()
+                    let sel = selector
+                        .clone()
                         .or_else(|| cfg_get.map(|c| c.selector.clone()))
                         .unwrap_or_else(|| "random".to_string());
 
@@ -1010,9 +1142,14 @@ async fn main() -> anyhow::Result<()> {
                     };
 
                     // Resolve source: CLI > config > error
-                    let src = source.clone()
+                    let src = source
+                        .clone()
                         .or_else(|| cfg_remote.and_then(|c| c.get.src_path.clone()))
-                        .ok_or_else(|| anyhow::anyhow!("Missing source: provide as argument or set src-path in config"))?;
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "Missing source: provide as argument or set src-path in config"
+                            )
+                        })?;
 
                     // Resolve dest: CLI > config > error
                     let dst = dest.clone()
@@ -1020,12 +1157,27 @@ async fn main() -> anyhow::Result<()> {
                         .ok_or_else(|| anyhow::anyhow!("Missing destination: provide as argument or set dst-path in config"))?;
 
                     if debug {
-                        eprintln!("[debug] selected endpoint: {} ({})", selected.addr, selected.label);
+                        eprintln!(
+                            "[debug] selected endpoint: {} ({})",
+                            selected.addr, selected.label
+                        );
                     }
-                    let enc_key = enc.clone()
-                        .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+                    let enc_key = enc.clone().or_else(|| {
+                        client_config
+                            .as_ref()
+                            .and_then(|c| c.probe.encrypt.key.clone())
+                    });
                     let noise_port = noise_port.unwrap_or(6667);
-                    remote::download(&selected.addr, &src, &dst, enc_key.as_deref(), noise_port, silent, debug).await?;
+                    remote::download(
+                        &selected.addr,
+                        &src,
+                        &dst,
+                        enc_key.as_deref(),
+                        noise_port,
+                        silent,
+                        debug,
+                    )
+                    .await?;
                 }
                 RemoteAction::Put {
                     source,
@@ -1058,21 +1210,30 @@ async fn main() -> anyhow::Result<()> {
                     }
 
                     // Resolve sequence: CLI > config > default
-                    let seq = sequence.clone()
+                    let seq = sequence
+                        .clone()
                         .or_else(|| cfg_put.map(|c| c.sequence.clone()))
                         .unwrap_or_else(|| "parallel".to_string());
 
                     // Resolve paths: CLI > config > error
-                    let src_path = source.clone()
+                    let src_path = source
+                        .clone()
                         .or_else(|| cfg_put.and_then(|c| c.src_path.clone()))
-                        .ok_or_else(|| anyhow::anyhow!("Missing source: provide as argument or set src-path in config"))?;
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "Missing source: provide as argument or set src-path in config"
+                            )
+                        })?;
                     let dst_path = dest.clone()
                         .or_else(|| cfg_put.and_then(|c| c.dst_path.clone()))
                         .ok_or_else(|| anyhow::anyhow!("Missing destination: provide as argument or set dst-path in config"))?;
 
                     // Resolve encryption key (CLI > probe config)
-                    let enc_key = enc.clone()
-                        .or_else(|| client_config.as_ref().and_then(|c| c.probe.encrypt.key.clone()));
+                    let enc_key = enc.clone().or_else(|| {
+                        client_config
+                            .as_ref()
+                            .and_then(|c| c.probe.encrypt.key.clone())
+                    });
                     let noise_port = noise_port.unwrap_or(6667);
 
                     // Upload based on sequence mode
@@ -1083,7 +1244,16 @@ async fn main() -> anyhow::Result<()> {
                                 if debug {
                                     eprintln!("[debug] uploading to: {} ({})", ep.addr, ep.label);
                                 }
-                                remote::upload(&ep.addr, &src_path, &dst_path, enc_key.as_deref(), noise_port, silent, debug).await?;
+                                remote::upload(
+                                    &ep.addr,
+                                    &src_path,
+                                    &dst_path,
+                                    enc_key.as_deref(),
+                                    noise_port,
+                                    silent,
+                                    debug,
+                                )
+                                .await?;
                             }
                         }
                         _ => {
@@ -1100,12 +1270,33 @@ async fn main() -> anyhow::Result<()> {
                                     if debug {
                                         eprintln!("[debug] uploading to: {} ({})", addr, label);
                                     }
-                                    remote::upload(&addr, &src, &dst, enc_key_for_closure.as_deref(), np, silent, debug).await
+                                    remote::upload(
+                                        &addr,
+                                        &src,
+                                        &dst,
+                                        enc_key_for_closure.as_deref(),
+                                        np,
+                                        silent,
+                                        debug,
+                                    )
+                                    .await
                                 }));
                             }
-                            // Wait for all uploads to complete
+                            // Wait for all uploads to complete, collecting errors
+                            // instead of aborting on the first failure.
+                            let mut errors = Vec::new();
                             for handle in handles {
-                                handle.await??;
+                                match handle.await {
+                                    Ok(Ok(_)) => {}
+                                    Ok(Err(e)) => errors.push(e.to_string()),
+                                    Err(e) => errors.push(format!("task join error: {}", e)),
+                                }
+                            }
+                            if !errors.is_empty() {
+                                eprintln!("[warn] {} upload(s) failed:", errors.len());
+                                for e in &errors {
+                                    eprintln!("  - {}", e);
+                                }
                             }
                         }
                     }

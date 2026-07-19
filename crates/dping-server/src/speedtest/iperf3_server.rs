@@ -1,10 +1,10 @@
 use anyhow::{Context, Result};
 use std::collections::HashMap;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 
 /// Version of the bundled iperf3 binary
 const IPERF3_VERSION: &str = "3.21";
@@ -57,11 +57,14 @@ fn extract_iperf3_binary() -> Result<PathBuf> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!(
-                "Failed to secure temp directory {:?} (owned by another user?)",
-                temp_dir
-            ))?;
+        std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700)).with_context(
+            || {
+                format!(
+                    "Failed to secure temp directory {:?} (owned by another user?)",
+                    temp_dir
+                )
+            },
+        )?;
     }
 
     // Decide whether the on-disk binary can be trusted as-is.
@@ -148,7 +151,10 @@ impl Iperf3Manager {
             let binary_path = extract_iperf3_binary()?;
 
             for &port in ports {
-                match self.spawn_and_verify(&binary_path, port, ipv6_supported).await {
+                match self
+                    .spawn_and_verify(&binary_path, port, ipv6_supported)
+                    .await
+                {
                     Ok(child) => {
                         self.lock_processes().insert(port, child);
                     }
@@ -165,7 +171,12 @@ impl Iperf3Manager {
     /// Spawn an iperf3 server and verify it started successfully.
     /// Instead of pre-checking port availability (TOCTOU race), we spawn iperf3
     /// and check if it's still alive after a brief delay.
-    async fn spawn_and_verify(&self, binary_path: &Path, port: u16, ipv6_supported: bool) -> Result<Child> {
+    async fn spawn_and_verify(
+        &self,
+        binary_path: &Path,
+        port: u16,
+        ipv6_supported: bool,
+    ) -> Result<Child> {
         let port_str = port.to_string();
         let mut args = vec!["-s", "-p", port_str.as_str()];
         let bind_addr = if !ipv6_supported {
@@ -203,8 +214,12 @@ impl Iperf3Manager {
             });
         }
 
-        let mut child = cmd.spawn()
-            .with_context(|| format!("Failed to spawn iperf3 on port {} (bind {})", port, bind_addr))?;
+        let mut child = cmd.spawn().with_context(|| {
+            format!(
+                "Failed to spawn iperf3 on port {} (bind {})",
+                port, bind_addr
+            )
+        })?;
 
         // Wait briefly, then check if iperf3 is still running.
         // If it exited immediately, the port is likely in use or bind failed.
@@ -219,13 +234,21 @@ impl Iperf3Manager {
                     "iperf3 exited immediately on port {} (exit code: {:?}).{}{}",
                     port,
                     status.code(),
-                    if stderr_trimmed.is_empty() { "" } else { " stderr: " },
+                    if stderr_trimmed.is_empty() {
+                        ""
+                    } else {
+                        " stderr: "
+                    },
                     stderr_trimmed
                 );
             }
             Ok(None) => {
                 // Still running — good
-                tracing::info!("Started iperf3 server on port {} (bind {})", port, bind_addr);
+                tracing::info!(
+                    "Started iperf3 server on port {} (bind {})",
+                    port,
+                    bind_addr
+                );
                 Ok(child)
             }
             Err(e) => {
@@ -239,7 +262,10 @@ impl Iperf3Manager {
     /// SIGTERM/SIGKILL to the entire process group to catch any child processes.
     pub fn stop_all(&self) {
         let mut processes = self.lock_processes();
-        tracing::info!("stop_all() called, {} iperf3 processes to clean up", processes.len());
+        tracing::info!(
+            "stop_all() called, {} iperf3 processes to clean up",
+            processes.len()
+        );
 
         // Phase 1: Send SIGTERM to all process groups
         for (port, child) in processes.iter_mut() {
@@ -252,11 +278,22 @@ impl Iperf3Manager {
                 let ret = unsafe { libc::kill(-pid, libc::SIGTERM) };
                 if ret == -1 {
                     let err = std::io::Error::last_os_error();
-                    tracing::warn!("Failed to SIGTERM process group {} on port {}: {}", pid, port, err);
+                    tracing::warn!(
+                        "Failed to SIGTERM process group {} on port {}: {}",
+                        pid,
+                        port,
+                        err
+                    );
                     // Try killing individual process as fallback
-                    unsafe { libc::kill(pid, libc::SIGTERM); }
+                    unsafe {
+                        libc::kill(pid, libc::SIGTERM);
+                    }
                 } else {
-                    tracing::info!("Sent SIGTERM to iperf3 process group on port {} (pgid {})", port, pid);
+                    tracing::info!(
+                        "Sent SIGTERM to iperf3 process group on port {} (pgid {})",
+                        port,
+                        pid
+                    );
                 }
             }
             #[cfg(not(unix))]
@@ -281,7 +318,11 @@ impl Iperf3Manager {
                 break;
             }
             if std::time::Instant::now() >= deadline {
-                tracing::warn!("Timeout waiting for iperf3 processes, {}/{} exited", exited_count, total);
+                tracing::warn!(
+                    "Timeout waiting for iperf3 processes, {}/{} exited",
+                    exited_count,
+                    total
+                );
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -291,20 +332,33 @@ impl Iperf3Manager {
         for (port, child) in processes.iter_mut() {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    tracing::info!("iperf3 on port {} already exited with status: {:?}", port, status);
+                    tracing::info!(
+                        "iperf3 on port {} already exited with status: {:?}",
+                        port,
+                        status
+                    );
                 }
                 _ => {
                     let pid = child.id() as i32;
-                    tracing::warn!("iperf3 on port {} (pid {}) still running, force-killing", port, pid);
+                    tracing::warn!(
+                        "iperf3 on port {} (pid {}) still running, force-killing",
+                        port,
+                        pid
+                    );
                     #[cfg(unix)]
                     {
-                        unsafe { libc::kill(-pid, libc::SIGKILL); }
+                        unsafe {
+                            libc::kill(-pid, libc::SIGKILL);
+                        }
                     }
                     #[cfg(not(unix))]
                     {
                         let _ = child.kill();
                     }
-                    tracing::info!("Force-killed iperf3 process group on port {} (SIGTERM timeout)", port);
+                    tracing::info!(
+                        "Force-killed iperf3 process group on port {} (SIGTERM timeout)",
+                        port
+                    );
                     let _ = child.wait(); // Reap zombie
                 }
             }

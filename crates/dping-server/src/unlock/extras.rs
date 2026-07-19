@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 use serde_json;
 
 /// Netflix CDN — check via Fast.com API
@@ -22,7 +22,12 @@ pub async fn check_netflix_cdn(client: &reqwest::Client) -> anyhow::Result<Unloc
                     .and_then(|c| c.as_str())
                     .unwrap_or("");
                 if !country.is_empty() {
-                    return Ok(item("Netflix CDN", UnlockStatus::Ok, &country.to_lowercase(), ""));
+                    return Ok(item(
+                        "Netflix CDN",
+                        UnlockStatus::Ok,
+                        &country.to_lowercase(),
+                        "",
+                    ));
                 }
             }
         }
@@ -34,7 +39,8 @@ pub async fn check_netflix_cdn(client: &reqwest::Client) -> anyhow::Result<Unloc
 pub async fn check_youtube_cdn(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let resp = client
         .get("https://redirector.googlevideo.com/report_mapping")
-        .send().await?;
+        .send()
+        .await?;
     let status = resp.status();
     if status.is_success() {
         let body = resp.text().await?;
@@ -47,7 +53,12 @@ pub async fn check_youtube_cdn(client: &reqwest::Client) -> anyhow::Result<Unloc
         }
         return Ok(item("YouTube CDN", UnlockStatus::Ok, "", ""));
     }
-    Ok(item("YouTube CDN", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "YouTube CDN",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// YouTube Premium — check via premium page
@@ -55,7 +66,8 @@ pub async fn check_youtube_premium(client: &reqwest::Client) -> anyhow::Result<U
     let resp = client
         .get("https://www.youtube.com/premium")
         .header("Cookie", "PREF=hl=en")
-        .send().await?;
+        .send()
+        .await?;
     let body = resp.text().await?;
     if body.contains("www.google.cn") {
         return Ok(item("YouTube Premium", UnlockStatus::No, "cn", ""));
@@ -69,11 +81,19 @@ pub async fn check_youtube_premium(client: &reqwest::Client) -> anyhow::Result<U
         if rest.len() >= 4 && &rest[2..4] == "\"" {
             let code = &rest[..2];
             if code.chars().all(|c| c.is_ascii_alphabetic()) {
-                return Ok(item("YouTube Premium", UnlockStatus::Ok, &code.to_lowercase(), ""));
+                return Ok(item(
+                    "YouTube Premium",
+                    UnlockStatus::Ok,
+                    &code.to_lowercase(),
+                    "",
+                ));
             }
         }
     }
-    if body.contains("premiumPurchaseButton") || body.contains("manageSubscriptionButton") || body.contains("/month") {
+    if body.contains("premiumPurchaseButton")
+        || body.contains("manageSubscriptionButton")
+        || body.contains("/month")
+    {
         return Ok(item("YouTube Premium", UnlockStatus::Ok, "us", ""));
     }
     Ok(item("YouTube Premium", UnlockStatus::No, "", ""))
@@ -83,7 +103,8 @@ pub async fn check_youtube_premium(client: &reqwest::Client) -> anyhow::Result<U
 pub async fn check_sky_go_nz(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let resp = client
         .get("https://linear-s.stream.skyone.co.nz/sky-sport-1.mpd")
-        .send().await?;
+        .send()
+        .await?;
     let status = resp.status();
     if status.is_success() {
         return Ok(item("Sky Go NZ", UnlockStatus::Ok, "nz", ""));
@@ -91,7 +112,12 @@ pub async fn check_sky_go_nz(client: &reqwest::Client) -> anyhow::Result<UnlockI
     if status == reqwest::StatusCode::FORBIDDEN {
         return Ok(item("Sky Go NZ", UnlockStatus::No, "", ""));
     }
-    Ok(item("Sky Go NZ", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Sky Go NZ",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// Princess Connect Re:Dive Japan — check via game API
@@ -99,13 +125,29 @@ pub async fn check_princess_connect_jp(client: &reqwest::Client) -> anyhow::Resu
     let resp = client
         .get("https://api-priconne-redive.cygames.jp/")
         .header("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 12; Pixel 5)")
-        .send().await?;
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::NOT_FOUND {
-        return Ok(item("Princess Connect Re:Dive Japan", UnlockStatus::Ok, "jp", ""));
+        return Ok(item(
+            "Princess Connect Re:Dive Japan",
+            UnlockStatus::Ok,
+            "jp",
+            "",
+        ));
     }
     if status == reqwest::StatusCode::FORBIDDEN {
-        return Ok(item("Princess Connect Re:Dive Japan", UnlockStatus::No, "", ""));
+        return Ok(item(
+            "Princess Connect Re:Dive Japan",
+            UnlockStatus::No,
+            "",
+            "",
+        ));
     }
-    Ok(item("Princess Connect Re:Dive Japan", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Princess Connect Re:Dive Japan",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }

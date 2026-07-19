@@ -1,5 +1,5 @@
-use dping::config::SpeedtestServerConfig;
 use dping::config::SpeedtestParams;
+use dping::config::SpeedtestServerConfig;
 use dping::params::{
     UDP_CTRL_CHALLENGE, UDP_CTRL_DONE, UDP_CTRL_MAX_LEN, UDP_CTRL_PROG, UDP_CTRL_READY,
     UDP_CTRL_RESULT,
@@ -59,7 +59,10 @@ fn verify_token(secret: &[u8; 16], peer: &SocketAddr, token: Option<&str>) -> bo
     }
 }
 
-pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -> anyhow::Result<()> {
+pub async fn run_udp_speedtest(
+    config: Arc<SpeedtestServerConfig>,
+    addr: &str,
+) -> anyhow::Result<()> {
     let socket = Arc::new(UdpSocket::bind(addr).await?);
     tracing::info!("UDP speedtest server listening on {}", addr);
 
@@ -74,7 +77,9 @@ pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
             tracing::warn!(
                 "UDP recv buffer: requested {} bytes, got {} bytes (kernel limit?). \
                  Try: sysctl -w net.core.rmem_max={}",
-                val, actual, val
+                val,
+                actual,
+                val
             );
         } else {
             tracing::info!("UDP recv buffer: {} bytes", actual);
@@ -87,7 +92,9 @@ pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
             tracing::warn!(
                 "UDP send buffer: requested {} bytes, got {} bytes (kernel limit?). \
                  Try: sysctl -w net.core.wmem_max={}",
-                val, actual, val
+                val,
+                actual,
+                val
             );
         } else {
             tracing::info!("UDP send buffer: {} bytes", actual);
@@ -162,7 +169,8 @@ pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
                         .get(&peer)
                         .is_none_or(|t| now.duration_since(*t) >= CHALLENGE_MIN_INTERVAL);
                     if allowed {
-                        let reply = format!("{} {}\n", UDP_CTRL_CHALLENGE, make_token(&secret, &peer));
+                        let reply =
+                            format!("{} {}\n", UDP_CTRL_CHALLENGE, make_token(&secret, &peer));
                         let _ = socket.send_to(reply.as_bytes(), peer).await;
                         last_challenge.insert(peer, now);
                         if last_challenge.len() > MAX_CHALLENGE_ENTRIES {
@@ -179,14 +187,22 @@ pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
                         let use_random_clone = use_random;
                         let pkt_size = params.udp_packet_size;
                         tokio::spawn(async move {
-                            send_udp_data(&socket_clone, peer, use_random_clone, duration_secs, pkt_size).await;
+                            send_udp_data(
+                                &socket_clone,
+                                peer,
+                                use_random_clone,
+                                duration_secs,
+                                pkt_size,
+                            )
+                            .await;
                         });
                     }
                     "UPLOAD" => {
                         // Enforce the session cap; evict idle sessions first.
                         let now = tokio::time::Instant::now();
-                        upload_sessions
-                            .retain(|_, s| now.duration_since(s.last_activity) < SESSION_IDLE_TIMEOUT);
+                        upload_sessions.retain(|_, s| {
+                            now.duration_since(s.last_activity) < SESSION_IDLE_TIMEOUT
+                        });
                         if upload_sessions.len() >= MAX_SESSIONS {
                             let _ = socket.send_to(b"BUSY\n", peer).await;
                             continue;
@@ -219,7 +235,13 @@ pub async fn run_udp_speedtest(config: Arc<SpeedtestServerConfig>, addr: &str) -
     }
 }
 
-async fn send_udp_data(socket: &UdpSocket, peer: SocketAddr, use_random: bool, duration_secs: u64, packet_size: usize) {
+async fn send_udp_data(
+    socket: &UdpSocket,
+    peer: SocketAddr,
+    use_random: bool,
+    duration_secs: u64,
+    packet_size: usize,
+) {
     let mut rng = fastrand::Rng::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(duration_secs);
 
@@ -279,7 +301,12 @@ async fn send_udp_data(socket: &UdpSocket, peer: SocketAddr, use_random: bool, d
     let result = format!("{} {} 0 0 0.00\n", UDP_CTRL_RESULT, bytes_sent);
     let _ = socket.send_to(result.as_bytes(), peer).await;
     let _ = socket.send_to(UDP_CTRL_DONE, peer).await;
-    tracing::debug!("UDP download: sent {} bytes, {} packets, {} send errors", bytes_sent, seq, send_errors);
+    tracing::debug!(
+        "UDP download: sent {} bytes, {} packets, {} send errors",
+        bytes_sent,
+        seq,
+        send_errors
+    );
 }
 
 /// seq accounting + jitter state for one upload session.
@@ -461,6 +488,11 @@ async fn receive_udp_upload(
     let _ = socket.send_to(UDP_CTRL_DONE, peer).await;
     tracing::debug!(
         "UDP upload: received {} bytes, {} packets, lost {}, ooo {}, dup {}, jitter {:.2}ms",
-        stats.received, stats.packets, stats.lost, stats.out_of_order, stats.duplicate, stats.jitter
+        stats.received,
+        stats.packets,
+        stats.lost,
+        stats.out_of_order,
+        stats.duplicate,
+        stats.jitter
     );
 }

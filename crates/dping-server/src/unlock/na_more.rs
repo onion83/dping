@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 
 // ── Simple HTTP checks ──
 
@@ -30,7 +30,10 @@ pub async fn check_britbox(client: &reqwest::Client) -> anyhow::Result<UnlockIte
 
 /// CBC Gem (CA) — check accessibility
 pub async fn check_cbc_gem(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://www.cbc.ca/g/stats/js/cbc-stats-top.js").send().await?;
+    let resp = client
+        .get("https://www.cbc.ca/g/stats/js/cbc-stats-top.js")
+        .send()
+        .await?;
     let body = resp.text().await?;
     if body.contains("\"country\":\"CA\"") {
         return Ok(item("CBC Gem", UnlockStatus::Ok, "ca", ""));
@@ -48,7 +51,12 @@ pub async fn check_channel9(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     if status == reqwest::StatusCode::FOUND {
         return Ok(item("Channel 9", UnlockStatus::Ok, "au", ""));
     }
-    Ok(item("Channel 9", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Channel 9",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// CW TV (US) — check accessibility
@@ -87,7 +95,12 @@ pub async fn check_fox(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     if resp.status().is_success() {
         Ok(item("FOX", UnlockStatus::Ok, "us", ""))
     } else {
-        Ok(item("FOX", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "FOX",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -96,7 +109,8 @@ pub async fn check_tlc_go(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     let resp = client
         .get("https://atlas.ngtv.io/v2/locate")
         .header("x-voltmx-app-id", "2a062636b4a54876a156b7420b3b720")
-        .send().await?;
+        .send()
+        .await?;
     let body = resp.text().await?;
     if body.contains("\"country\": \"US\"") {
         return Ok(item("TLC GO", UnlockStatus::Ok, "us", ""));
@@ -127,7 +141,12 @@ pub async fn check_amc_plus(client: &reqwest::Client) -> anyhow::Result<UnlockIt
         }
         return Ok(item("AMC+", UnlockStatus::Ok, "us", ""));
     }
-    Ok(item("AMC+", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "AMC+",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// Bing — check region from page
@@ -202,7 +221,8 @@ pub async fn check_dmm_tv(client: &reqwest::Client) -> anyhow::Result<UnlockItem
         .post("https://api.beacon.dmm.com/v1/streaming/start")
         .header("content-type", "application/json")
         .body(r#"{"service_code":"adult","campaign":"","authorization":"test"}"#)
-        .send().await?;
+        .send()
+        .await?;
     let body = resp.text().await?;
     if body.contains("FOREIGN") {
         return Ok(item("DMM TV", UnlockStatus::No, "", ""));
@@ -215,7 +235,10 @@ pub async fn check_dmm_tv(client: &reqwest::Client) -> anyhow::Result<UnlockItem
 
 /// Google Play Store — check region from page
 pub async fn check_google_play_store(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://play.google.com/store/games").send().await?;
+    let resp = client
+        .get("https://play.google.com/store/games")
+        .send()
+        .await?;
     let body = resp.text().await?;
     // Try to extract "zQmIje":"XX"
     if let Some(start) = body.find("zQmIje\":\"") {
@@ -226,7 +249,12 @@ pub async fn check_google_play_store(client: &reqwest::Client) -> anyhow::Result
                 if region == "CN" {
                     return Ok(item("Google Play Store", UnlockStatus::No, "cn", ""));
                 }
-                return Ok(item("Google Play Store", UnlockStatus::Ok, &region.to_lowercase(), ""));
+                return Ok(item(
+                    "Google Play Store",
+                    UnlockStatus::Ok,
+                    &region.to_lowercase(),
+                    "",
+                ));
             }
         }
     }
@@ -235,7 +263,10 @@ pub async fn check_google_play_store(client: &reqwest::Client) -> anyhow::Result
 
 /// J:COM On Demand (JP) — check accessibility
 pub async fn check_j_com_on_demand(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://linkvod.myjcom.jp/auth/login").send().await?;
+    let resp = client
+        .get("https://linkvod.myjcom.jp/auth/login")
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::BAD_GATEWAY {
         return Ok(item("J:COM On Demand", UnlockStatus::No, "", ""));
@@ -293,7 +324,10 @@ pub async fn check_maori_tv(client: &reqwest::Client) -> anyhow::Result<UnlockIt
 
 /// Movistar Plus+ (ES) — check accessibility
 pub async fn check_movistar_plus(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client.get("https://contratar.movistarplus.es/").send().await?;
+    let resp = client
+        .get("https://contratar.movistarplus.es/")
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::FORBIDDEN {
         return Ok(item("Movistar Plus+", UnlockStatus::No, "", ""));
@@ -301,7 +335,12 @@ pub async fn check_movistar_plus(client: &reqwest::Client) -> anyhow::Result<Unl
     if status.is_success() {
         return Ok(item("Movistar Plus+", UnlockStatus::Ok, "es", ""));
     }
-    Ok(item("Movistar Plus+", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Movistar Plus+",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// NBC TV (US) — check via geolocation API
@@ -310,18 +349,29 @@ pub async fn check_nbc_tv(client: &reqwest::Client) -> anyhow::Result<UnlockItem
         .post("https://geolocation.digitalsvc.apps.nbcuni.com/geolocation/live/nbc")
         .header("content-type", "application/json")
         .body("{}")
-        .send().await?;
+        .send()
+        .await?;
     let body = resp.text().await?;
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
-        let restricted = val.get("restricted").and_then(|v| v.as_bool()).unwrap_or(true);
+        let restricted = val
+            .get("restricted")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
         if !restricted {
-            let country = val.get("requestInfo")
+            let country = val
+                .get("requestInfo")
                 .and_then(|v| v.get("countryCode"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            return Ok(item("NBC TV", UnlockStatus::Ok, &country.to_lowercase(), ""));
+            return Ok(item(
+                "NBC TV",
+                UnlockStatus::Ok,
+                &country.to_lowercase(),
+                "",
+            ));
         }
-        let code = val.get("restrictionDetails")
+        let code = val
+            .get("restrictionDetails")
             .and_then(|v| v.get("code"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
@@ -338,7 +388,8 @@ pub async fn check_panda_tv(client: &reqwest::Client) -> anyhow::Result<UnlockIt
         .post("https://api.pandalive.co.kr/v1/live/play")
         .header("content-type", "application/x-www-form-urlencoded")
         .body("action=watch&userId=test")
-        .send().await?;
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::BAD_REQUEST {
         return Ok(item("Panda TV", UnlockStatus::Ok, "kr", ""));
@@ -365,14 +416,20 @@ pub async fn check_reddit(client: &reqwest::Client) -> anyhow::Result<UnlockItem
             return Ok(item("Reddit", UnlockStatus::No, "", ""));
         }
     }
-    Ok(item("Reddit", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Reddit",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// SBS on Demand (AU) — check via API
 pub async fn check_sbs_on_demand(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let resp = client
         .get("https://www.sbs.com.au/api/v3/network?context=odwebsite")
-        .send().await?;
+        .send()
+        .await?;
     let body = resp.text().await?;
     if body.contains("\"country_code\":\"AU\"") {
         return Ok(item("SBS on Demand", UnlockStatus::Ok, "au", ""));
@@ -386,7 +443,8 @@ pub async fn check_sky_ch(client: &reqwest::Client) -> anyhow::Result<UnlockItem
         .post("https://gateway.prd.sky.ch/user/customer/create")
         .header("content-type", "application/json")
         .body("{}")
-        .send().await?;
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::FORBIDDEN {
         let body = resp.text().await?;
@@ -398,7 +456,12 @@ pub async fn check_sky_ch(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     if status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
         return Ok(item("Sky CH", UnlockStatus::Ok, "ch", ""));
     }
-    Ok(item("Sky CH", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Sky CH",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// Sky DE (DE) — check via Brightcove API
@@ -420,7 +483,12 @@ pub async fn check_sooka(client: &reqwest::Client) -> anyhow::Result<UnlockItem>
     if resp.status().is_success() {
         Ok(item("Sooka", UnlockStatus::Ok, "my", ""))
     } else {
-        Ok(item("Sooka", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Sooka",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -430,15 +498,23 @@ pub async fn check_tata_play(client: &reqwest::Client) -> anyhow::Result<UnlockI
     if resp.status().is_success() {
         Ok(item("TataPlay", UnlockStatus::Ok, "in", ""))
     } else {
-        Ok(item("TataPlay", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "TataPlay",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
 /// Wikipedia Editability — check zh.wikipedia.org sandbox edit
 pub async fn check_wikipedia(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let resp = client
-        .get("https://zh.wikipedia.org/w/index.php?title=Wikipedia%3A%E6%B2%99%E7%9B%92&action=edit")
-        .send().await?;
+        .get(
+            "https://zh.wikipedia.org/w/index.php?title=Wikipedia%3A%E6%B2%99%E7%9B%92&action=edit",
+        )
+        .send()
+        .await?;
     let status = resp.status();
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         return Ok(item("Wikipedia", UnlockStatus::Banned, "", ""));
@@ -450,5 +526,10 @@ pub async fn check_wikipedia(client: &reqwest::Client) -> anyhow::Result<UnlockI
     if status.is_success() {
         return Ok(item("Wikipedia", UnlockStatus::Ok, "", ""));
     }
-    Ok(item("Wikipedia", UnlockStatus::No, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "Wikipedia",
+        UnlockStatus::No,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }

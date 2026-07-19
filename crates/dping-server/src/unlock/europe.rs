@@ -1,6 +1,6 @@
-use dping::proto::UnlockItem;
-use super::UnlockStatus;
 use super::helpers::item;
+use super::UnlockStatus;
+use dping::proto::UnlockItem;
 
 /// BBC iPlayer (UK) — check via mediaselector API (matches Go implementation)
 pub async fn check_bbc_iplayer(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
@@ -22,7 +22,12 @@ pub async fn check_bbc_iplayer(client: &reqwest::Client) -> anyhow::Result<Unloc
         return Ok(item("BBC iPlayer", UnlockStatus::No, "", ""));
     }
 
-    Ok(item("BBC iPlayer", UnlockStatus::Unexpected, "", &format!("HTTP {}", status)))
+    Ok(item(
+        "BBC iPlayer",
+        UnlockStatus::Unexpected,
+        "",
+        &format!("HTTP {}", status),
+    ))
 }
 
 /// ITVX (UK) — check accessibility
@@ -31,7 +36,12 @@ pub async fn check_itvx(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if resp.status().is_success() {
         Ok(item("ITVX", UnlockStatus::Ok, "gb", ""))
     } else {
-        Ok(item("ITVX", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "ITVX",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -41,7 +51,12 @@ pub async fn check_channel4(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     if resp.status().is_success() {
         Ok(item("Channel 4", UnlockStatus::Ok, "gb", ""))
     } else {
-        Ok(item("Channel 4", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Channel 4",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -51,7 +66,12 @@ pub async fn check_sky_go(client: &reqwest::Client) -> anyhow::Result<UnlockItem
     if resp.status().is_success() {
         Ok(item("Sky Go", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Sky Go", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Sky Go",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -61,7 +81,12 @@ pub async fn check_sky_showtime(client: &reqwest::Client) -> anyhow::Result<Unlo
     if resp.status().is_success() {
         Ok(item("Sky Showtime", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Sky Showtime", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Sky Showtime",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -71,7 +96,12 @@ pub async fn check_canal_plus(client: &reqwest::Client) -> anyhow::Result<Unlock
     if resp.status().is_success() {
         Ok(item("Canal+", UnlockStatus::Ok, "fr", ""))
     } else {
-        Ok(item("Canal+", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Canal+",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -81,7 +111,12 @@ pub async fn check_molotov(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("Molotov", UnlockStatus::Ok, "fr", ""))
     } else {
-        Ok(item("Molotov", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Molotov",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -91,7 +126,12 @@ pub async fn check_france_tv(client: &reqwest::Client) -> anyhow::Result<UnlockI
     if resp.status().is_success() {
         Ok(item("France TV", UnlockStatus::Ok, "fr", ""))
     } else {
-        Ok(item("France TV", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "France TV",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -101,7 +141,12 @@ pub async fn check_rai_play(client: &reqwest::Client) -> anyhow::Result<UnlockIt
     if resp.status().is_success() {
         Ok(item("Rai Play", UnlockStatus::Ok, "it", ""))
     } else {
-        Ok(item("Rai Play", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Rai Play",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -111,7 +156,12 @@ pub async fn check_zdf(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     if resp.status().is_success() {
         Ok(item("ZDF", UnlockStatus::Ok, "de", ""))
     } else {
-        Ok(item("ZDF", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "ZDF",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -121,7 +171,12 @@ pub async fn check_joyn(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
     if resp.status().is_success() {
         Ok(item("Joyn", UnlockStatus::Ok, "de", ""))
     } else {
-        Ok(item("Joyn", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Joyn",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -131,7 +186,12 @@ pub async fn check_viaplay(client: &reqwest::Client) -> anyhow::Result<UnlockIte
     if resp.status().is_success() {
         Ok(item("Viaplay", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Viaplay", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Viaplay",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }
 
@@ -141,6 +201,11 @@ pub async fn check_setanta_sports(client: &reqwest::Client) -> anyhow::Result<Un
     if resp.status().is_success() {
         Ok(item("Setanta Sports", UnlockStatus::Ok, "", ""))
     } else {
-        Ok(item("Setanta Sports", UnlockStatus::No, "", &format!("HTTP {}", resp.status())))
+        Ok(item(
+            "Setanta Sports",
+            UnlockStatus::No,
+            "",
+            &format!("HTTP {}", resp.status()),
+        ))
     }
 }

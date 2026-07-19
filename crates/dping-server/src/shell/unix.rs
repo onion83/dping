@@ -63,10 +63,7 @@ where
         let mut buf = Vec::new();
         if let Some(mut s) = stream {
             use tokio::io::AsyncReadExt;
-            let _ = (&mut s)
-                .take(MAX_OUTPUT_BYTES)
-                .read_to_end(&mut buf)
-                .await;
+            let _ = (&mut s).take(MAX_OUTPUT_BYTES).read_to_end(&mut buf).await;
         }
         buf
     })
@@ -100,7 +97,11 @@ impl ShellManager {
         let timeout_secs = config.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS);
         let timeout_dur = Duration::from_secs(timeout_secs);
 
-        tracing::info!("Executing shell command (timeout {}s): {}", timeout_secs, command);
+        tracing::info!(
+            "Executing shell command (timeout {}s): {}",
+            timeout_secs,
+            command
+        );
 
         let mut cmd = tokio::process::Command::new("sh");
         cmd.arg("-c").arg(command);
@@ -167,7 +168,8 @@ impl ShellManager {
                 // Timeout: kill the entire process group
                 tracing::warn!(
                     "Shell command timed out after {}s, killing process group {}",
-                    timeout_secs, child_pid
+                    timeout_secs,
+                    child_pid
                 );
                 unsafe {
                     libc::kill(-child_pid, libc::SIGTERM);
@@ -243,7 +245,11 @@ impl ShellManager {
         for &pgid in pgids.iter() {
             let ret = unsafe { libc::kill(-pgid, libc::SIGTERM) };
             if ret == -1 {
-                tracing::warn!("Failed to SIGTERM shell process group {}: {}", pgid, std::io::Error::last_os_error());
+                tracing::warn!(
+                    "Failed to SIGTERM shell process group {}: {}",
+                    pgid,
+                    std::io::Error::last_os_error()
+                );
             } else {
                 tracing::info!("Sent SIGTERM to shell process group {}", pgid);
             }
@@ -256,7 +262,9 @@ impl ShellManager {
         // Force-kill any survivors
         let pgids = self.lock_pgids();
         for &pgid in pgids.iter() {
-            unsafe { libc::kill(-pgid, libc::SIGKILL); }
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
             tracing::info!("Sent SIGKILL to shell process group {}", pgid);
         }
     }

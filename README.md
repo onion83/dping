@@ -52,7 +52,7 @@ A high-performance distributed network probing tool written in Rust.
 
 ### Media Unlock Detection
 - Check streaming service availability (Netflix, YouTube, TikTok, Disney+, etc.)
-- 179 supported platforms with regional filtering
+- 210 supported platforms (180 main + 30 aliases) with regional filtering
 - Platform groups: video, tv, music, anime, sports, gaming, ai, misc
 - Region groups: global, hk, tw, jp, kr, na, sa, eu, af, sea, oceania
 - Concurrent detection with configurable parallelism
@@ -171,7 +171,7 @@ dping/
 │   ├── stats.rs        # Statistics (percentile, jitter)
 │   ├── env_check.rs    # Environment detection
 │   ├── system_tuning.rs# Socket buffer / TCP tuning
-│   └── unlock_platforms.rs # Media unlock platform registry (179 platforms)
+│   └── unlock_platforms.rs # Media unlock platform registry (210 platforms)
 ├── crates/
 │   ├── dping-server/   # Server binary
 │   │   └── src/
