@@ -7,6 +7,16 @@
 
 ## 更新日志
 
+### 2026-07-19
+- **probe CLI 子命令化重构（feature/noise-http-transport 分支）**：
+  - 新形式 `dping-cli probe <类型> <目标> [选项]`（如 `probe ping www.sina.com.cn --ping-mode os --count 1`），8 个强类型子命令（ping/tcping/httping/httpcheck/dns/mtr/sslinfo/httpload），`--help` 只显示该类型相关参数。
+  - 兼容保留：旧形式 `--type/--target` 及各类型专属 flag 全部保留为**隐藏参数**，旧脚本零改动可跑。
+  - 优先级链：子命令 > `--type`/`--target` > 配置文件 > 程序默认；类型专属参数同理（子命令 > 旧 flag > 配置）。
+  - 公共参数（endpoint/count/interval/timeout/inet/sequence/tags/enc/view 等）改为 clap `global=true`，子命令前后均可写。
+  - 新增校验：target 任何形式都为空时直接报错退出（httpload 例外，回退预设 URL）；`--endpoint` 含空值、tag 过滤后无 endpoint 也直接报错。
+  - speedtest/unlock/shell/remote 模块不动；API 端与配置文件结构不变。
+- **死参数清理（同日跟进）**：删除已失效的 `--noise-port`（隧道与主端口共享后 CLI 端纯死参数，5 处 flag + 4 个函数签名 + `tunnel_endpoint()` 整体移除，breaking）；`--request-method` 保留；清理隧道请求的无用 `Accept: */*` header 及 debug 输出中的空 `Headers: {}` 块。
+
 ### 2026-07-18
 - **全项目 review + 安全加固 + X-Enc 移除（feature/noise-http-transport 分支）**：
   - 加密架构定型：加密唯一化为 **Noise transport 隧道**（单端口 4 字节 magic 自动识别明文/隧道）；legacy `X-Enc` 应用层加密**整体移除**（含 remote 文件传输的 seal_stream 大文件加密路径），携 X-Enc 头请求返回 400。

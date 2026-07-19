@@ -126,29 +126,18 @@ fn build_http_client() -> anyhow::Result<reqwest::Client> {
         .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {}", e))
 }
 
-/// Resolve the `host:port` to connect to when transport (Noise tunnel) mode is
-/// enabled.
-///
-/// The tunnel shares the server's regular API port — the server auto-detects the
-/// tunnel per connection via the `NOIS` magic prefix, so no separate port is
-/// needed. `noise_port` is retained only for backward compatibility with existing
-/// CLI invocations and is intentionally ignored here.
-pub(crate) fn tunnel_endpoint(endpoint: &str, _noise_port: u16) -> String {
-    endpoint.to_string()
-}
-
 /// Run probes against endpoints sequentially.
 ///
 /// When `enc_key` is set the whole HTTP exchange is tunneled through Noise (transport
 /// mode) — the request line, headers and body are all encrypted, so packet capture
-/// sees only the handshake plus ciphertext frames. `noise_port` is the server's
-/// Noise listener port used in that case.
+/// sees only the handshake plus ciphertext frames. The tunnel shares the server's
+/// regular API port: the server auto-detects the tunnel per connection via the
+/// `NOIS` magic prefix, so the endpoint is used as-is.
 pub async fn probe_sequential(
     endpoints: &[String],
     query: &str,
     enc_key: Option<&str>,
     request_method: &str,
-    noise_port: u16,
     debug: bool,
 ) -> anyhow::Result<Vec<Value>> {
     let transport = enc_key.is_some();
@@ -164,18 +153,12 @@ pub async fn probe_sequential(
             print_debug_header(endpoint);
         }
 
-        let ep = if transport {
-            tunnel_endpoint(endpoint, noise_port)
-        } else {
-            endpoint.clone()
-        };
-
         let result = if transport {
-            probe_single_tunnel(&ep, query, enc_key.unwrap(), request_method, debug).await
+            probe_single_tunnel(endpoint, query, enc_key.unwrap(), request_method, debug).await
         } else if request_method == "POST" {
-            probe_single_post(client.as_ref().unwrap(), &ep, query, debug).await
+            probe_single_post(client.as_ref().unwrap(), endpoint, query, debug).await
         } else {
-            probe_single_get(client.as_ref().unwrap(), &ep, query, debug).await
+            probe_single_get(client.as_ref().unwrap(), endpoint, query, debug).await
         };
 
         match result {
@@ -367,7 +350,6 @@ pub async fn probe_parallel(
     query: &str,
     enc_key: Option<&str>,
     request_method: &str,
-    noise_port: u16,
     debug: bool,
 ) -> anyhow::Result<Vec<Value>> {
     let transport = enc_key.is_some();
@@ -390,15 +372,9 @@ pub async fn probe_parallel(
                 print_debug_header(&endpoint);
             }
 
-            let ep = if transport {
-                tunnel_endpoint(&endpoint, noise_port)
-            } else {
-                endpoint.clone()
-            };
-
             if transport {
                 match probe_single_tunnel(
-                    &ep,
+                    &endpoint,
                     &query,
                     enc_key.as_deref().unwrap(),
                     &request_method,
@@ -415,7 +391,7 @@ pub async fn probe_parallel(
                 }
             } else if request_method == "POST" {
                 // POST request (may or may not be encrypted)
-                match probe_single_post(client.as_ref().unwrap(), &ep, &query, debug).await {
+                match probe_single_post(client.as_ref().unwrap(), &endpoint, &query, debug).await {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({
                         "status": 0,
@@ -425,7 +401,7 @@ pub async fn probe_parallel(
                 }
             } else {
                 // Unencrypted GET request
-                match probe_single_get(client.as_ref().unwrap(), &ep, &query, debug).await {
+                match probe_single_get(client.as_ref().unwrap(), &endpoint, &query, debug).await {
                     Ok(v) => v,
                     Err(e) => serde_json::json!({
                         "status": 0,
@@ -2093,14 +2069,17 @@ fn print_debug_response(
         }
     );
 
-    // Print headers
-    println!("{}:", "Headers".white().underline());
-    let headers_json: HashMap<String, String> = headers
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
-        .collect();
-    if let Ok(json) = serde_json::to_string_pretty(&headers_json) {
-        print_json_highlighted(&json);
+    // Print headers (skipped when empty — e.g. Noise tunnel responses where
+    // the headers stay inside the encrypted stream and are not surfaced)
+    if !headers.is_empty() {
+        println!("{}:", "Headers".white().underline());
+        let headers_json: HashMap<String, String> = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+            .collect();
+        if let Ok(json) = serde_json::to_string_pretty(&headers_json) {
+            print_json_highlighted(&json);
+        }
     }
 
     // Print body

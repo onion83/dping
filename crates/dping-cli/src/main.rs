@@ -79,59 +79,182 @@ enum Commands {
 
 #[derive(Parser, Debug)]
 struct ProbeArgs {
-    /// Probe server endpoint(s) (comma separated)
-    #[arg(long, value_delimiter = ',')]
-    endpoint: Vec<String>,
+    /// Probe type as subcommand: `dping-cli probe <TYPE> <TARGET> [options]`.
+    /// Takes priority over the legacy --type/--target flags.
+    #[command(subcommand)]
+    probe_type: Option<ProbeType>,
 
-    /// Probe type: ping, tcping, httping, httpcheck, dns, mtr, sslinfo, httpload
-    #[arg(long)]
+    // ---- Legacy flags (kept for backward compatibility, hidden from help) ----
+    /// Legacy: probe type (prefer subcommand form, e.g. `probe ping <target>`)
+    #[arg(long, hide = true)]
     r#type: Option<String>,
 
-    /// Target (hostname, IP, or URL)
+    /// Legacy: target (prefer positional form, e.g. `probe ping <target>`)
+    #[arg(long, hide = true)]
+    target: Option<String>,
+
+    /// Legacy: port number (prefer subcommand-specific flag)
+    #[arg(long, hide = true)]
+    port: Option<u16>,
+
+    /// Legacy: TCP mode for tcping
+    #[arg(long, hide = true)]
+    tcping_mode: Option<String>,
+
+    /// Legacy: ping mode
+    #[arg(long, hide = true)]
+    ping_mode: Option<String>,
+
+    /// Legacy: HTTP method
+    #[arg(long, hide = true)]
+    method: Option<String>,
+
+    /// Legacy: HTTP domain for Host header
+    #[arg(long, hide = true)]
+    http_domain: Option<String>,
+
+    /// Legacy: HTTP path
+    #[arg(long, hide = true)]
+    path: Option<String>,
+
+    /// Legacy: user agent preset
+    #[arg(long, hide = true)]
+    ua: Option<String>,
+
+    /// Legacy: use SSL/TLS
+    #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "true")]
+    ssl: Option<bool>,
+
+    /// Legacy: DNS query type
+    #[arg(long, hide = true)]
+    qtype: Option<String>,
+
+    /// Legacy: DNS server address
+    #[arg(long, hide = true)]
+    dns: Option<String>,
+
+    /// Legacy: load type for httpload
+    #[arg(long, hide = true)]
+    load_type: Option<String>,
+
+    /// Legacy: concurrent connections for httpload
+    #[arg(long, hide = true)]
+    coroutine: Option<u32>,
+
+    /// Legacy: httpload preset URLs
+    #[arg(long, hide = true)]
+    httpload_preset: Option<String>,
+
+    // ---- Common options (global: usable before or after the subcommand) ----
+    /// Probe server endpoint(s) (comma separated)
+    #[arg(long, value_delimiter = ',', global = true)]
+    endpoint: Vec<String>,
+
+    /// IP version: ipv4, ipv6, or auto
+    #[arg(long, global = true)]
+    inet: Option<String>,
+
+    /// Timeout in milliseconds (default: 1000)
+    #[arg(long, global = true)]
+    timeout: Option<u64>,
+
+    /// Number of probes (default: 10)
+    #[arg(long, global = true)]
+    count: Option<u32>,
+
+    /// Interval between probes in ms (default: 500)
+    #[arg(long, global = true)]
+    interval: Option<u64>,
+
+    /// Execution order: order or parallel
+    #[arg(long, global = true)]
+    sequence: Option<String>,
+
+    /// Filter endpoints by tags (comma-separated, AND logic)
+    #[arg(long, value_delimiter = ',', global = true)]
+    tags: Option<Vec<String>>,
+
+    /// Encryption key for secure communication (optional)
+    #[arg(long, global = true)]
+    enc: Option<String>,
+
+    /// Request method for probe API: get or post (forced to post when encryption is enabled)
+    #[arg(long = "request-method", global = true)]
+    request_method: Option<String>,
+
+    /// View mode: simple (default), tui, or json
+    #[arg(long, global = true)]
+    view: Option<String>,
+
+    /// Enable debug output (print request/response details)
+    #[arg(long, global = true)]
+    debug: bool,
+}
+
+/// Probe type subcommands: `dping-cli probe <TYPE> <TARGET> [type-specific options]`
+#[derive(Subcommand, Debug)]
+enum ProbeType {
+    /// ICMP ping
+    Ping(PingProbeArgs),
+    /// TCP connect ping
+    Tcping(TcpingProbeArgs),
+    /// HTTP(S) request timing
+    Httping(HttpProbeArgs),
+    /// HTTP(S) availability/content check
+    Httpcheck(HttpProbeArgs),
+    /// DNS query
+    Dns(DnsProbeArgs),
+    /// My traceroute (ping + traceroute combined)
+    Mtr(MtrProbeArgs),
+    /// TLS certificate information
+    Sslinfo(SslinfoProbeArgs),
+    /// HTTP(S) throughput load test
+    Httpload(HttploadProbeArgs),
+}
+
+#[derive(clap::Args, Debug)]
+struct PingProbeArgs {
+    /// Target hostname or IP
+    target: Option<String>,
+
+    /// Ping mode: os (system ping command) or native (raw ICMP, requires root) (default: native)
     #[arg(long)]
+    ping_mode: Option<String>,
+}
+
+#[derive(clap::Args, Debug)]
+struct TcpingProbeArgs {
+    /// Target hostname or IP
     target: Option<String>,
 
     /// Port number (default: 80)
     #[arg(long)]
     port: Option<u16>,
 
-    /// IP version: ipv4, ipv6, or auto
-    #[arg(long)]
-    inet: Option<String>,
-
-    /// Timeout in milliseconds (default: 1000)
-    #[arg(long)]
-    timeout: Option<u64>,
-
-    /// Number of probes (default: 10)
-    #[arg(long)]
-    count: Option<u32>,
-
-    /// Interval between probes in ms (default: 500)
-    #[arg(long)]
-    interval: Option<u64>,
-
-    /// Execution order: order or parallel
-    #[arg(long)]
-    sequence: Option<String>,
-
-    /// TCP mode for tcping: syn or full (default: full)
+    /// TCP mode: syn or full (default: full)
     #[arg(long)]
     tcping_mode: Option<String>,
+}
 
-    /// Ping mode: os (system ping command) or native (raw ICMP, requires root) (default: native)
+/// Shared by httping and httpcheck (identical parameter sets)
+#[derive(clap::Args, Debug)]
+struct HttpProbeArgs {
+    /// Target hostname, IP, or URL
+    target: Option<String>,
+
+    /// Port number (default: 80)
     #[arg(long)]
-    ping_mode: Option<String>,
+    port: Option<u16>,
 
-    /// HTTP method (httping only): GET or POST
+    /// HTTP method: GET or POST
     #[arg(long)]
     method: Option<String>,
 
-    /// HTTP domain for Host header (httping only)
+    /// HTTP domain for Host header
     #[arg(long)]
     http_domain: Option<String>,
 
-    /// HTTP path (httping only)
+    /// HTTP path
     #[arg(long)]
     path: Option<String>,
 
@@ -139,54 +262,100 @@ struct ProbeArgs {
     #[arg(long)]
     ua: Option<String>,
 
-    /// Use SSL/TLS (httping only). Use `--ssl` or `--ssl true` to enable, `--ssl false` to disable.
+    /// Use SSL/TLS. Use `--ssl` or `--ssl true` to enable, `--ssl false` to disable.
     #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     ssl: Option<bool>,
+}
 
-    /// DNS query type (dns only)
+#[derive(clap::Args, Debug)]
+struct DnsProbeArgs {
+    /// Domain name to query
+    target: Option<String>,
+
+    /// DNS query type (A, AAAA, CNAME, MX, TXT, NS, ...)
     #[arg(long)]
     qtype: Option<String>,
 
-    /// DNS server address (dns only)
+    /// DNS server address
     #[arg(long)]
     dns: Option<String>,
+}
 
-    /// Load type for httpload: download or upload (default: download)
+#[derive(clap::Args, Debug)]
+struct MtrProbeArgs {
+    /// Target hostname or IP
+    target: Option<String>,
+
+    /// Port number (default: 80)
+    #[arg(long)]
+    port: Option<u16>,
+}
+
+#[derive(clap::Args, Debug)]
+struct SslinfoProbeArgs {
+    /// Target hostname or IP
+    target: Option<String>,
+
+    /// Port number (default: 443)
+    #[arg(long)]
+    port: Option<u16>,
+}
+
+#[derive(clap::Args, Debug)]
+struct HttploadProbeArgs {
+    /// Target URL (optional: falls back to a random URL from --httpload-preset)
+    target: Option<String>,
+
+    /// Port number (default: 80)
+    #[arg(long)]
+    port: Option<u16>,
+
+    /// Load type: download or upload (default: download)
     #[arg(long)]
     load_type: Option<String>,
 
-    /// Concurrent connections for httpload (default: 5)
+    /// Concurrent connections (default: 5)
     #[arg(long)]
     coroutine: Option<u32>,
 
-    /// Httpload preset URLs: cn (domestic, default) or cb (overseas)
+    /// User agent preset: chrome, safari, ie
+    #[arg(long)]
+    ua: Option<String>,
+
+    /// Preset URLs: cn (domestic, default) or cb (overseas)
     #[arg(long)]
     httpload_preset: Option<String>,
+}
 
-    /// Filter endpoints by tags (comma-separated, AND logic)
-    #[arg(long, value_delimiter = ',')]
-    tags: Option<Vec<String>>,
+/// Type-specific parameters flattened out of a `ProbeType` subcommand.
+/// Used to merge subcommand form with legacy flags and config file values.
+#[derive(Debug, Default)]
+struct ProbeSubParams {
+    type_name: &'static str,
+    target: Option<String>,
+    port: Option<u16>,
+    tcping_mode: Option<String>,
+    ping_mode: Option<String>,
+    method: Option<String>,
+    http_domain: Option<String>,
+    path: Option<String>,
+    ua: Option<String>,
+    ssl: Option<bool>,
+    qtype: Option<String>,
+    dns: Option<String>,
+    load_type: Option<String>,
+    coroutine: Option<u32>,
+    httpload_preset: Option<String>,
+}
 
-    /// Encryption key for secure communication (optional)
-    #[arg(long)]
-    enc: Option<String>,
-
-    /// Request method for probe API: get or post (forced to post when encryption is enabled)
-    #[arg(long = "request-method")]
-    request_method: Option<String>,
-
-    /// Noise tunnel listener port used when --enc is set (default: 6667).
-    /// The CLI connects to this port so the whole HTTP exchange is encrypted.
-    #[arg(long = "noise-port")]
-    noise_port: Option<u16>,
-
-    /// View mode: simple (default), tui, or json
-    #[arg(long)]
-    view: Option<String>,
-
-    /// Enable debug output (print request/response details)
-    #[arg(long)]
-    debug: bool,
+impl ProbeSubParams {
+    fn new(type_name: &'static str, target: Option<String>) -> Self {
+        Self {
+            type_name,
+            target,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -293,10 +462,6 @@ struct UnlockArgs {
     /// List all supported platforms grouped by catalog and region
     #[arg(long)]
     list_platform: bool,
-
-    /// Noise tunnel listener port used when --enc is set (default: 6667).
-    #[arg(long = "noise-port")]
-    noise_port: Option<u16>,
 }
 
 #[derive(Parser, Debug)]
@@ -323,10 +488,6 @@ struct ShellArgs {
     /// Enable debug output (print request/response details)
     #[arg(long)]
     debug: bool,
-
-    /// Noise tunnel listener port used when --enc is set (default: 6667).
-    #[arg(long = "noise-port")]
-    noise_port: Option<u16>,
 }
 
 #[derive(Parser, Debug)]
@@ -365,9 +526,6 @@ enum RemoteAction {
         /// Encryption key (Noise PSK) for secure transfer (optional)
         #[arg(long)]
         enc: Option<String>,
-        /// Noise tunnel listener port used when --enc is set (default: 6667).
-        #[arg(long = "noise-port")]
-        noise_port: Option<u16>,
     },
     /// Upload a local file to the server
     Put {
@@ -396,9 +554,6 @@ enum RemoteAction {
         /// Encryption key (Noise PSK) for secure transfer (optional)
         #[arg(long)]
         enc: Option<String>,
-        /// Noise tunnel listener port used when --enc is set (default: 6667).
-        #[arg(long = "noise-port")]
-        noise_port: Option<u16>,
     },
 }
 
@@ -555,6 +710,66 @@ async fn main() -> anyhow::Result<()> {
         Commands::Probe(args) => {
             let cfg_probe = client_config.as_ref().map(|c| &c.probe);
 
+            // Flatten subcommand form (if any) into type-specific params.
+            // Priority: subcommand > legacy --type/--target flags > config > default.
+            let sub = args.probe_type.as_ref().map(|st| match st {
+                ProbeType::Ping(a) => ProbeSubParams {
+                    ping_mode: a.ping_mode.clone(),
+                    ..ProbeSubParams::new("ping", a.target.clone())
+                },
+                ProbeType::Tcping(a) => ProbeSubParams {
+                    port: a.port,
+                    tcping_mode: a.tcping_mode.clone(),
+                    ..ProbeSubParams::new("tcping", a.target.clone())
+                },
+                ProbeType::Httping(a) => ProbeSubParams {
+                    port: a.port,
+                    method: a.method.clone(),
+                    http_domain: a.http_domain.clone(),
+                    path: a.path.clone(),
+                    ua: a.ua.clone(),
+                    ssl: a.ssl,
+                    ..ProbeSubParams::new("httping", a.target.clone())
+                },
+                ProbeType::Httpcheck(a) => ProbeSubParams {
+                    port: a.port,
+                    method: a.method.clone(),
+                    http_domain: a.http_domain.clone(),
+                    path: a.path.clone(),
+                    ua: a.ua.clone(),
+                    ssl: a.ssl,
+                    ..ProbeSubParams::new("httpcheck", a.target.clone())
+                },
+                ProbeType::Dns(a) => ProbeSubParams {
+                    qtype: a.qtype.clone(),
+                    dns: a.dns.clone(),
+                    ..ProbeSubParams::new("dns", a.target.clone())
+                },
+                ProbeType::Mtr(a) => ProbeSubParams {
+                    port: a.port,
+                    ..ProbeSubParams::new("mtr", a.target.clone())
+                },
+                ProbeType::Sslinfo(a) => ProbeSubParams {
+                    port: a.port,
+                    ..ProbeSubParams::new("sslinfo", a.target.clone())
+                },
+                ProbeType::Httpload(a) => ProbeSubParams {
+                    port: a.port,
+                    load_type: a.load_type.clone(),
+                    coroutine: a.coroutine,
+                    ua: a.ua.clone(),
+                    httpload_preset: a.httpload_preset.clone(),
+                    ..ProbeSubParams::new("httpload", a.target.clone())
+                },
+            });
+
+            // Reject explicitly empty endpoint values (e.g. `--endpoint ""`, trailing comma)
+            if args.endpoint.iter().any(|e| e.trim().is_empty()) {
+                anyhow::bail!(
+                    "--endpoint contains an empty value (empty string or trailing comma)"
+                );
+            }
+
             // Resolve endpoints: CLI > config > default
             let (raw_endpoints, tags_filter) = resolve_endpoints(
                 &args.endpoint,
@@ -568,17 +783,27 @@ async fn main() -> anyhow::Result<()> {
             let parsed = dping::parse_endpoints(&raw_endpoints, 6666);
             let filtered = dping::filter_by_tags(&parsed, &tags_filter);
 
+            if filtered.is_empty() {
+                anyhow::bail!(
+                    "No endpoint available after tag filtering (tags: [{}]). \
+                     Specify --endpoint or set probe.endpoint in the config file.",
+                    tags_filter.join(", ")
+                );
+            }
+
             let (endpoints, labels): (Vec<String>, Vec<String>) = filtered
                 .iter()
                 .map(|ep| (ep.addr.clone(), ep.label.clone()))
                 .unzip();
 
-            // Resolve all params: CLI > config > default
-            let probe_type_str = args
-                .r#type
-                .clone()
-                .or_else(|| cfg_probe.map(|c| c.r#type.clone()))
-                .unwrap_or_else(|| "ping".into());
+            // Resolve probe type: subcommand > --type > config > default
+            let probe_type_str = match (&sub, &args.r#type) {
+                (Some(s), _) => s.type_name.to_string(),
+                (None, Some(t)) => t.clone(),
+                (None, None) => cfg_probe
+                    .map(|c| c.r#type.clone())
+                    .unwrap_or_else(|| "ping".into()),
+            };
             let probe_type = clamp_enum(Some(&probe_type_str), PROBE_TYPES, "ping").to_string();
 
             let sequence = args
@@ -588,23 +813,37 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|| "order".into());
 
             let target = {
-                // Priority: CLI --target > config target > httpload preset (httpload only)
-                let cli_target = args.target.clone();
+                // Priority: subcommand positional > --target > config target
+                // > httpload preset (httpload only) > error
+                let cli_target = sub
+                    .as_ref()
+                    .and_then(|s| s.target.clone())
+                    .or_else(|| args.target.clone())
+                    .filter(|t| !t.trim().is_empty());
                 let cfg_target = cfg_probe
                     .and_then(|c| c.target.clone())
-                    .filter(|t| !t.is_empty());
+                    .filter(|t| !t.trim().is_empty());
 
-                if let Some(t) = cli_target.or(cfg_target) {
-                    t
-                } else if probe_type == "httpload" {
-                    // No explicit target: use httpload preset
-                    let preset_name = args.httpload_preset.as_deref().unwrap_or("cn");
-                    let config_presets = cfg_probe
-                        .map(|c| c.httpload_preset.clone())
-                        .unwrap_or_default();
-                    pick_httpload_preset(preset_name, &config_presets)?
-                } else {
-                    String::new()
+                match cli_target.or(cfg_target) {
+                    Some(t) => t,
+                    None if probe_type == "httpload" => {
+                        // No explicit target: use httpload preset
+                        let preset_name = sub
+                            .as_ref()
+                            .and_then(|s| s.httpload_preset.clone())
+                            .or_else(|| args.httpload_preset.clone())
+                            .unwrap_or_else(|| "cn".into());
+                        let config_presets = cfg_probe
+                            .map(|c| c.httpload_preset.clone())
+                            .unwrap_or_default();
+                        pick_httpload_preset(&preset_name, &config_presets)?
+                    }
+                    None => anyhow::bail!(
+                        "Missing target. Provide it as a positional argument, e.g. \
+                         `dping-cli probe {} <target>` (or legacy --target, \
+                         or probe.target in the config file).",
+                        probe_type
+                    ),
                 }
             };
 
@@ -635,12 +874,20 @@ async fn main() -> anyhow::Result<()> {
                 .or_else(|| cfg_probe.and_then(|c| c.view.clone()))
                 .unwrap_or_else(|| "simple".into());
 
-            // Build resolved ProbeArgs for build_probe_query
+            // Build resolved ProbeArgs for build_probe_query.
+            // Type-specific params: subcommand > legacy flag > config > default.
+            // Common params (inet/timeout/count/interval/...) are clap-global, so
+            // args.* already holds values given before or after the subcommand.
+            let sub_p = sub.as_ref();
             let resolved_args = crate::ProbeArgs {
+                probe_type: None,
                 endpoint: args.endpoint.clone(),
                 r#type: Some(probe_type.clone()),
                 target: Some(target.clone()),
-                port: args.port.or(cfg_probe.and_then(|c| c.port)),
+                port: sub_p
+                    .and_then(|s| s.port)
+                    .or(args.port)
+                    .or(cfg_probe.and_then(|c| c.port)),
                 inet: args
                     .inet
                     .clone()
@@ -649,59 +896,63 @@ async fn main() -> anyhow::Result<()> {
                 count: args.count.or(cfg_probe.and_then(|c| c.count)),
                 interval: args.interval.or(cfg_probe.and_then(|c| c.interval)),
                 sequence: Some(sequence.clone()),
-                tcping_mode: args
-                    .tcping_mode
-                    .clone()
+                tcping_mode: sub_p
+                    .and_then(|s| s.tcping_mode.clone())
+                    .or_else(|| args.tcping_mode.clone())
                     .or_else(|| cfg_probe.and_then(|c| c.tcping_mode.clone())),
-                ping_mode: args
-                    .ping_mode
-                    .clone()
+                ping_mode: sub_p
+                    .and_then(|s| s.ping_mode.clone())
+                    .or_else(|| args.ping_mode.clone())
                     .or_else(|| cfg_probe.and_then(|c| c.ping_mode.clone())),
-                method: args
-                    .method
-                    .clone()
+                method: sub_p
+                    .and_then(|s| s.method.clone())
+                    .or_else(|| args.method.clone())
                     .or_else(|| cfg_probe.and_then(|c| c.method.clone())),
-                http_domain: args
-                    .http_domain
-                    .clone()
+                http_domain: sub_p
+                    .and_then(|s| s.http_domain.clone())
+                    .or_else(|| args.http_domain.clone())
                     .or_else(|| cfg_probe.and_then(|c| c.http_domain.clone())),
-                path: args
-                    .path
-                    .clone()
+                path: sub_p
+                    .and_then(|s| s.path.clone())
+                    .or_else(|| args.path.clone())
                     .or_else(|| cfg_probe.and_then(|c| c.path.clone())),
-                ua: args
-                    .ua
-                    .clone()
+                ua: sub_p
+                    .and_then(|s| s.ua.clone())
+                    .or_else(|| args.ua.clone())
                     .or_else(|| cfg_probe.and_then(|c| c.ua.clone())),
-                ssl: args.ssl.or(cfg_probe.and_then(|c| c.ssl)),
-                qtype: args
-                    .qtype
-                    .clone()
+                ssl: sub_p
+                    .and_then(|s| s.ssl)
+                    .or(args.ssl)
+                    .or(cfg_probe.and_then(|c| c.ssl)),
+                qtype: sub_p
+                    .and_then(|s| s.qtype.clone())
+                    .or_else(|| args.qtype.clone())
                     .or_else(|| cfg_probe.and_then(|c| c.qtype.clone())),
-                dns: args
-                    .dns
-                    .clone()
+                dns: sub_p
+                    .and_then(|s| s.dns.clone())
+                    .or_else(|| args.dns.clone())
                     .or_else(|| cfg_probe.and_then(|c| c.dns.clone())),
-                load_type: args.load_type.clone(),
-                coroutine: args.coroutine,
-                httpload_preset: args.httpload_preset.clone(),
+                load_type: sub_p
+                    .and_then(|s| s.load_type.clone())
+                    .or_else(|| args.load_type.clone()),
+                coroutine: sub_p.and_then(|s| s.coroutine).or(args.coroutine),
+                httpload_preset: sub_p
+                    .and_then(|s| s.httpload_preset.clone())
+                    .or_else(|| args.httpload_preset.clone()),
                 tags: args.tags.clone(),
                 enc: args.enc.clone(),
                 request_method: Some(request_method.clone()),
                 view: Some(view.clone()),
                 debug: args.debug,
-                noise_port: args.noise_port,
             };
 
             let query_params = client::build_probe_query(&resolved_args);
-            let noise_port = args.noise_port.unwrap_or(6667);
             let results = if sequence == "parallel" {
                 client::probe_parallel(
                     &endpoints,
                     &query_params,
                     enc_key.as_deref(),
                     &request_method,
-                    noise_port,
                     args.debug,
                 )
                 .await?
@@ -711,7 +962,6 @@ async fn main() -> anyhow::Result<()> {
                     &query_params,
                     enc_key.as_deref(),
                     &request_method,
-                    noise_port,
                     args.debug,
                 )
                 .await?
@@ -1027,7 +1277,6 @@ async fn main() -> anyhow::Result<()> {
                 &query_string,
                 enc_key.as_deref(),
                 request_method,
-                args.noise_port.unwrap_or(6667),
                 args.debug,
             )
             .await?;
@@ -1081,7 +1330,6 @@ async fn main() -> anyhow::Result<()> {
                 &query_string,
                 enc_key.as_deref(),
                 request_method,
-                args.noise_port.unwrap_or(6667),
                 args.debug,
             )
             .await?;
@@ -1107,7 +1355,6 @@ async fn main() -> anyhow::Result<()> {
                     silent,
                     debug,
                     enc,
-                    noise_port,
                 } => {
                     // Resolve endpoints: CLI > config > default
                     let cfg_get = cfg_remote.map(|c| &c.get);
@@ -1167,13 +1414,11 @@ async fn main() -> anyhow::Result<()> {
                             .as_ref()
                             .and_then(|c| c.probe.encrypt.key.clone())
                     });
-                    let noise_port = noise_port.unwrap_or(6667);
                     remote::download(
                         &selected.addr,
                         &src,
                         &dst,
                         enc_key.as_deref(),
-                        noise_port,
                         silent,
                         debug,
                     )
@@ -1189,7 +1434,6 @@ async fn main() -> anyhow::Result<()> {
                     silent,
                     debug,
                     enc,
-                    noise_port,
                 } => {
                     // Resolve endpoints: CLI > config > default
                     let cfg_put = cfg_remote.map(|c| &c.put);
@@ -1234,8 +1478,6 @@ async fn main() -> anyhow::Result<()> {
                             .as_ref()
                             .and_then(|c| c.probe.encrypt.key.clone())
                     });
-                    let noise_port = noise_port.unwrap_or(6667);
-
                     // Upload based on sequence mode
                     match seq.as_str() {
                         "order" => {
@@ -1249,7 +1491,6 @@ async fn main() -> anyhow::Result<()> {
                                     &src_path,
                                     &dst_path,
                                     enc_key.as_deref(),
-                                    noise_port,
                                     silent,
                                     debug,
                                 )
@@ -1265,7 +1506,6 @@ async fn main() -> anyhow::Result<()> {
                                 let src = src_path.clone();
                                 let dst = dst_path.clone();
                                 let enc_key_for_closure = enc_key.clone();
-                                let np = noise_port;
                                 handles.push(tokio::spawn(async move {
                                     if debug {
                                         eprintln!("[debug] uploading to: {} ({})", addr, label);
@@ -1275,7 +1515,6 @@ async fn main() -> anyhow::Result<()> {
                                         &src,
                                         &dst,
                                         enc_key_for_closure.as_deref(),
-                                        np,
                                         silent,
                                         debug,
                                     )

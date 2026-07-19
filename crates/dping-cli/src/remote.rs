@@ -7,7 +7,6 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use url::form_urlencoded;
 
-use crate::client::tunnel_endpoint;
 use crate::noise_http;
 
 /// Download a file from the remote dping-server and save it locally.
@@ -21,7 +20,6 @@ pub async fn download(
     source: &str,
     dest: &str,
     enc_key: Option<&str>,
-    noise_port: u16,
     silent: bool,
     debug: bool,
 ) -> Result<()> {
@@ -35,12 +33,11 @@ pub async fn download(
     // --- Transport tunnel (Noise) ---
     if let Some(key) = enc_key {
         let psk = noise::derive_psk(key);
-        let ep = tunnel_endpoint(endpoint, noise_port);
         let encoded_source: String = form_urlencoded::byte_serialize(source.as_bytes()).collect();
         let path = format!("/remote/get?source={}", encoded_source);
 
         if debug {
-            eprintln!("[debug] GET {} (noise-tunnel, port {})", path, noise_port);
+            eprintln!("[debug] GET {} (noise-tunnel)", path);
         }
 
         let filename = sanitize_download_name(
@@ -95,7 +92,7 @@ pub async fn download(
 
         if let Err(e) = noise_http::tunnel_download(
             &noise_http::TunnelRequest {
-                endpoint: &ep,
+                endpoint,
                 psk: &psk,
                 method: "GET",
                 path_and_query: &path,
@@ -233,7 +230,6 @@ pub async fn upload(
     local_file: &str,
     dest: &str,
     enc_key: Option<&str>,
-    noise_port: u16,
     silent: bool,
     debug: bool,
 ) -> Result<()> {
@@ -256,7 +252,6 @@ pub async fn upload(
     // --- Transport tunnel (Noise) ---
     if let Some(key) = enc_key {
         let psk = noise::derive_psk(key);
-        let ep = tunnel_endpoint(endpoint, noise_port);
         let file_bytes = tokio::fs::read(path)
             .await
             .context("Failed to read local file")?;
@@ -268,15 +263,15 @@ pub async fn upload(
 
         if debug {
             eprintln!(
-                "[debug] PUT {} (noise-tunnel, port {}) filename={} size={}",
-                path_and_query, noise_port, filename, file_size
+                "[debug] PUT {} (noise-tunnel) filename={} size={}",
+                path_and_query, filename, file_size
             );
         }
 
         let pb = build_progress_bar(silent, file_size, "Uploading", &filename);
 
         let (_status, body) = noise_http::tunnel_request(&noise_http::TunnelRequest {
-            endpoint: &ep,
+            endpoint,
             psk: &psk,
             method: "PUT",
             path_and_query: &path_and_query,

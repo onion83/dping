@@ -321,39 +321,56 @@ GET /probe?type=<probe_type>&target=<target>&...
 ### 命令行参数
 
 ```bash
-# 网络探测
+# 网络探测（新形式：probe <类型> <目标> [选项]）
+dping-cli probe ping www.baidu.com --endpoint 127.0.0.1:6666 --count 3
+dping-cli probe dns google.com --qtype AAAA
+dping-cli probe httping example.com --ssl --path /api
+
+# 旧形式仍然兼容（--type/--target 为隐藏参数，子命令优先级更高）
 dping-cli probe --endpoint 127.0.0.1:6666 --type ping --target www.baidu.com [OPTIONS]
 
 # 测速
 dping-cli speedtest --endpoint 127.0.0.1 --mode tcp [OPTIONS]
 ```
 
-**探测参数**（probe 子命令）：
+参数优先级：子命令 > `--type`/`--target` > 配置文件 > 程序默认。
+目标为空（任何形式都未提供）时直接报错退出；httpload 例外，可从预设 URL 回退。
+`--endpoint` 含空值、或 tag 过滤后无可用 endpoint 时同样直接报错退出。
+
+**probe 子命令及专属参数**：
+
+| 子命令 | 位置参数 | 专属参数 |
+|--------|----------|----------|
+| `ping` | `<目标>` | `--ping-mode`（os/native，默认 native） |
+| `tcping` | `<目标>` | `--port`（默认 80）、`--tcping-mode`（syn/full，默认 full） |
+| `httping` | `<目标>` | `--port`、`--method`、`--http-domain`、`--path`、`--ua`、`--ssl` |
+| `httpcheck` | `<目标>` | 同 httping |
+| `dns` | `<目标>` | `--qtype`（默认 A）、`--dns` |
+| `mtr` | `<目标>` | `--port` |
+| `sslinfo` | `<目标>` | `--port`（默认 443） |
+| `httpload` | `[目标]`（可省略，回退预设 URL） | `--port`、`--load-type`、`--coroutine`、`--ua`、`--httpload-preset`（cn/cb/sg/jp/kr/us，默认 cn） |
+
+**probe 公共参数**（`global=true`，写在子命令前后均可）：
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `--endpoint` | 服务器地址（可多个） | `127.0.0.1:6666` |
-| `--type` | 探测类型 | `ping` |
-| `--target` | 目标（域名/IP/URL） | - |
-| `--port` | 目标端口 | `80` |
+| `--endpoint` | 服务器地址（逗号分隔多个） | `127.0.0.1:6666` |
+| `--inet` | 地址类型（ipv4/ipv6/auto） | 自动 |
+| `--timeout` | 超时时间（毫秒） | `1000` |
 | `--count` | 测试次数 | `10` |
 | `--interval` | 测试间隔（毫秒） | `500` |
-| `--timeout` | 超时时间（毫秒） | `1000` |
-| `--inet` | 地址类型 | 自动 |
-| `--tcping-mode` | TCP 模式（syn/full） | `full` |
-| `--ping-mode` | Ping 模式（os/native） | `native` |
 | `--sequence` | 执行顺序（order/parallel） | `order` |
+| `--tags` | 按标签过滤 endpoint（逗号分隔，AND 逻辑） | - |
+| `--enc` | 加密密钥（Noise PSK，开启后走 Noise 隧道） | - |
+| `--request-method` | 请求方式（get/post；加密时强制 post） | `get` |
 | `--view` | 结果视图（simple/tui/json） | `simple` |
-| `--method` | HTTP 方法 | `GET` |
-| `--path` | HTTP 路径 | `/` |
-| `--ua` | User-Agent | `chrome` |
-| `--ssl` | 使用 HTTPS | `false` |
-| `--qtype` | DNS 查询类型 | `A` |
-| `--dns` | DNS 服务器 | - |
-| `--load-type` | httpload 测试类型（download/upload） | `download` |
-| `--coroutine` | httpload 并发连接数 | `5` |
-| `--httpload-preset` | httpload 预设 URL（cn/cb/sg/jp/kr/us） | `cn` |
+| `--debug` | 调试输出（打印请求/响应详情） | `false` |
 | `--config` | 配置文件路径 | - |
+
+**隐藏兼容参数**（旧形式，不在 help 中显示，旧脚本可继续使用）：
+`--type`、`--target` 及各类型专属 flag（`--port`、`--ping-mode`、`--tcping-mode`、`--method`、`--http-domain`、`--path`、`--ua`、`--ssl`、`--qtype`、`--dns`、`--load-type`、`--coroutine`、`--httpload-preset`）。
+
+> 注：`--noise-port` 已删除——Noise 隧道与主端口共享，服务端按连接自动识别（4 字节 magic），无需单独指定隧道端口。
 
 **Speedtest 参数**：
 
@@ -905,7 +922,7 @@ GET /probe?type=httpload&target=http://example.com/file.bin&load_type=download&c
 
 **客户端 --httpload-preset 参数**：
 
-当 `--target` 未指定时，可使用 `--httpload-preset` 从预设 URL 列表中随机选取：
+当目标（位置参数或 `--target`）未指定时，可使用 `--httpload-preset` 从预设 URL 列表中随机选取：
 
 | preset | 说明 |
 |--------|------|

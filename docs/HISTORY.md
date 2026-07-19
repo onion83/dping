@@ -4,6 +4,48 @@
 
 ---
 
+## 2026-07-19（4）
+
+### cleanup: 删除失效的 `--noise-port` 参数及无用 header
+
+**变更原因**：单端口 magic 自动识别（commit 294e07b）后 Noise 隧道与主端口共享，`--noise-port` 在 CLI 端被 `tunnel_endpoint()` 直接忽略，属纯死参数；`--request-method` 保留。
+
+**变更内容**：
+
+1. **删除 `--noise-port`（breaking）**：从 `ProbeArgs`（global）、`UnlockArgs`、`ShellArgs`、`RemoteAction::Get/Put` 共 5 处 flag 定义移除；`probe_sequential`/`probe_parallel`/`remote::download`/`remote::upload` 签名同步删除 `noise_port` 参数；`tunnel_endpoint()` 包装函数整体删除，调用点直接使用 endpoint。携带该参数的旧脚本将以 `unexpected argument '--noise-port'` 报错。服务端 `network.noise-port` 配置字段保留（启动时打 deprecated 警告，作兼容提示）。
+2. **无用 header 清理**：
+   - `noise_http.rs` 两个函数删除 `Accept: */*`（服务端从不做内容协商，恒返回 JSON）；保留 `Host`（HTTP/1.1 必需）、`User-Agent`（服务端日志识别）、`Connection: close`（一次性隧道语义）。
+   - `print_debug_response`：headers 为空时（隧道响应对 CLI 暴露的是空 HeaderMap）跳过 `Headers:` 块，不再打印无意义的 `{}`。
+   - `remote.rs` debug 输出删除误导性的 `(noise-tunnel, port N)` 端口显示。
+
+**验证**：`cargo clippy --workspace --all-targets -- -D warnings` 零警告；fmt 通过；60 测试全过；本地加密 server 冒烟——隧道 probe（200 / Encrypted:YES / 无 Headers 空块）、隧道上传+下载 MD5 一致、明文 probe/remote 正常；`--noise-port` 已不在任何 help 中且传入即报错；`--request-method` 保留可用。
+
+---
+
+## 2026-07-19（3）
+
+### refactor: probe CLI 子命令化 —— `probe <类型> <目标> [选项]`
+
+**变更原因**：旧形式 `dping-cli probe --type ping --target x --count 1` 参数与子命令混杂、输入冗长；改为主流的 `<模块> <子命令> <目标> --参数` 形式。
+
+**变更内容**：
+
+1. **`crates/dping-cli/src/main.rs`**（核心改动，净增约 200 行）：
+   - 新增 `ProbeType` 枚举子命令：`ping/tcping/httping/httpcheck/dns/mtr/sslinfo/httpload`，每个变体带 `target` 位置参数 + 类型专属参数（httping/httpcheck 共享 `HttpProbeArgs`）。
+   - `ProbeArgs` 顶层：旧 `--type/--target/port/ping-mode/...` 全部保留为 `hide=true` 兼容参数；公共参数（endpoint/inet/timeout/count/interval/sequence/tags/enc/request-method/view/debug）改为 `global=true`，子命令前后均可用。
+   - 新增 `ProbeSubParams` 扁平中间结构，main() 将子命令形式归一化后与旧 flag、配置文件按优先级合并，`build_probe_query` 签名不变、零改动。
+   - 优先级链：**子命令 > `--type`/`--target` > 配置文件 > 程序默认**；类型专属参数同理（子命令 > 旧 flag > 配置）。
+2. **新增校验（直接报错退出）**：
+   - target 任何形式（位置参数/`--target`/配置文件）都为空时报错，提示用法；httpload 例外，回退 `--httpload-preset` 预设 URL。
+   - `--endpoint` 含空值（空串/尾随逗号）报错；tag 过滤后 endpoint 为空报错。
+3. **文档**：`README.md` 探测示例改新形式并注明兼容规则；`docs/api.md` 客户端参数节重写（新旧形式对照 + 优先级说明）；`docs/ENCRYPTION.md` 加密 probe 示例更新。
+
+**不改**：speedtest/unlock/shell/remote 模块；HTTP API（apitest 无需动）；配置文件结构（`probe.type`/`probe.target` 字段保留并参与优先级链）。
+
+**验证**：`cargo clippy -p dping-cli` 零警告；60 测试全过；本地 server 冒烟——新旧形式生成完全一致的 query string（tcping/dns/httping/ping 逐条对比）；优先级链（子命令压 `--type`、配置回退、位置参数压配置 target、httpload preset 回退）逐项通过；5 个错误路径（缺 target×2、空 endpoint、tag 过滤空、子命令误用 flag）均按预期报错。
+
+---
+
 ## 2026-07-19（2）
 
 ### fix: GLM 重构评估修补 + clippy 存量警告清零

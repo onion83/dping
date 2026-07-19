@@ -125,7 +125,6 @@ pub async fn tunnel_request(req: &TunnelRequest<'_>) -> Result<(u16, Bytes)> {
         .uri(path_and_query)
         .header("Host", endpoint)
         .header("User-Agent", user_agent)
-        .header("Accept", "*/*")
         .header("Connection", "close");
 
     for (k, v) in extra_headers {
@@ -246,7 +245,6 @@ pub async fn tunnel_download<W: tokio::io::AsyncWrite + Unpin + Send>(
         .uri(path_and_query)
         .header("Host", endpoint)
         .header("User-Agent", user_agent)
-        .header("Accept", "*/*")
         .header("Connection", "close");
     for (k, v) in extra_headers {
         builder = builder.header(*k, *v);

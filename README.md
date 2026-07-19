@@ -92,18 +92,22 @@ cargo build --release
 ```
 
 ### Run Probes
+Probe subcommands follow the form `probe <TYPE> <TARGET> [options]`
+(legacy `probe --type <TYPE> --target <TARGET>` still works but is hidden from help;
+priority: subcommand > --type > config file > default).
+
 ```bash
 # Ping
-./target/release/dping-cli probe --endpoint 127.0.0.1:6666 --type ping --target 127.0.0.1 --count 3
+./target/release/dping-cli probe ping 127.0.0.1 --endpoint 127.0.0.1:6666 --count 3
 
 # DNS lookup
-./target/release/dping-cli probe --endpoint 127.0.0.1:6666 --type dns --target google.com --qtype A
+./target/release/dping-cli probe dns google.com --endpoint 127.0.0.1:6666 --qtype A
 
 # HTTP check
-./target/release/dping-cli probe --endpoint 127.0.0.1:6666 --type httpcheck --target https://example.com
+./target/release/dping-cli probe httpcheck https://example.com --endpoint 127.0.0.1:6666
 
 # Multi-endpoint parallel
-./target/release/dping-cli probe --endpoint 192.168.1.1:6666,10.0.0.1:6666 --type ping --target 8.8.8.8 --sequence parallel
+./target/release/dping-cli probe ping 8.8.8.8 --endpoint 192.168.1.1:6666,10.0.0.1:6666 --sequence parallel
 
 # Speedtest
 ./target/release/dping-cli speedtest --endpoint 127.0.0.1:6667 --mode tcp --bidir dl

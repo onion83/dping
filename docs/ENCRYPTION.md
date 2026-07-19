@@ -92,7 +92,7 @@ dping-cli:
 
 ```bash
 # 加密 probe
-dping-cli probe --endpoint server:6666 --type ping --target example.com --enc "your-secret-key-2026"
+dping-cli probe ping example.com --endpoint server:6666 --enc "your-secret-key-2026"
 
 # 加密 remote 下载 / 上传
 dping-cli remote get /server/path/file.bin /local/dest --endpoint server:6666 --enc "your-secret-key-2026"
