@@ -8,6 +8,18 @@ use std::time::Duration;
 
 use crate::noise_http;
 
+// ====== Common speedtest helpers ======
+
+/// Convert byte count to megabits per second.
+#[inline]
+fn bytes_to_mbps(bytes: u64, elapsed_secs: f64) -> f64 {
+    if elapsed_secs > 0.0 {
+        (bytes as f64 * 8.0) / (elapsed_secs * 1_000_000.0)
+    } else {
+        0.0
+    }
+}
+
 /// Build query string from probe args with soft tolerance
 /// Only includes parameters relevant to the probe type
 pub fn build_probe_query(args: &crate::ProbeArgs) -> String {
@@ -702,7 +714,6 @@ async fn run_tcp_speedtest_single(
 
     let (dl_recv_mbps, dl_send_mbps, ul_send_mbps, ul_recv_mbps) = match bidir {
         "dl" => {
-            // Concurrent download, time-driven by dl_timeout seconds.
             let concurrency = dl_concurrency.max(1) as usize;
             let mut handles = Vec::new();
             for _ in 0..concurrency {
@@ -714,31 +725,15 @@ async fn run_tcp_speedtest_single(
                     tcp_download(&addr, &label, dl_dur, pkt_size, &p, &prog).await
                 }));
             }
-
             let total_start = Instant::now();
-            let mut recv_sum: u64 = 0;
-            let mut send_sum: u64 = 0;
-            for handle in handles {
-                if let Ok(Ok((recv, send))) = handle.await {
-                    recv_sum += recv;
-                    send_sum += send;
-                }
+            let (mut recv_sum, mut send_sum) = (0u64, 0u64);
+            for h in handles {
+                if let Ok(Ok((r, s))) = h.await { recv_sum += r; send_sum += s; }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
-            let recv_mbps = if elapsed > 0.0 {
-                (recv_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let send_mbps = if elapsed > 0.0 {
-                (send_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            (recv_mbps, send_mbps, 0.0, 0.0)
+            (bytes_to_mbps(recv_sum, elapsed), bytes_to_mbps(send_sum, elapsed), 0.0, 0.0)
         }
         "ul" => {
-            // Concurrent upload, time-driven by ul_timeout seconds.
             let concurrency = ul_concurrency.max(1) as usize;
             let mut handles = Vec::new();
             for _ in 0..concurrency {
@@ -750,99 +745,57 @@ async fn run_tcp_speedtest_single(
                     tcp_upload(&addr, &label, ul_dur, pkt_size, &p, &prog).await
                 }));
             }
-
             let total_start = Instant::now();
-            let mut send_sum: u64 = 0;
-            let mut recv_sum: u64 = 0;
-            for handle in handles {
-                if let Ok(Ok((send, recv))) = handle.await {
-                    send_sum += send;
-                    recv_sum += recv;
-                }
+            let (mut send_sum, mut recv_sum) = (0u64, 0u64);
+            for h in handles {
+                if let Ok(Ok((s, r))) = h.await { send_sum += s; recv_sum += r; }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
-            let send_mbps = if elapsed > 0.0 {
-                (send_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let recv_mbps = if elapsed > 0.0 {
-                (recv_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            (0.0, 0.0, send_mbps, recv_mbps)
+            (0.0, 0.0, bytes_to_mbps(send_sum, elapsed), bytes_to_mbps(recv_sum, elapsed))
         }
         "both" => {
             // Sequential: download first, then upload.
-            let mut dl_handles = Vec::new();
+            let mut handles = Vec::new();
             for _ in 0..dl_concurrency {
                 let addr = addr.to_string();
                 let label = endpoint_label.to_string();
                 let p = params.clone();
                 let prog = progress.clone();
-                dl_handles.push(tokio::spawn(async move {
+                handles.push(tokio::spawn(async move {
                     tcp_download(&addr, &label, dl_dur, pkt_size, &p, &prog).await
                 }));
             }
             let dl_start = Instant::now();
-            let mut dl_recv_sum: u64 = 0;
-            let mut dl_send_sum: u64 = 0;
-            for handle in dl_handles {
-                if let Ok(Ok((recv, send))) = handle.await {
-                    dl_recv_sum += recv;
-                    dl_send_sum += send;
-                }
+            let (mut dl_recv, mut dl_send) = (0u64, 0u64);
+            for h in handles {
+                if let Ok(Ok((r, s))) = h.await { dl_recv += r; dl_send += s; }
             }
             let dl_elapsed = dl_start.elapsed().as_secs_f64();
-            let dl_recv_mbps = if dl_elapsed > 0.0 {
-                (dl_recv_sum as f64 * 8.0) / (dl_elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let dl_send_mbps = if dl_elapsed > 0.0 {
-                (dl_send_sum as f64 * 8.0) / (dl_elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
 
-            let mut ul_handles = Vec::new();
+            let mut handles = Vec::new();
             for _ in 0..ul_concurrency {
                 let addr = addr.to_string();
                 let label = endpoint_label.to_string();
                 let p = params.clone();
                 let prog = progress.clone();
-                ul_handles.push(tokio::spawn(async move {
+                handles.push(tokio::spawn(async move {
                     tcp_upload(&addr, &label, ul_dur, pkt_size, &p, &prog).await
                 }));
             }
             let ul_start = Instant::now();
-            let mut ul_send_sum: u64 = 0;
-            let mut ul_recv_sum: u64 = 0;
-            for handle in ul_handles {
-                if let Ok(Ok((send, recv))) = handle.await {
-                    ul_send_sum += send;
-                    ul_recv_sum += recv;
-                }
+            let (mut ul_send, mut ul_recv) = (0u64, 0u64);
+            for h in handles {
+                if let Ok(Ok((s, r))) = h.await { ul_send += s; ul_recv += r; }
             }
             let ul_elapsed = ul_start.elapsed().as_secs_f64();
-            let ul_send_mbps = if ul_elapsed > 0.0 {
-                (ul_send_sum as f64 * 8.0) / (ul_elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let ul_recv_mbps = if ul_elapsed > 0.0 {
-                (ul_recv_sum as f64 * 8.0) / (ul_elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
 
-            (dl_recv_mbps, dl_send_mbps, ul_send_mbps, ul_recv_mbps)
+            (
+                bytes_to_mbps(dl_recv, dl_elapsed), bytes_to_mbps(dl_send, dl_elapsed),
+                bytes_to_mbps(ul_send, ul_elapsed), bytes_to_mbps(ul_recv, ul_elapsed),
+            )
         }
         _ => {
-            // Pair: download and upload concurrently (simultaneous bidirectional).
-
-            // 返回 (dl_recv, dl_send, ul_send, ul_recv)
+            // Pair: download and upload concurrently.
             type TcpPairResult = anyhow::Result<(u64, u64, u64, u64)>;
             let mut handles: Vec<tokio::task::JoinHandle<TcpPairResult>> =
                 Vec::with_capacity((dl_concurrency + ul_concurrency) as usize);
@@ -854,7 +807,7 @@ async fn run_tcp_speedtest_single(
                 let prog = progress.clone();
                 handles.push(tokio::spawn(async move {
                     let (r, s) = tcp_download(&addr, &label, dl_dur, pkt_size, &p, &prog).await?;
-                    Ok::<_, anyhow::Error>((r, s, 0u64, 0u64))
+                    Ok((r, s, 0u64, 0u64))
                 }));
             }
             for _ in 0..ul_concurrency {
@@ -864,46 +817,20 @@ async fn run_tcp_speedtest_single(
                 let prog = progress.clone();
                 handles.push(tokio::spawn(async move {
                     let (s, r) = tcp_upload(&addr, &label, ul_dur, pkt_size, &p, &prog).await?;
-                    Ok::<_, anyhow::Error>((0u64, 0u64, s, r))
+                    Ok((0u64, 0u64, s, r))
                 }));
             }
 
             let total_start = Instant::now();
-            let mut dl_recv_sum: u64 = 0;
-            let mut dl_send_sum: u64 = 0;
-            let mut ul_send_sum: u64 = 0;
-            let mut ul_recv_sum: u64 = 0;
-            for handle in handles {
-                if let Ok(Ok((dr, ds, us, ur))) = handle.await {
-                    dl_recv_sum += dr;
-                    dl_send_sum += ds;
-                    ul_send_sum += us;
-                    ul_recv_sum += ur;
-                }
+            let (mut dr, mut ds, mut us, mut ur) = (0u64, 0u64, 0u64, 0u64);
+            for h in handles {
+                if let Ok(Ok((a, b, c, d))) = h.await { dr += a; ds += b; us += c; ur += d; }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
-            let dl_recv_mbps = if elapsed > 0.0 {
-                (dl_recv_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let dl_send_mbps = if elapsed > 0.0 {
-                (dl_send_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let ul_send_mbps = if elapsed > 0.0 {
-                (ul_send_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let ul_recv_mbps = if elapsed > 0.0 {
-                (ul_recv_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-
-            (dl_recv_mbps, dl_send_mbps, ul_send_mbps, ul_recv_mbps)
+            (
+                bytes_to_mbps(dr, elapsed), bytes_to_mbps(ds, elapsed),
+                bytes_to_mbps(us, elapsed), bytes_to_mbps(ur, elapsed),
+            )
         }
     };
 
@@ -1601,50 +1528,20 @@ async fn run_udp_speedtest_single(
                 }));
             }
             let total_start = Instant::now();
-            let mut recv_sum: u64 = 0;
-            let mut send_sum: u64 = 0;
-            let mut lost_sum: u64 = 0;
-            let mut total_sum: u64 = 0;
-            let mut jitter_max: f64 = 0.0;
-            let mut ooo_sum: u64 = 0;
-            let mut dup_sum: u64 = 0;
+            let (mut recv, mut send, mut lost, mut total, mut jitter, mut ooo, mut dup) =
+                (0u64, 0u64, 0u64, 0u64, 0.0f64, 0u64, 0u64);
             for h in handles {
-                if let Ok(Ok((r, s, l, t, j, ooo, dup))) = h.await {
-                    recv_sum += r;
-                    send_sum += s;
-                    lost_sum += l;
-                    total_sum += t;
-                    if j > jitter_max {
-                        jitter_max = j;
-                    }
-                    ooo_sum += ooo;
-                    dup_sum += dup;
+                if let Ok(Ok((r, s, l, t, j, o, d))) = h.await {
+                    recv += r; send += s; lost += l; total += t;
+                    jitter = jitter.max(j); ooo += o; dup += d;
                 }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
-            let dl_mbps = if elapsed > 0.0 {
-                (recv_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let dl_send_mbps = if elapsed > 0.0 {
-                (send_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
             (
-                dl_mbps,
-                dl_send_mbps,
-                lost_sum,
-                total_sum,
-                jitter_max,
-                0.0,
-                0.0,
-                0u64,
-                0u64,
-                0.0,
-                ooo_sum,
-                dup_sum,
+                bytes_to_mbps(recv, elapsed), bytes_to_mbps(send, elapsed),
+                lost, total, jitter,
+                0.0, 0.0, 0u64, 0u64, 0.0,
+                ooo, dup,
             )
         }
         "ul" => {
@@ -1660,150 +1557,75 @@ async fn run_udp_speedtest_single(
                 }));
             }
             let total_start = Instant::now();
-            let mut send_sum: u64 = 0;
-            let mut recv_sum: u64 = 0;
-            let mut lost_sum: u64 = 0;
-            let mut total_sum: u64 = 0;
-            let mut jitter_max: f64 = 0.0;
+            let (mut send, mut recv, mut lost, mut total, mut jitter) =
+                (0u64, 0u64, 0u64, 0u64, 0.0f64);
             for h in handles {
                 if let Ok(Ok((s, r, l, t, j))) = h.await {
-                    send_sum += s;
-                    recv_sum += r;
-                    lost_sum += l;
-                    total_sum += t;
-                    if j > jitter_max {
-                        jitter_max = j;
-                    }
+                    send += s; recv += r; lost += l; total += t;
+                    jitter = jitter.max(j);
                 }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
-            let ul_send_mbps = if elapsed > 0.0 {
-                (send_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let ul_recv_mbps = if elapsed > 0.0 {
-                (recv_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
             (
-                0.0,
-                0.0,
-                0u64,
-                0u64,
-                0.0,
-                ul_send_mbps,
-                ul_recv_mbps,
-                lost_sum,
-                total_sum,
-                jitter_max,
-                0u64,
-                0u64,
+                0.0, 0.0, 0u64, 0u64, 0.0,
+                bytes_to_mbps(send, elapsed), bytes_to_mbps(recv, elapsed),
+                lost, total, jitter,
+                0u64, 0u64,
             )
         }
         "both" => {
             // Sequential: download first, then upload
-            let mut dl_handles = Vec::new();
+            let mut handles = Vec::new();
             for _ in 0..dl_concurrency {
                 let addr = addr.to_string();
                 let label = endpoint_label.to_string();
                 let p = params.clone();
                 let prog = progress.clone();
-                dl_handles.push(tokio::spawn(async move {
+                handles.push(tokio::spawn(async move {
                     udp_download(&addr, &label, dl_dur, &p, &prog).await
                 }));
             }
             let dl_start = Instant::now();
-            let mut dl_recv_sum: u64 = 0;
-            let mut dl_send_sum: u64 = 0;
-            let mut dl_lost_sum: u64 = 0;
-            let mut dl_total_sum: u64 = 0;
-            let mut dl_jitter_max: f64 = 0.0;
-            let mut dl_ooo_sum: u64 = 0;
-            let mut dl_dup_sum: u64 = 0;
-            for h in dl_handles {
-                if let Ok(Ok((r, s, l, t, j, ooo, dup))) = h.await {
-                    dl_recv_sum += r;
-                    dl_send_sum += s;
-                    dl_lost_sum += l;
-                    dl_total_sum += t;
-                    if j > dl_jitter_max {
-                        dl_jitter_max = j;
-                    }
-                    dl_ooo_sum += ooo;
-                    dl_dup_sum += dup;
+            let (mut dr, mut ds, mut dl, mut dt, mut dj, mut dooo, mut ddd) =
+                (0u64, 0u64, 0u64, 0u64, 0.0f64, 0u64, 0u64);
+            for h in handles {
+                if let Ok(Ok((r, s, l, t, j, o, d))) = h.await {
+                    dr += r; ds += s; dl += l; dt += t;
+                    dj = dj.max(j); dooo += o; ddd += d;
                 }
             }
             let dl_elapsed = dl_start.elapsed().as_secs_f64();
-            let dl_recv_mbps = if dl_elapsed > 0.0 {
-                (dl_recv_sum as f64 * 8.0) / (dl_elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let dl_send_mbps = if dl_elapsed > 0.0 {
-                (dl_send_sum as f64 * 8.0) / (dl_elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
 
-            let mut ul_handles = Vec::new();
+            let mut handles = Vec::new();
             for _ in 0..ul_concurrency {
                 let addr = addr.to_string();
                 let label = endpoint_label.to_string();
                 let p = params.clone();
                 let prog = progress.clone();
-                ul_handles.push(tokio::spawn(async move {
+                handles.push(tokio::spawn(async move {
                     udp_upload(&addr, &label, ul_dur, &p, &prog).await
                 }));
             }
             let ul_start = Instant::now();
-            let mut ul_send_sum: u64 = 0;
-            let mut ul_recv_sum: u64 = 0;
-            let mut ul_lost_sum: u64 = 0;
-            let mut ul_total_sum: u64 = 0;
-            let mut ul_jitter_max: f64 = 0.0;
-            for h in ul_handles {
+            let (mut us, mut ur, mut ul, mut ut, mut uj) = (0u64, 0u64, 0u64, 0u64, 0.0f64);
+            for h in handles {
                 if let Ok(Ok((s, r, l, t, j))) = h.await {
-                    ul_send_sum += s;
-                    ul_recv_sum += r;
-                    ul_lost_sum += l;
-                    ul_total_sum += t;
-                    if j > ul_jitter_max {
-                        ul_jitter_max = j;
-                    }
+                    us += s; ur += r; ul += l; ut += t;
+                    uj = uj.max(j);
                 }
             }
             let ul_elapsed = ul_start.elapsed().as_secs_f64();
-            let ul_send_mbps = if ul_elapsed > 0.0 {
-                (ul_send_sum as f64 * 8.0) / (ul_elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let ul_recv_mbps = if ul_elapsed > 0.0 {
-                (ul_recv_sum as f64 * 8.0) / (ul_elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
 
             (
-                dl_recv_mbps,
-                dl_send_mbps,
-                dl_lost_sum,
-                dl_total_sum,
-                dl_jitter_max,
-                ul_send_mbps,
-                ul_recv_mbps,
-                ul_lost_sum,
-                ul_total_sum,
-                ul_jitter_max,
-                dl_ooo_sum,
-                dl_dup_sum,
+                bytes_to_mbps(dr, dl_elapsed), bytes_to_mbps(ds, dl_elapsed),
+                dl, dt, dj,
+                bytes_to_mbps(us, ul_elapsed), bytes_to_mbps(ur, ul_elapsed),
+                ul, ut, uj,
+                dooo, ddd,
             )
         }
         _ => {
             // pair: 并发下载 + 上传（同时进行）
-            // (a, b, c, d, jitter, ooo, dup, "dl"|"ul") — a/b 是收发字节，c/d 是丢包/总数
             type UdpPairResult = anyhow::Result<(u64, u64, u64, u64, f64, u64, u64, &'static str)>;
             let mut handles: Vec<tokio::task::JoinHandle<UdpPairResult>> = Vec::new();
             for _ in 0..dl_concurrency {
@@ -1814,7 +1636,7 @@ async fn run_udp_speedtest_single(
                 handles.push(tokio::spawn(async move {
                     let (r, s, l, t, j, ooo, dup) =
                         udp_download(&addr, &label, dl_dur, &p, &prog).await?;
-                    Ok::<_, anyhow::Error>((r, s, l, t, j, ooo, dup, "dl"))
+                    Ok((r, s, l, t, j, ooo, dup, "dl"))
                 }));
             }
             for _ in 0..ul_concurrency {
@@ -1824,79 +1646,33 @@ async fn run_udp_speedtest_single(
                 let prog = progress.clone();
                 handles.push(tokio::spawn(async move {
                     let (s, r, l, t, j) = udp_upload(&addr, &label, ul_dur, &p, &prog).await?;
-                    Ok::<_, anyhow::Error>((s, r, l, t, j, 0u64, 0u64, "ul"))
+                    Ok((s, r, l, t, j, 0u64, 0u64, "ul"))
                 }));
             }
+
             let total_start = Instant::now();
-            let mut dl_recv_sum: u64 = 0;
-            let mut dl_send_sum: u64 = 0;
-            let mut ul_send_sum: u64 = 0;
-            let mut ul_recv_sum: u64 = 0;
-            let mut dl_lost: u64 = 0;
-            let mut dl_total: u64 = 0;
-            let mut ul_lost: u64 = 0;
-            let mut ul_total: u64 = 0;
-            let mut dl_jitter: f64 = 0.0;
-            let mut ul_jitter: f64 = 0.0;
-            let mut ooo_sum: u64 = 0;
-            let mut dup_sum: u64 = 0;
+            let (mut dr, mut ds, mut us, mut ur) = (0u64, 0u64, 0u64, 0u64);
+            let (mut dl_lost, mut dl_total, mut ul_lost, mut ul_total) = (0u64, 0u64, 0u64, 0u64);
+            let (mut dl_j, mut ul_j) = (0.0f64, 0.0f64);
+            let (mut ooo, mut dup) = (0u64, 0u64);
             for h in handles {
-                if let Ok(Ok((a, b, c, d, j, ooo, dup, dir))) = h.await {
+                if let Ok(Ok((a, b, c, d, j, o, du, dir))) = h.await {
                     if dir == "dl" {
-                        dl_recv_sum += a;
-                        dl_send_sum += b;
-                        dl_lost += c;
-                        dl_total += d;
-                        if j > dl_jitter {
-                            dl_jitter = j;
-                        }
-                        ooo_sum += ooo;
-                        dup_sum += dup;
+                        dr += a; ds += b; dl_lost += c; dl_total += d;
+                        dl_j = dl_j.max(j); ooo += o; dup += du;
                     } else {
-                        ul_send_sum += a;
-                        ul_recv_sum += b;
-                        ul_lost += c;
-                        ul_total += d;
-                        if j > ul_jitter {
-                            ul_jitter = j;
-                        }
+                        us += a; ur += b; ul_lost += c; ul_total += d;
+                        ul_j = ul_j.max(j);
                     }
                 }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
-            let dl_recv_mbps = if elapsed > 0.0 {
-                (dl_recv_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let dl_send_mbps = if elapsed > 0.0 {
-                (dl_send_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let ul_send_mbps = if elapsed > 0.0 {
-                (ul_send_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
-            let ul_recv_mbps = if elapsed > 0.0 {
-                (ul_recv_sum as f64 * 8.0) / (elapsed * 1_000_000.0)
-            } else {
-                0.0
-            };
             (
-                dl_recv_mbps,
-                dl_send_mbps,
-                dl_lost,
-                dl_total,
-                dl_jitter,
-                ul_send_mbps,
-                ul_recv_mbps,
-                ul_lost,
-                ul_total,
-                ul_jitter,
-                ooo_sum,
-                dup_sum,
+                bytes_to_mbps(dr, elapsed), bytes_to_mbps(ds, elapsed),
+                dl_lost, dl_total, dl_j,
+                bytes_to_mbps(us, elapsed), bytes_to_mbps(ur, elapsed),
+                ul_lost, ul_total, ul_j,
+                ooo, dup,
             )
         }
     };

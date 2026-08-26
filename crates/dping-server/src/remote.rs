@@ -167,7 +167,7 @@ fn remote_enc_violation(
         .map(|v| v.to_str().unwrap_or("") == "1")
         .unwrap_or(false);
     if let Some((s, m)) = crate::enc_policy_violation(&config.require_enc, transport_enc) {
-        return Some(json_error(StatusCode::from_u16(s).unwrap(), m));
+        return Some(json_error(StatusCode::from_u16(s).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), m));
     }
     None
 }
@@ -523,8 +523,8 @@ pub async fn handle_remote_put(
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_string(&response).unwrap()))
-        .unwrap()
+        .body(Body::from(serde_json::to_string(&response).unwrap_or_else(|_| "{}".into())))
+        .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
 /// Helper: build a JSON error response.
@@ -537,5 +537,5 @@ fn json_error(status: StatusCode, message: &str) -> Response {
         .status(status)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json.to_string()))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Body::empty()))
 }

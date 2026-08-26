@@ -61,7 +61,7 @@ impl ShellManager {
 
         let child_handle = child.id().unwrap_or(0) as usize;
         if child_handle > 0 {
-            let mut handles = self.active_handles.lock().unwrap();
+            let mut handles = self.active_handles.lock().expect("shell handles lock");
             handles.push(child_handle);
             drop(handles);
         }
@@ -118,13 +118,13 @@ impl ShellManager {
     }
 
     fn remove_handle(&self, handle: usize) {
-        let mut handles = self.active_handles.lock().unwrap();
+        let mut handles = self.active_handles.lock().expect("shell handles lock");
         handles.retain(|&h| h != handle);
     }
 
     /// Kill all active shell processes. Called during server shutdown.
     pub fn stop_all(&self) {
-        let handles = self.active_handles.lock().unwrap();
+        let handles = self.active_handles.lock().expect("shell handles lock");
         if handles.is_empty() {
             return;
         }

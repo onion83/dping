@@ -389,7 +389,7 @@ async fn handle_probe(
         header::SERVER,
         format!("dping-server/{}", state.config.version)
             .parse()
-            .unwrap(),
+            .expect("valid server header"),
     );
     (
         StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
@@ -410,9 +410,9 @@ async fn handle_probe(
 fn json_err(status: u16, msg: &str) -> (StatusCode, HeaderMap, Body) {
     let json = serde_json::json!({"status": status, "message": msg});
     let mut h = HeaderMap::new();
-    h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    h.insert(header::CONTENT_TYPE, "application/json".parse().expect("valid content type"));
     (
-        StatusCode::from_u16(status).unwrap(),
+        StatusCode::from_u16(status).expect("valid status code"),
         h,
         Body::from(json.to_string().into_bytes()),
     )
@@ -516,18 +516,68 @@ where
 }
 
 /// Build a plaintext JSON response (used for unencrypted requests).
+/// Extract common request metadata from headers and params.
+fn extract_request_meta(
+    headers: &HeaderMap,
+    params: &HashMap<String, String>,
+) -> (String, String) {
+    let client_request: String = params
+        .iter()
+        .map(|(k, v)| format!("{}={}", k, v))
+        .collect::<Vec<_>>()
+        .join("&");
+    let client_version = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("dping-client/unknown")
+        .to_string();
+    (client_request, client_version)
+}
+
+/// Build an ApiResponse with common fields (server info, client info, timestamp).
+fn make_api_response(
+    state: &AppState,
+    client_request: &str,
+    client_version: &str,
+    status: u16,
+    message: String,
+    probe_type: String,
+    content: Option<ProbeContent>,
+) -> ApiResponse {
+    ApiResponse {
+        status,
+        message,
+        server: state.server_info.clone(),
+        client: ClientInfo {
+            request: format!("/?{}", client_request),
+            version: client_version.clone(),
+        },
+        version: dping::proto::API_VERSION,
+        timestamp: chrono::Utc::now().timestamp(),
+        data: ApiData {
+            probe_type,
+            dns_server: String::new(),
+            resolve_ip: String::new(),
+            target_ip: String::new(),
+            ping_mode: None,
+            tcping_mode: None,
+            content,
+        },
+    }
+}
+
 fn build_json_response(state: &AppState, response: ApiResponse) -> (StatusCode, HeaderMap, Body) {
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::SERVER,
         format!("dping-server/{}", state.config.version)
             .parse()
-            .unwrap(),
+            .expect("valid server header"),
     );
     let response_json = serde_json::to_string(&response).unwrap_or_else(|_| {
         r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
     });
-    resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().expect("valid content type"));
     (
         StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
         resp_headers,
@@ -566,7 +616,7 @@ async fn handle_unlock(
         header::SERVER,
         format!("dping-server/{}", state.config.version)
             .parse()
-            .unwrap(),
+            .expect("valid server header"),
     );
     (
         StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
@@ -852,7 +902,7 @@ async fn handle_shell(
         header::SERVER,
         format!("dping-server/{}", state.config.version)
             .parse()
-            .unwrap(),
+            .expect("valid server header"),
     );
     (
         StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
@@ -882,65 +932,21 @@ async fn build_shell_response(
 ) -> ApiResponse {
     use dping::proto::ProbeContent;
 
-    let client_request: String = params
-        .iter()
-        .map(|(k, v)| format!("{}={}", k, v))
-        .collect::<Vec<_>>()
-        .join("&");
-
-    let client_version = headers
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("dping-client/unknown")
-        .to_string();
+    let (client_request, client_version) = extract_request_meta(headers, params);
 
     // Check if shell is enabled
     if !state.config.shell.enable {
-        return ApiResponse {
-            status: 403,
-            message: "Shell command execution is disabled on this server".to_string(),
-            server: state.server_info.clone(),
-            client: ClientInfo {
-                request: format!("/shell?{}", client_request),
-                version: client_version,
-            },
-            version: dping::proto::API_VERSION,
-            timestamp: chrono::Utc::now().timestamp(),
-            data: ApiData {
-                probe_type: "shell".to_string(),
-                dns_server: String::new(),
-                resolve_ip: String::new(),
-                target_ip: String::new(),
-                ping_mode: None,
-                tcping_mode: None,
-                content: None,
-            },
-        };
+        return make_api_response(state, &client_request, &client_version, 403,
+            "Shell command execution is disabled on this server".into(),
+            "shell".into(), None);
     }
 
     // Get command from params
     let command = params.get("command").cloned().unwrap_or_default();
     if command.is_empty() {
-        return ApiResponse {
-            status: 400,
-            message: "Missing 'command' parameter".to_string(),
-            server: state.server_info.clone(),
-            client: ClientInfo {
-                request: format!("/shell?{}", client_request),
-                version: client_version,
-            },
-            version: dping::proto::API_VERSION,
-            timestamp: chrono::Utc::now().timestamp(),
-            data: ApiData {
-                probe_type: "shell".to_string(),
-                dns_server: String::new(),
-                resolve_ip: String::new(),
-                target_ip: String::new(),
-                ping_mode: None,
-                tcping_mode: None,
-                content: None,
-            },
-        };
+        return make_api_response(state, &client_request, &client_version, 400,
+            "Missing 'command' parameter".into(),
+            "shell".into(), None);
     }
 
     // Execute command via ShellManager (with process group isolation & timeout)

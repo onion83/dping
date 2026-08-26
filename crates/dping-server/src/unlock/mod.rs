@@ -340,7 +340,15 @@ impl UnlockChecker {
                 let timeout = self.timeout;
 
                 tasks.push(tokio::spawn(async move {
-                    let _permit = semaphore.acquire_owned().await.unwrap();
+                    let _permit = match semaphore.acquire_owned().await {
+                        Ok(p) => p,
+                        Err(_) => return UnlockItem {
+                            platform: platform_name,
+                            status: UnlockStatus::Error,
+                            region: None,
+                            error: Some("semaphore closed".into()),
+                        },
+                    };
                     let result = tokio::time::timeout(
                         timeout,
                         Self::detect_platform(&client, &platform_name),

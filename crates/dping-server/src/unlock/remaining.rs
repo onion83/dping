@@ -173,7 +173,7 @@ pub async fn check_4gtv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
 pub async fn check_channel5(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_secs();
     let url = format!(
         "https://cassie.channel5.com/api/v2/live_media/my5desktopng/C5.json?timestamp={}&auth=0_rZDiY0hp_TNcDyk2uD-Kl40HqDbXs7hOawxyqPnbI",

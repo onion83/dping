@@ -51,10 +51,10 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
     // Apply inet filter: bind to specific IP family
     match params.inet.as_deref() {
         Some("ipv4") => {
-            builder = builder.local_address("0.0.0.0".parse::<std::net::IpAddr>().unwrap());
+            builder = builder.local_address("0.0.0.0".parse::<std::net::IpAddr>().expect("valid IPv4"));
         }
         Some("ipv6") => {
-            builder = builder.local_address("::".parse::<std::net::IpAddr>().unwrap());
+            builder = builder.local_address("::".parse::<std::net::IpAddr>().expect("valid IPv6"));
         }
         _ => {} // auto: no restriction
     }
