@@ -515,8 +515,9 @@ where
     build_json_response(&state, response)
 }
 
-/// Build a plaintext JSON response (used for unencrypted requests).
 /// Extract common request metadata from headers and params.
+/// Returns `(client_request, client_version)` where `client_request` is the
+/// `k=v&k=v` query string and `client_version` is the User-Agent header.
 fn extract_request_meta(
     headers: &HeaderMap,
     params: &HashMap<String, String>,
@@ -535,8 +536,10 @@ fn extract_request_meta(
 }
 
 /// Build an ApiResponse with common fields (server info, client info, timestamp).
+/// `path` is the endpoint path prefix (e.g. "/shell") used in the echoed request field.
 fn make_api_response(
     state: &AppState,
+    path: &str,
     client_request: &str,
     client_version: &str,
     status: u16,
@@ -549,7 +552,7 @@ fn make_api_response(
         message,
         server: state.server_info.clone(),
         client: ClientInfo {
-            request: format!("/?{}", client_request),
+            request: format!("{}?{}", path, client_request),
             version: client_version.to_string(),
         },
         version: dping::proto::API_VERSION,
@@ -645,7 +648,6 @@ async fn build_unlock_response(
     params: &HashMap<String, String>,
 ) -> ApiResponse {
     use crate::unlock::UnlockChecker;
-    use dping::proto::ProbeContent;
 
     let client_request: String = params
         .iter()
@@ -930,13 +932,11 @@ async fn build_shell_response(
     headers: &HeaderMap,
     params: &HashMap<String, String>,
 ) -> ApiResponse {
-    use dping::proto::ProbeContent;
-
     let (client_request, client_version) = extract_request_meta(headers, params);
 
     // Check if shell is enabled
     if !state.config.shell.enable {
-        return make_api_response(state, &client_request, &client_version, 403,
+        return make_api_response(state, "/shell", &client_request, &client_version, 403,
             "Shell command execution is disabled on this server".into(),
             "shell".into(), None);
     }
@@ -944,7 +944,7 @@ async fn build_shell_response(
     // Get command from params
     let command = params.get("command").cloned().unwrap_or_default();
     if command.is_empty() {
-        return make_api_response(state, &client_request, &client_version, 400,
+        return make_api_response(state, "/shell", &client_request, &client_version, 400,
             "Missing 'command' parameter".into(),
             "shell".into(), None);
     }

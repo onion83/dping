@@ -32,3 +32,5 @@
 #示例，配置文件
 /examples
 .gitmodules
+# API 测试产物
+apitest/test-report.md
