@@ -4,6 +4,48 @@
 
 ---
 
+## 2026-08-26
+
+### refactor: 全项目代码优化重构（refactor/optimize-2026-08 分支）
+
+**变更原因**：全项目 review 后发现的技术债：client.rs 测速函数 dl/ul/both/pair 四分支模板重复（PLAN_CURRENT 2026-07-18 遗留项）；服务端 63 处 `unwrap()` 缺少错误上下文；响应构建函数存在结构重复。
+
+**变更内容**：
+
+1. **client.rs 测速重构（净 -214 行）**：
+   - 新增 `bytes_to_mbps(bytes, elapsed)` 辅助函数，消除 TCP/UDP 测速 8 个分支中重复的 Mbps 计算（含除零保护）
+   - `run_tcp_speedtest_single` / `run_udp_speedtest_single` 的 dl/ul/both/pair 匹配分支逐行对照重写，行为等价（jitter 聚合 `max()` 等价于原 if 链、`Instant` 计时位置不变、pair 分支类型别名维持推断）
+   - 净效果：231 insertions / 445 deletions
+
+2. **服务端 unwrap() 治理（63 处）**：
+   - 已知安全常量改 `expect()` 带上下文：IP 解析（`"0.0.0.0".parse().expect("valid IPv4")`）、MIME、状态码、mutex lock（`.expect("shell handles lock")`）
+   - 可失败路径改容错：`remote.rs` Response 构建改 `unwrap_or_else`、`StatusCode::from_u16` 改 `unwrap_or`、`unlock/mod.rs` semaphore 获取改 match 显式返回 error 项、`remaining.rs` SystemTime 改 `unwrap_or_default`
+
+3. **服务端响应构建去重**：
+   - 提取 `extract_request_meta(headers, params)`（query 串 + User-Agent）
+   - 提取 `make_api_response(state, path, ...)` 公共响应构建，`build_shell_response` 错误路径 51 行 → 7 行
+
+4. **review 自查修复（commit 070972e）**：
+   - **回归修复**：`make_api_response` 初版硬编码 `/?` 前缀，导致 shell 错误响应 `client.request` 从 `/shell?command=...` 变为 `/?command=...`（成功路径不受影响，故编译/测试均未发现）；修复为 `path` 参数传入
+   - 文档注释错位修正、`build_shell_response`/`build_unlock_response` 内部冗余 `use ProbeContent` 移除
+   - `apitest/test-report.md` 测试产物加入 .gitignore 并 untrack
+
+**修改文件**：`crates/dping-cli/src/client.rs`、`crates/dping-server/src/main.rs`、`probes/{httpcheck,httping,httpload,ping}.rs`、`remote.rs`、`shell/windows.rs`、`unlock/{mod,remaining}.rs`、`.gitignore`
+
+**验证**：`cargo test` 60/60 通过；shell 探针实测 `client.request` 恢复 `/shell?command=ls` 格式。
+
+### 预先存在问题（本次发现，未修复，与重构无关）
+
+`api-unlock.hurl` 失败（`total == 1` 断言 vs 实际 0）。经 git worktree 在重构前 commit（2b7ad72）复测确认是**预先存在**：
+
+- 根因：`check_platforms` 用 `get_platform_meta(name).is_some()` 过滤未知平台，被静默跳过（不产生 item），而 `detect_platform` 的 fallback 分支（返回 "Not implemented"）因外层过滤**永远不可达（死代码）**
+- 待决策：改测试期望（静默跳过）或删外层过滤（返回 Not implemented item），二选一
+- 另：shell/unlock 错误路径的 `client.request` 字段无测试覆盖，正是路径前缀回归逃过检测的原因
+
+**版本号**：2026.7.19 → 2026.8.26
+
+---
+
 ## 2026-07-20
 
 ### feat: 更新 unlock 功能，同步上游 MediaUnlockTest v1.9.7

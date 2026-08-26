@@ -7,6 +7,15 @@
 
 ## 更新日志
 
+### 2026-08-26
+- **代码优化重构（refactor/optimize-2026-08 分支）**：
+  - ✅ 完成 2026-07-18 遗留项「client.rs 测速分支（dl/ul/both/pair × TCP/UDP）模板重复」：提取 `bytes_to_mbps`，TCP/UDP 测速 8 分支行为等价重写，净 -214 行
+  - 服务端 63 处 `unwrap()` 治理：安全常量改 `expect()` 带上下文，可失败路径改 `unwrap_or`/match 容错
+  - 提取 `extract_request_meta` / `make_api_response` 公共响应构建；review 自查发现并修复路径前缀回归（shell 错误响应 `client.request` 曾被错误改为 `/?` 前缀，已恢复 `/shell?`）
+  - `apitest/test-report.md` 加入 .gitignore
+- **发现预先存在问题（未修复，待决策）**：`api-unlock.hurl` 断言 `total == 1` vs 实际 0——`check_platforms` 静默跳过未知平台使 `detect_platform` 的 "Not implemented" fallback 成为死代码；需决定改测试期望还是删过滤。另 shell/unlock 错误路径 `client.request` 字段无测试覆盖（本次回归逃检原因），建议补断言。
+- **版本号** 2026.7.19 → 2026.8.26
+
 ### 2026-07-20
 - **unlock 功能更新（feature/noise-http-transport 分支）**：
   - 同步上游 MediaUnlockTest v1.9.7，新增 7 个 AI 平台检测：Poe, Mistral, Grok, Coze, DeepSeek, Kimi, Dola
