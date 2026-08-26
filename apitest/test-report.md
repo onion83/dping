@@ -1,13 +1,13 @@
 # dping API Test Report
 
-Generated: 2026-07-12 02:00:10
+Generated: 2026-08-26 22:32:40
 
 ## Test Summary
 
 | Test File | Status | Details |
 |-----------|--------|---------|
 | api-dns.hurl | ✅ PASSED | 11 assertions |
-| api-encrypted.hurl | ✅ PASSED | 9 assertions |
+| api-encrypted.hurl | ✅ PASSED | 7 assertions |
 | api-health.hurl | ✅ PASSED | 1 assertions |
 | api-httpcheck.hurl | ✅ PASSED | 10 assertions |
 | api-httping.hurl | ✅ PASSED | 13 assertions |
@@ -15,7 +15,7 @@ Generated: 2026-07-12 02:00:10
 | api-ping.hurl | ✅ PASSED | 7 assertions |
 | api-probe-errors.hurl | ✅ PASSED | 6 assertions |
 | api-sslinfo.hurl | ✅ PASSED | 6 assertions |
-| api-tcping.hurl | ❌ FAILED | 8 assertions |
+| api-tcping.hurl | ✅ PASSED | 8 assertions |
 | api-unlock.hurl | ❌ FAILED | 7 assertions |
 
 ## Detailed Results
@@ -90,25 +90,25 @@ Tests media unlock detection:
 
 ### api-dns.hurl.stderr
 ```
-Success api-dns.hurl (11 request(s) in 158 ms)
+Success api-dns.hurl (11 request(s) in 933 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 11 (69.2/s)
+Executed requests: 11 (11.8/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          159 ms (0h:0m:0s:159ms)
+Duration:          935 ms (0h:0m:0s:935ms)
 
 ```
 
 ### api-encrypted.hurl.stderr
 ```
-Success api-encrypted.hurl (9 request(s) in 171 ms)
+Success api-encrypted.hurl (7 request(s) in 249 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 9 (52.0/s)
+Executed requests: 7 (28.0/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          173 ms (0h:0m:0s:173ms)
+Duration:          250 ms (0h:0m:0s:250ms)
 
 ```
 
@@ -117,120 +117,116 @@ Duration:          173 ms (0h:0m:0s:173ms)
 Success api-health.hurl (1 request(s) in 0 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 1 (inf/s)
+Executed requests: 1 (1000.0/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          0 ms (0h:0m:0s:0ms)
+Duration:          1 ms (0h:0m:0s:1ms)
 
 ```
 
 ### api-httpcheck.hurl.stderr
 ```
-Success api-httpcheck.hurl (10 request(s) in 1866 ms)
+Success api-httpcheck.hurl (10 request(s) in 2028 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 10 (5.4/s)
+Executed requests: 10 (4.9/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          1867 ms (0h:0m:1s:867ms)
+Duration:          2029 ms (0h:0m:2s:29ms)
 
 ```
 
 ### api-httping.hurl.stderr
 ```
-Success api-httping.hurl (13 request(s) in 17511 ms)
+Success api-httping.hurl (13 request(s) in 16162 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 13 (0.7/s)
+Executed requests: 13 (0.8/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          17512 ms (0h:0m:17s:512ms)
+Duration:          16164 ms (0h:0m:16s:164ms)
 
 ```
 
 ### api-mtr.hurl.stderr
 ```
-Success api-mtr.hurl (1 request(s) in 15 ms)
+Success api-mtr.hurl (1 request(s) in 33 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 1 (66.7/s)
+Executed requests: 1 (29.4/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          15 ms (0h:0m:0s:15ms)
+Duration:          34 ms (0h:0m:0s:34ms)
 
 ```
 
 ### api-ping.hurl.stderr
 ```
-Success api-ping.hurl (7 request(s) in 14032 ms)
+Success api-ping.hurl (7 request(s) in 12506 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 7 (0.5/s)
+Executed requests: 7 (0.6/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          14034 ms (0h:0m:14s:34ms)
+Duration:          12507 ms (0h:0m:12s:507ms)
 
 ```
 
 ### api-probe-errors.hurl.stderr
 ```
-Success api-probe-errors.hurl (6 request(s) in 3868 ms)
+Success api-probe-errors.hurl (6 request(s) in 3946 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 6 (1.6/s)
+Executed requests: 6 (1.5/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          3870 ms (0h:0m:3s:870ms)
+Duration:          3949 ms (0h:0m:3s:949ms)
 
 ```
 
 ### api-sslinfo.hurl.stderr
 ```
-Success api-sslinfo.hurl (6 request(s) in 2400 ms)
+Success api-sslinfo.hurl (6 request(s) in 2556 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 6 (2.5/s)
+Executed requests: 6 (2.3/s)
 Succeeded files:   1 (100.0%)
 Failed files:      0 (0.0%)
-Duration:          2401 ms (0h:0m:2s:401ms)
+Duration:          2557 ms (0h:0m:2s:557ms)
 
 ```
 
 ### api-tcping.hurl.stderr
 ```
-error: HTTP connection
-  --> api-tcping.hurl:35:5
-   |
-35 | GET http://localhost:6666/probe?type=tcping&target=www.baidu.com&port=443&count=3&tcping_mode=syn&timeout=2000
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ (7) Failed to connect to localhost port 6666 after 0 ms: Couldn't connect to server
-   |
-
-Failure api-tcping.hurl (2 request(s) in 17131 ms)
+Success api-tcping.hurl (8 request(s) in 23242 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 2 (0.1/s)
-Succeeded files:   0 (0.0%)
-Failed files:      1 (100.0%)
-Duration:          17132 ms (0h:0m:17s:132ms)
+Executed requests: 8 (0.3/s)
+Succeeded files:   1 (100.0%)
+Failed files:      0 (0.0%)
+Duration:          23244 ms (0h:0m:23s:244ms)
 
 ```
 
 ### api-unlock.hurl.stderr
 ```
-error: HTTP connection
-   --> api-unlock.hurl:5:5
+error: Assert failure
+   --> api-unlock.hurl:76:0
     |
-  5 | GET http://localhost:6666/unlock
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ (7) Failed to connect to localhost port 6666 after 0 ms: Couldn't connect to server
+    | GET http://localhost:6666/unlock?platforms=InvalidPlatform123
+    | ...
+ 76 | jsonpath "$.data.content.total" == 1
+    |   actual:   integer <0>
+    |   expected: integer <1>
     |
 
-Failure api-unlock.hurl (0 request(s) in 0 ms)
+Failure api-unlock.hurl (5 request(s) in 51537 ms)
 --------------------------------------------------------------------------------
 Executed files:    1
-Executed requests: 0 (0.0/s)
+Executed requests: 5 (0.1/s)
 Succeeded files:   0 (0.0%)
 Failed files:      1 (100.0%)
-Duration:          1 ms (0h:0m:0s:1ms)
+Duration:          51539 ms (0h:0m:51s:539ms)
 
 ```
 
@@ -241,4 +237,4 @@ Duration:          1 ms (0h:0m:0s:1ms)
 - OS: Darwin arm64
 - Server: dping-server v2026.6.22
 - Hurl: hurl 8.0.1 (x86_64-apple-darwin26.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.69.0
-- Date: 2026-07-12 02:01:08
+- Date: 2026-08-26 22:34:33

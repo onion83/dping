@@ -22,7 +22,7 @@ use dping::{
     config::ServerConfig,
     env_check::check_environment,
     noise,
-    proto::{ApiData, ApiResponse, ClientInfo, ServerInfo},
+    proto::{ApiData, ApiResponse, ClientInfo, ProbeContent, ServerInfo},
 };
 use probes::{execute_probe, ProbeParams};
 use std::collections::HashMap;
@@ -550,7 +550,7 @@ fn make_api_response(
         server: state.server_info.clone(),
         client: ClientInfo {
             request: format!("/?{}", client_request),
-            version: client_version.clone(),
+            version: client_version.to_string(),
         },
         version: dping::proto::API_VERSION,
         timestamp: chrono::Utc::now().timestamp(),

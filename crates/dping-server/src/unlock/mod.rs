@@ -343,10 +343,10 @@ impl UnlockChecker {
                     let _permit = match semaphore.acquire_owned().await {
                         Ok(p) => p,
                         Err(_) => return UnlockItem {
-                            platform: platform_name,
-                            status: UnlockStatus::Error,
-                            region: None,
-                            error: Some("semaphore closed".into()),
+                            name: platform_name,
+                            status: "error".into(),
+                            region: String::new(),
+                            info: "semaphore closed".into(),
                         },
                     };
                     let result = tokio::time::timeout(
