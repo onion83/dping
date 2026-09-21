@@ -138,9 +138,18 @@ pub async fn run_udp_speedtest(
         if let Some(session) = upload_sessions.get_mut(&peer) {
             session.last_activity = tokio::time::Instant::now();
             let packet_data = buf[..n].to_vec();
-            if session.tx.try_send(packet_data).is_err() {
-                // Channel full or closed — session ended, remove it
-                upload_sessions.remove(&peer);
+            match session.tx.try_send(packet_data) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    // Receiver task finished — session really ended.
+                    upload_sessions.remove(&peer);
+                }
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    // Receiver task is draining slower than the client sends.
+                    // Drop this packet: the resulting seq gap is correctly
+                    // counted as lost by the session's SeqStats. Keep the
+                    // session alive — a temporary backlog must not kill it.
+                }
             }
             continue;
         }
@@ -245,14 +254,15 @@ async fn send_udp_data(
     let mut rng = fastrand::Rng::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(duration_secs);
 
-    let mut chunk = vec![0u8; packet_size];
+    // packet 布局: [seq:4][payload]。payload 在循环外填充一次（随机或零），
+    // 循环内只更新前 4 字节 seq——避免每包 packet_size 的白 memcpy。
+    let mut packet = vec![0u8; 4 + packet_size];
     if use_random {
-        for byte in chunk.iter_mut() {
+        for byte in packet[4..].iter_mut() {
             *byte = rng.u8(..);
         }
     }
 
-    let mut packet = vec![0u8; 4 + packet_size];
     let mut seq: u32 = 0;
     let mut bytes_sent: u64 = 0;
     let mut send_errors: u64 = 0;
@@ -267,12 +277,13 @@ async fn send_udp_data(
     // Do NOT wrap in timeout or add artificial sleeps — they destroy throughput.
 
     loop {
-        if tokio::time::Instant::now() >= deadline {
+        // 单次时钟调用同时服务 deadline 检查与 progress 间隔计算
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
             break;
         }
 
         packet[..4].copy_from_slice(&seq.to_be_bytes());
-        packet[4..].copy_from_slice(&chunk);
 
         // Direct send — kernel backpressure paces naturally
         match socket.send_to(&packet, peer).await {
@@ -289,7 +300,7 @@ async fn send_udp_data(
         }
 
         // Inline progress reporting every second (non-blocking check)
-        let elapsed = start.elapsed().as_secs();
+        let elapsed = now.duration_since(start).as_secs();
         if elapsed > last_prog_sec {
             last_prog_sec = elapsed;
             let ctrl = format!("{} {} 0 0 0.00\n", UDP_CTRL_PROG, bytes_sent);

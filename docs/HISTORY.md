@@ -4,6 +4,35 @@
 
 ---
 
+## 2026-09-21
+
+### perf/fix: UDP 测速热路径优化（refactor/optimize-2026-08 分支）
+
+**变更原因**：审查 UDP 测速客户端/服务端实现后发现：两端发送循环每包执行一次无意义的 payload memcpy；jitter 采样口径两端不一致；服务端发送循环每包两次时钟调用；channel 满时误杀整个 upload session。
+
+**变更内容**：
+
+1. **消除每包死 memcpy（两端）**：
+   - 客户端 `udp_upload` 发送循环内的 `packet[4..].copy_from_slice(&payload)` 是把全零复制到全零的死代码（packet 初始即全零、payload 恒为全零），删除后 `packet[4..]` 静态保持零填充；上传方向服务端只消费 seq 与长度
+   - 服务端 `send_udp_data`：随机/零 payload 改为循环外填充一次（随机数据直接写入 `packet[4..]`，去掉中间 `chunk` 变量），循环内只更新前 4 字节 seq
+   - 效果：~90 万 pps 下（10 Gbps/1400B）每秒省上 GB 的无效内存带宽
+
+2. **jitter 采样口径统一为 1/64**：客户端 `UdpSeqTracker::on_packet` 从每包采样（每包一次 `Instant::now()` syscall）改为与服务端 `SeqStats` 相同的每 64 包采样；签名去掉 `now` 参数，时钟调用移入采样分支内部。下载方向（客户端算）与上传方向（服务端算）的 jitter 数值口径自此一致
+
+3. **服务端发送循环时钟合并**：`send_udp_data` 每包原本调两次 `Instant::now()`（deadline 检查 + progress 间隔计算），合并为一次，同值复用
+
+4. **修复 channel 满误杀 session（健壮性）**：服务端主循环转发数据包时，`try_send` 返回 `Full`（接收任务暂时 drain 不过来）原先也会移除 session——导致客户端后续包走命令解析路径被回 "OK"，session 半死。现区分：`Full` 只丢弃该包（seq gap 由 `SeqStats` 自动计入 lost，统计自洽），仅 `Closed` 才移除 session
+
+**修改文件**：`crates/dping-cli/src/client.rs`、`crates/dping-server/src/speedtest/udp_server.rs`
+
+**验证**：`cargo build --workspace` + `cargo test` 60/60 通过；本机 6667 端口冒烟：dl 1206 Mbps / jitter 0.68ms / lost 0%，ul 2057 Mbps，pair 双向并发正常（丢包为 macOS 内核 UDP 缓冲上限的预期现象）。
+
+**遗留观察（未改，记录备查）**：服务端 upload 转发路径每包 `to_vec()` 堆分配（高 pps 下约 5% 单核，可考虑 buffer 池）；服务端 DOWNLOAD 方向无 per-peer 并发任务上限（已通过 token 验证的客户端可无限触发发送任务，仅耗服务端自身资源，不构成反射放大）；客户端 `udp_download` 的 lost/total 在客户端与服务端统计间混合取值，口径未严格定义；challenge 握手 `wait_buf` 为 2048 字节，服务端 `packet_size` 配置 >2040 时首包截断。
+
+**版本号**：2026.8.26 → 2026.9.21
+
+---
+
 ## 2026-08-26
 
 ### refactor: 全项目代码优化重构（refactor/optimize-2026-08 分支）

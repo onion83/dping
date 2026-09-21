@@ -7,6 +7,16 @@
 
 ## 更新日志
 
+### 2026-09-21
+- **UDP 测速热路径优化（refactor/optimize-2026-08 分支）**：
+  - 消除两端发送循环的每包死 memcpy（客户端全零→全零、服务端 chunk 复制移出循环），高 pps 下每秒省上 GB 无效内存带宽
+  - jitter 采样口径统一为 1/64（客户端原先每包一次 `Instant::now()`，与服务端不一致）
+  - 服务端发送循环两次时钟调用合并为一次
+  - 修复 channel 满误杀 upload session：`Full` 只丢包（seq gap 自动计入 lost），仅 `Closed` 移除
+  - 冒烟验证：dl 1206 Mbps / ul 2057 Mbps / pair 正常
+- **UDP 测速遗留观察（低优先级）**：upload 转发每包 `to_vec()` 堆分配（可 buffer 池）；DOWNLOAD 无 per-peer 并发上限；`udp_download` lost/total 混合口径；握手 `wait_buf` 2048 截断风险（packet_size >2040 时）
+- **版本号** 2026.8.26 → 2026.9.21
+
 ### 2026-08-26
 - **代码优化重构（refactor/optimize-2026-08 分支）**：
   - ✅ 完成 2026-07-18 遗留项「client.rs 测速分支（dl/ul/both/pair × TCP/UDP）模板重复」：提取 `bytes_to_mbps`，TCP/UDP 测速 8 分支行为等价重写，净 -214 行

@@ -1112,7 +1112,9 @@ impl UdpSeqTracker {
     }
 
     /// 处理一个数据包的 seq，更新丢包/乱序/jitter 统计。
-    fn on_packet(&mut self, seq: u32, now: std::time::Instant) {
+    /// jitter 按 1/64 采样（与服务端 `SeqStats` 口径一致），避免高 pps 下
+    /// 每包一次时钟调用。
+    fn on_packet(&mut self, seq: u32) {
         self.packets += 1;
 
         if seq == self.expected_seq {
@@ -1139,14 +1141,18 @@ impl UdpSeqTracker {
             }
         }
 
-        // jitter (RFC 3550 简化版 EWMA)
-        if let Some(prev) = self.last_recv {
-            let transit = now.duration_since(prev).as_secs_f64() * 1000.0;
-            let delta = (transit - self.last_transit).abs();
-            self.jitter += delta - (self.jitter / 16.0);
-            self.last_transit = transit;
+        // jitter (RFC 3550 简化版 EWMA) — 每 64 包采样一次，
+        // 与服务端 SeqStats::on_packet 保持同一口径。
+        if self.packets & 63 == 0 {
+            let now = std::time::Instant::now();
+            if let Some(prev) = self.last_recv {
+                let transit = now.duration_since(prev).as_secs_f64() * 1000.0;
+                let delta = (transit - self.last_transit).abs();
+                self.jitter += delta - (self.jitter / 16.0);
+                self.last_transit = transit;
+            }
+            self.last_recv = Some(now);
         }
-        self.last_recv = Some(now);
     }
 }
 
@@ -1315,7 +1321,7 @@ async fn udp_download(
         } else if n >= 4 {
             let seq = u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]);
             received += n as u64;
-            tracker.on_packet(seq, std::time::Instant::now());
+            tracker.on_packet(seq);
             progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
             progress.set_udp_stats(tracker.lost, tracker.packets + tracker.lost, tracker.jitter);
         }
@@ -1336,7 +1342,7 @@ async fn udp_download(
         if n >= 4 {
             let seq = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
             received += n as u64;
-            tracker.on_packet(seq, std::time::Instant::now());
+            tracker.on_packet(seq);
             progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
             progress.set_udp_stats(tracker.lost, tracker.packets + tracker.lost, tracker.jitter);
         }
@@ -1398,7 +1404,8 @@ async fn udp_upload(
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(duration_secs);
     let pkt_size = params.udp_packet_size;
-    let payload = vec![0u8; pkt_size];
+    // packet 布局: [seq:4][payload]。payload 区域保持静态零填充——上传方向
+    // 服务端只消费 seq 与长度，无需每包重写 payload（避免每包 1400B 白 memcpy）。
     let mut packet = vec![0u8; 4 + pkt_size];
 
     let socket = std::sync::Arc::new(socket);
@@ -1421,7 +1428,6 @@ async fn udp_upload(
                     break;
                 }
                 packet[..4].copy_from_slice(&local_seq.to_be_bytes());
-                packet[4..].copy_from_slice(&payload);
                 match sender_socket.send(&packet).await {
                     Ok(_) => {
                         local_sent += packet.len() as u64;

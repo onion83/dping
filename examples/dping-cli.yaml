@@ -14,6 +14,7 @@ dping-cli:
     #- "sg5.ning.zone|idc,sg,ctc,ipv4,ipv6|新加坡5-clawcloud"
     - "sg6.ning.zone|idc,sg,ctc,free,ipv4,ipv6|新加坡6-bytevirt"
     - "jp3.ning.zone|idc,jp,ctc,free,ipv4,ipv6|日本3-bytevirt"
+    - "jp4.ning.zone|idc,jp,ctc,free,ipv4,ipv6|日本4-legendvps"
     - "gz.ning.zone|idc,gz,ctc,ipv4,ipv6|广州-腾讯云"
 
   .encrypt: &encrypt
