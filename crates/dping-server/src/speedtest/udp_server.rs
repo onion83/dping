@@ -1,8 +1,7 @@
 use dping::config::SpeedtestParams;
 use dping::config::SpeedtestServerConfig;
 use dping::params::{
-    UDP_CTRL_CHALLENGE, UDP_CTRL_DONE, UDP_CTRL_MAX_LEN, UDP_CTRL_PROG, UDP_CTRL_READY,
-    UDP_CTRL_RESULT,
+    UDP_CTRL_CHALLENGE, UDP_CTRL_DONE, UDP_CTRL_PROG, UDP_CTRL_READY, UDP_CTRL_RESULT,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -67,6 +66,10 @@ pub async fn run_udp_speedtest(
     tracing::info!("UDP speedtest server listening on {}", addr);
 
     let params = SpeedtestParams::from_tweak(&config.tweak);
+    anyhow::ensure!(
+        (1..=65_503).contains(&params.udp_packet_size),
+        "UDP payload size must be between 1 and 65503 bytes"
+    );
 
     // Apply socket tuning with diagnostic logging
     let sock_ref = socket2::SockRef::from(&socket);
@@ -123,6 +126,7 @@ pub async fn run_udp_speedtest(
     // Rate limiter for challenge replies, keyed by peer address.
     let mut last_challenge: HashMap<SocketAddr, tokio::time::Instant> = HashMap::new();
 
+    let mut downloads: HashMap<SocketAddr, tokio::task::JoinHandle<()>> = HashMap::new();
     loop {
         let (n, peer) = match socket.recv_from(&mut buf).await {
             Ok(r) => r,
@@ -136,6 +140,11 @@ pub async fn run_udp_speedtest(
 
         // If this peer has an active upload session, forward the raw packet.
         if let Some(session) = upload_sessions.get_mut(&peer) {
+            if buf[..n].starts_with(b"UPLOAD ") && n < 128 {
+                // A lost READY triggers a retry; do not interpret it as sequence data.
+                let _ = socket.send_to(UDP_CTRL_READY.as_bytes(), peer).await;
+                continue;
+            }
             session.last_activity = tokio::time::Instant::now();
             let packet_data = buf[..n].to_vec();
             match session.tx.try_send(packet_data) {
@@ -192,10 +201,18 @@ pub async fn run_udp_speedtest(
 
                 match cmd {
                     "DOWNLOAD" => {
+                        downloads.retain(|_, task| !task.is_finished());
+                        if downloads.contains_key(&peer) {
+                            continue;
+                        }
+                        if downloads.len() >= MAX_SESSIONS {
+                            let _ = socket.send_to(b"BUSY\n", peer).await;
+                            continue;
+                        }
                         let socket_clone = socket.clone();
                         let use_random_clone = use_random;
                         let pkt_size = params.udp_packet_size;
-                        tokio::spawn(async move {
+                        let task = tokio::spawn(async move {
                             send_udp_data(
                                 &socket_clone,
                                 peer,
@@ -205,12 +222,14 @@ pub async fn run_udp_speedtest(
                             )
                             .await;
                         });
+                        downloads.insert(peer, task);
                     }
                     "UPLOAD" => {
                         // Enforce the session cap; evict idle sessions first.
                         let now = tokio::time::Instant::now();
                         upload_sessions.retain(|_, s| {
-                            now.duration_since(s.last_activity) < SESSION_IDLE_TIMEOUT
+                            !s.tx.is_closed()
+                                && now.duration_since(s.last_activity) < SESSION_IDLE_TIMEOUT
                         });
                         if upload_sessions.len() >= MAX_SESSIONS {
                             let _ = socket.send_to(b"BUSY\n", peer).await;
@@ -264,6 +283,7 @@ async fn send_udp_data(
     }
 
     let mut seq: u32 = 0;
+    let mut packets_sent: u64 = 0;
     let mut bytes_sent: u64 = 0;
     let mut send_errors: u64 = 0;
 
@@ -290,6 +310,7 @@ async fn send_udp_data(
             Ok(_) => {
                 bytes_sent += packet.len() as u64;
                 seq = seq.wrapping_add(1);
+                packets_sent += 1;
             }
             Err(_) => {
                 send_errors += 1;
@@ -303,13 +324,16 @@ async fn send_udp_data(
         let elapsed = now.duration_since(start).as_secs();
         if elapsed > last_prog_sec {
             last_prog_sec = elapsed;
-            let ctrl = format!("{} {} 0 0 0.00\n", UDP_CTRL_PROG, bytes_sent);
+            let ctrl = format!("{} {} 0 {} 0.00\n", UDP_CTRL_PROG, bytes_sent, packets_sent);
             let _ = socket.send_to(ctrl.as_bytes(), peer).await;
         }
     }
 
     // 发送 RESULT（下载方向丢包统计为 0）然后 DONE
-    let result = format!("{} {} 0 0 0.00\n", UDP_CTRL_RESULT, bytes_sent);
+    let result = format!(
+        "{} {} 0 {} 0.00\n",
+        UDP_CTRL_RESULT, bytes_sent, packets_sent
+    );
     let _ = socket.send_to(result.as_bytes(), peer).await;
     let _ = socket.send_to(UDP_CTRL_DONE, peer).await;
     tracing::debug!(
@@ -320,85 +344,29 @@ async fn send_udp_data(
     );
 }
 
-/// seq accounting + jitter state for one upload session.
+/// Receive accounting uses the same sequence rules as the download client.
 #[derive(Default)]
 struct SeqStats {
-    expected_seq: u32,
-    last_max_seq: u32,
-    lost: u64,
-    out_of_order: u64,
-    duplicate: u64,
-    packets: u64,
+    tracker: dping::udp_stats::UdpSeqTracker,
     received: u64,
-    last_recv: Option<std::time::Instant>,
-    last_transit: f64,
-    jitter: f64,
 }
-
+impl std::ops::Deref for SeqStats {
+    type Target = dping::udp_stats::UdpSeqTracker;
+    fn deref(&self) -> &Self::Target {
+        &self.tracker
+    }
+}
 impl SeqStats {
-    /// Process one forwarded packet. Returns true when the DONE marker was
-    /// seen (session finished).
     fn on_packet(&mut self, buf: &[u8]) -> bool {
-        let n = buf.len();
-        // DONE marker
-        if n == UDP_CTRL_DONE.len() && buf == UDP_CTRL_DONE {
+        if buf == UDP_CTRL_DONE {
             return true;
         }
-        // Control packets (PROG/RESULT echoes) are not data
-        if n <= UDP_CTRL_MAX_LEN {
-            let s = std::str::from_utf8(buf).unwrap_or("");
-            let t = s.trim();
-            if t.starts_with(UDP_CTRL_PROG) || t.starts_with(UDP_CTRL_RESULT) {
-                return false;
-            }
-        }
-        // Data packet: first 4 bytes are the sequence number
-        if n >= 4 {
-            let seq = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
-            self.packets += 1;
-            self.received += n as u64;
-
-            // seq state machine — fast path for in-order packets
-            if seq == self.expected_seq {
-                self.expected_seq = seq.wrapping_add(1);
-                if seq > self.last_max_seq || (self.last_max_seq == 0 && seq == 0) {
-                    self.last_max_seq = seq;
-                }
-            } else {
-                let gap = seq.wrapping_sub(self.expected_seq);
-                if gap > 0 && gap < u32::MAX / 2 {
-                    self.lost += gap as u64;
-                    self.expected_seq = seq.wrapping_add(1);
-                    self.last_max_seq = seq;
-                } else if seq <= self.last_max_seq {
-                    if seq < self.expected_seq.wrapping_sub(1) {
-                        self.out_of_order += 1;
-                    } else {
-                        self.duplicate += 1;
-                    }
-                } else {
-                    self.out_of_order += 1;
-                }
-            }
-
-            // jitter (RFC 3550 simplified) — sample every 64th packet,
-            // consistently in both the batch-drain and select paths.
-            if self.packets & 63 == 0 {
-                let now = std::time::Instant::now();
-                if let Some(prev) = self.last_recv {
-                    let transit = now.duration_since(prev).as_secs_f64() * 1000.0;
-                    let delta = (transit - self.last_transit).abs();
-                    self.jitter += delta - (self.jitter / 16.0);
-                    self.last_transit = transit;
-                }
-                self.last_recv = Some(now);
-            }
+        if buf.len() >= 4 {
+            let seq = u32::from_be_bytes(buf[..4].try_into().unwrap());
+            self.tracker.on_packet(seq);
+            self.received += buf.len() as u64;
         }
         false
-    }
-
-    fn total(&self) -> u64 {
-        self.expected_seq as u64
     }
 
     fn result_line(&self) -> String {
@@ -421,7 +389,9 @@ async fn receive_udp_upload(
     duration_secs: u64,
     mut rx: mpsc::Receiver<Vec<u8>>,
 ) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(duration_secs);
+    let deadline = tokio::time::Instant::now()
+        + Duration::from_secs(duration_secs)
+        + Duration::from_millis(250);
     let mut stats = SeqStats::default();
 
     // Progress tracking — non-blocking inline check
@@ -452,7 +422,7 @@ async fn receive_udp_upload(
 
         // Drain all available packets from the channel without yielding
         let mut batch_count = 0u32;
-        loop {
+        while batch_count < 256 {
             match rx.try_recv() {
                 Ok(buf) => {
                     if stats.on_packet(&buf) {
@@ -506,4 +476,32 @@ async fn receive_udp_upload(
         stats.duplicate,
         stats.jitter
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn upload_result_repairs_reordering_and_excludes_control_bytes() {
+        let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let (tx, rx) = mpsc::channel(16);
+        for seq in [0u32, 3, 1, 2, 1] {
+            let mut packet = vec![0u8; 104];
+            packet[..4].copy_from_slice(&seq.to_be_bytes());
+            tx.send(packet).await.unwrap();
+        }
+        tx.send(UDP_CTRL_DONE.to_vec()).await.unwrap();
+        receive_udp_upload(&server, client.local_addr().unwrap(), 1, rx).await;
+        let mut buf = [0; 128];
+        let (n, _) = tokio::time::timeout(Duration::from_secs(1), client.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            std::str::from_utf8(&buf[..n]).unwrap(),
+            "RESULT 520 0 4 0.00\n"
+        );
+    }
 }

@@ -728,10 +728,18 @@ async fn run_tcp_speedtest_single(
             let total_start = Instant::now();
             let (mut recv_sum, mut send_sum) = (0u64, 0u64);
             for h in handles {
-                if let Ok(Ok((r, s))) = h.await { recv_sum += r; send_sum += s; }
+                if let Ok(Ok((r, s))) = h.await {
+                    recv_sum += r;
+                    send_sum += s;
+                }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
-            (bytes_to_mbps(recv_sum, elapsed), bytes_to_mbps(send_sum, elapsed), 0.0, 0.0)
+            (
+                bytes_to_mbps(recv_sum, elapsed),
+                bytes_to_mbps(send_sum, elapsed),
+                0.0,
+                0.0,
+            )
         }
         "ul" => {
             let concurrency = ul_concurrency.max(1) as usize;
@@ -748,10 +756,18 @@ async fn run_tcp_speedtest_single(
             let total_start = Instant::now();
             let (mut send_sum, mut recv_sum) = (0u64, 0u64);
             for h in handles {
-                if let Ok(Ok((s, r))) = h.await { send_sum += s; recv_sum += r; }
+                if let Ok(Ok((s, r))) = h.await {
+                    send_sum += s;
+                    recv_sum += r;
+                }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
-            (0.0, 0.0, bytes_to_mbps(send_sum, elapsed), bytes_to_mbps(recv_sum, elapsed))
+            (
+                0.0,
+                0.0,
+                bytes_to_mbps(send_sum, elapsed),
+                bytes_to_mbps(recv_sum, elapsed),
+            )
         }
         "both" => {
             // Sequential: download first, then upload.
@@ -768,7 +784,10 @@ async fn run_tcp_speedtest_single(
             let dl_start = Instant::now();
             let (mut dl_recv, mut dl_send) = (0u64, 0u64);
             for h in handles {
-                if let Ok(Ok((r, s))) = h.await { dl_recv += r; dl_send += s; }
+                if let Ok(Ok((r, s))) = h.await {
+                    dl_recv += r;
+                    dl_send += s;
+                }
             }
             let dl_elapsed = dl_start.elapsed().as_secs_f64();
 
@@ -785,13 +804,18 @@ async fn run_tcp_speedtest_single(
             let ul_start = Instant::now();
             let (mut ul_send, mut ul_recv) = (0u64, 0u64);
             for h in handles {
-                if let Ok(Ok((s, r))) = h.await { ul_send += s; ul_recv += r; }
+                if let Ok(Ok((s, r))) = h.await {
+                    ul_send += s;
+                    ul_recv += r;
+                }
             }
             let ul_elapsed = ul_start.elapsed().as_secs_f64();
 
             (
-                bytes_to_mbps(dl_recv, dl_elapsed), bytes_to_mbps(dl_send, dl_elapsed),
-                bytes_to_mbps(ul_send, ul_elapsed), bytes_to_mbps(ul_recv, ul_elapsed),
+                bytes_to_mbps(dl_recv, dl_elapsed),
+                bytes_to_mbps(dl_send, dl_elapsed),
+                bytes_to_mbps(ul_send, ul_elapsed),
+                bytes_to_mbps(ul_recv, ul_elapsed),
             )
         }
         _ => {
@@ -824,12 +848,19 @@ async fn run_tcp_speedtest_single(
             let total_start = Instant::now();
             let (mut dr, mut ds, mut us, mut ur) = (0u64, 0u64, 0u64, 0u64);
             for h in handles {
-                if let Ok(Ok((a, b, c, d))) = h.await { dr += a; ds += b; us += c; ur += d; }
+                if let Ok(Ok((a, b, c, d))) = h.await {
+                    dr += a;
+                    ds += b;
+                    us += c;
+                    ur += d;
+                }
             }
             let elapsed = total_start.elapsed().as_secs_f64();
             (
-                bytes_to_mbps(dr, elapsed), bytes_to_mbps(ds, elapsed),
-                bytes_to_mbps(us, elapsed), bytes_to_mbps(ur, elapsed),
+                bytes_to_mbps(dr, elapsed),
+                bytes_to_mbps(ds, elapsed),
+                bytes_to_mbps(us, elapsed),
+                bytes_to_mbps(ur, elapsed),
             )
         }
     };
@@ -1083,78 +1114,7 @@ async fn tcp_upload(
     Ok((sent, server_recv))
 }
 
-/// UDP 丢包/乱序/jitter 统计状态机
-struct UdpSeqTracker {
-    expected_seq: u32,
-    last_max_seq: u32,
-    lost: u64,
-    out_of_order: u64,
-    duplicate: u64,
-    packets: u64,
-    last_recv: Option<std::time::Instant>,
-    last_transit: f64,
-    jitter: f64,
-}
-
-impl UdpSeqTracker {
-    fn new() -> Self {
-        Self {
-            expected_seq: 0,
-            last_max_seq: 0,
-            lost: 0,
-            out_of_order: 0,
-            duplicate: 0,
-            packets: 0,
-            last_recv: None,
-            last_transit: 0.0,
-            jitter: 0.0,
-        }
-    }
-
-    /// 处理一个数据包的 seq，更新丢包/乱序/jitter 统计。
-    /// jitter 按 1/64 采样（与服务端 `SeqStats` 口径一致），避免高 pps 下
-    /// 每包一次时钟调用。
-    fn on_packet(&mut self, seq: u32) {
-        self.packets += 1;
-
-        if seq == self.expected_seq {
-            self.expected_seq = seq.wrapping_add(1);
-            if seq >= self.last_max_seq || self.last_max_seq == 0 {
-                self.last_max_seq = seq;
-            }
-        } else {
-            let gap = seq.wrapping_sub(self.expected_seq);
-            if gap > 0 && gap < u32::MAX / 2 {
-                // 丢包
-                self.lost += gap as u64;
-                self.expected_seq = seq.wrapping_add(1);
-                self.last_max_seq = seq;
-            } else if seq <= self.last_max_seq {
-                // 重复或乱序回退
-                if seq < self.expected_seq.wrapping_sub(1) {
-                    self.out_of_order += 1;
-                } else {
-                    self.duplicate += 1;
-                }
-            } else {
-                self.out_of_order += 1;
-            }
-        }
-
-        // jitter (RFC 3550 简化版 EWMA) — 每 64 包采样一次，
-        // 与服务端 SeqStats::on_packet 保持同一口径。
-        if self.packets & 63 == 0 {
-            let now = std::time::Instant::now();
-            if let Some(prev) = self.last_recv {
-                let transit = now.duration_since(prev).as_secs_f64() * 1000.0;
-                let delta = (transit - self.last_transit).abs();
-                self.jitter += delta - (self.jitter / 16.0);
-                self.last_transit = transit;
-            }
-            self.last_recv = Some(now);
-        }
-    }
-}
+use dping::udp_stats::UdpSeqTracker;
 
 /// 解析 UDP 控制包文本。返回 `(bytes, lost, total, jitter_ms)`。
 /// 控制包格式: `PROG <bytes> <lost> <total> <jitter>\n` 或 `RESULT <bytes> <lost> <total> <jitter>\n`
@@ -1164,17 +1124,19 @@ fn parse_udp_ctrl(packet: &[u8]) -> Option<(&'static str, u64, u64, u64, f64)> {
         return None;
     }
     let s = std::str::from_utf8(packet).ok()?.trim();
-    let (kind, rest) = if let Some(r) = s.strip_prefix(UDP_CTRL_PROG) {
-        ("PROG", r)
-    } else {
-        let r = s.strip_prefix(UDP_CTRL_RESULT)?;
-        ("RESULT", r)
+    let mut parts = s.split_whitespace();
+    let kind = match parts.next()? {
+        UDP_CTRL_PROG => "PROG",
+        UDP_CTRL_RESULT => "RESULT",
+        _ => return None,
     };
-    let parts: Vec<&str> = rest.split_whitespace().collect();
-    let bytes: u64 = parts.first().and_then(|x| x.parse().ok()).unwrap_or(0);
-    let lost: u64 = parts.get(1).and_then(|x| x.parse().ok()).unwrap_or(0);
-    let total: u64 = parts.get(2).and_then(|x| x.parse().ok()).unwrap_or(0);
-    let jitter: f64 = parts.get(3).and_then(|x| x.parse().ok()).unwrap_or(0.0);
+    let bytes: u64 = parts.next()?.parse().ok()?;
+    let lost: u64 = parts.next()?.parse().ok()?;
+    let total: u64 = parts.next()?.parse().ok()?;
+    let jitter: f64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || lost > total || !jitter.is_finite() || jitter < 0.0 {
+        return None;
+    }
     Some((kind, bytes, lost, total, jitter))
 }
 
@@ -1218,7 +1180,7 @@ async fn udp_challenge_handshake(
         };
         socket.send(req.as_bytes()).await?;
 
-        let mut wait_buf = [0u8; 2048];
+        let mut wait_buf = [0u8; 65536];
         match tokio::time::timeout(Duration::from_millis(1200), socket.recv(&mut wait_buf)).await {
             Ok(Ok(n)) => {
                 let pkt = &wait_buf[..n];
@@ -1271,7 +1233,7 @@ async fn udp_challenge_handshake(
 /// 返回 `(bytes_received, server_bytes_sent, lost, total, jitter_ms, out_of_order, duplicate)`。
 async fn udp_download(
     addr: &str,
-    _endpoint: &str,
+    endpoint: &str,
     duration_secs: u64,
     params: &SpeedtestParams,
     progress: &Arc<ProgressState>,
@@ -1280,6 +1242,10 @@ async fn udp_download(
     use std::time::Duration;
     use tokio::net::UdpSocket;
 
+    anyhow::ensure!(
+        (1..=65_503).contains(&params.udp_packet_size),
+        "UDP payload size must be between 1 and 65503 bytes (excluding the 4-byte sequence)"
+    );
     // Auto-detect IPv6: bind to [::]:0 if target is IPv6, else 0.0.0.0:0
     let bind_addr = udp_wildcard_for(addr).await;
     let socket = UdpSocket::bind(bind_addr).await?;
@@ -1305,17 +1271,20 @@ async fn udp_download(
     let mut buf = vec![0u8; recv_buf_size];
     let mut received: u64 = 0;
     let mut tracker = UdpSeqTracker::new();
+
     let mut server_sent: u64 = 0;
-    let mut server_lost: u64 = 0;
+
     let mut server_total: u64 = 0;
+    let mut final_received = false;
 
     // Process the packet captured during the handshake, if any.
     if let Some(pkt) = first_pkt {
         let n = pkt.len();
-        if let Some((kind, b, l, t, _j)) = parse_udp_ctrl(&pkt) {
+        if let Some((kind, b, _l, t, _j)) = parse_udp_ctrl(&pkt) {
             if kind == "RESULT" {
+                final_received = true;
                 server_sent = b;
-                server_lost = l;
+
                 server_total = t;
             }
         } else if n >= 4 {
@@ -1323,18 +1292,25 @@ async fn udp_download(
             received += n as u64;
             tracker.on_packet(seq);
             progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
-            progress.set_udp_stats(tracker.lost, tracker.packets + tracker.lost, tracker.jitter);
+            progress.set_udp_stats(tracker.lost, tracker.total(), tracker.jitter);
         }
     }
 
     while let Ok(Ok(n)) = tokio::time::timeout_at(hard_deadline, socket.recv(&mut buf)).await {
         if n == UDP_CTRL_DONE.len() && &buf[..n] == UDP_CTRL_DONE {
-            break;
+            if final_received {
+                break;
+            }
+            continue;
         }
-        if let Some((kind, b, l, t, _j)) = parse_udp_ctrl(&buf[..n]) {
+        if let Some((kind, b, _l, t, _j)) = parse_udp_ctrl(&buf[..n]) {
+            if kind == "PROG" && !final_received {
+                server_sent = server_sent.max(b);
+            }
             if kind == "RESULT" {
+                final_received = true;
                 server_sent = b;
-                server_lost = l;
+
                 server_total = t;
             }
             continue;
@@ -1344,21 +1320,18 @@ async fn udp_download(
             received += n as u64;
             tracker.on_packet(seq);
             progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
-            progress.set_udp_stats(tracker.lost, tracker.packets + tracker.lost, tracker.jitter);
+            progress.set_udp_stats(tracker.lost, tracker.total(), tracker.jitter);
         }
     }
 
     // 下载方向以客户端统计为准；服务端回报用于对比。
-    let lost = if tracker.lost > 0 {
-        tracker.lost
+    if final_received {
+        tracker.finish(server_total);
     } else {
-        server_lost
-    };
-    let total = if tracker.packets > 0 {
-        tracker.packets + lost
-    } else {
-        server_total
-    };
+        eprintln!("[warn] [{endpoint}] UDP download final RESULT missing; retaining local measurements. Loss is based on observed sequence numbers; trailing losses are unknown.");
+    }
+    let lost = tracker.lost;
+    let total = tracker.total();
     Ok((
         received,
         server_sent,
@@ -1374,7 +1347,7 @@ async fn udp_download(
 /// 返回 `(bytes_sent, server_bytes_received, lost, total, jitter_ms)`。
 async fn udp_upload(
     addr: &str,
-    _endpoint: &str,
+    endpoint: &str,
     duration_secs: u64,
     params: &SpeedtestParams,
     progress: &Arc<ProgressState>,
@@ -1383,6 +1356,10 @@ async fn udp_upload(
     use std::time::Duration;
     use tokio::net::UdpSocket;
 
+    anyhow::ensure!(
+        (1..=65_503).contains(&params.udp_packet_size),
+        "UDP payload size must be between 1 and 65503 bytes (excluding the 4-byte sequence)"
+    );
     // Auto-detect IPv6: bind to [::]:0 if target is IPv6, else 0.0.0.0:0
     let bind_addr = udp_wildcard_for(addr).await;
     let socket = UdpSocket::bind(bind_addr).await?;
@@ -1447,11 +1424,14 @@ async fn udp_upload(
     // Receiver 任务：接收服务端 PROG/RESULT 控制包
     let receiver_socket = socket.clone();
     let receiver_progress = progress.clone();
-    let receiver_handle: tokio::task::JoinHandle<anyhow::Result<(u64, u64, u64, f64)>> =
+    type UploadReport = (u64, u64, u64, f64, bool);
+    let receiver_handle: tokio::task::JoinHandle<anyhow::Result<UploadReport>> =
         tokio::spawn(async move {
             let recv_buf_size = std::cmp::max(65536, pkt_size + 4);
             let mut rbuf = vec![0u8; recv_buf_size];
             let mut server_recv: u64 = 0;
+            let mut has_final = false;
+
             let mut lost: u64 = 0;
             let mut total: u64 = 0;
             let mut jitter: f64 = 0.0;
@@ -1462,6 +1442,7 @@ async fn udp_upload(
             {
                 if let Some((kind, b, l, t, j)) = parse_udp_ctrl(&rbuf[..n]) {
                     if kind == "RESULT" {
+                        has_final = true;
                         server_recv = b;
                         lost = l;
                         total = t;
@@ -1470,20 +1451,30 @@ async fn udp_upload(
                         receiver_progress.set_udp_stats(l, t, j);
                         break;
                     } else if kind == "PROG" {
+                        server_recv = b;
                         lost = l;
                         total = t;
                         jitter = j;
                         receiver_progress.ul_server_recv.store(b, Ordering::Relaxed);
+
                         receiver_progress.set_udp_stats(l, t, j);
                     }
                 }
             }
-            Ok((server_recv, lost, total, jitter))
+            Ok((server_recv, lost, total, jitter, has_final))
         });
 
     let (sent, _final_seq) = sender_handle.await??;
-    let (server_recv, lost, total, jitter) = receiver_handle.await??;
-    Ok((sent, server_recv, lost, total, jitter))
+    let (server_recv, lost, total, jitter, has_final) = receiver_handle.await??;
+    if has_final {
+        // Only a final report can distinguish trailing loss from unreported data.
+        let sent_packets = sent / (pkt_size + 4) as u64;
+        let lost = lost + sent_packets.saturating_sub(total);
+        Ok((sent, server_recv, lost, total.max(sent_packets), jitter))
+    } else {
+        eprintln!("[warn] [{endpoint}] UDP upload final RESULT missing; retaining sent bytes and the last progress report, if any. Receiver measurements are incomplete; unreported packets are not treated as lost.");
+        Ok((sent, server_recv, lost, total, jitter))
+    }
 }
 
 async fn run_udp_speedtest_single(
@@ -1502,10 +1493,227 @@ async fn run_udp_speedtest_single(
         spawn_progress_reporter(endpoint_label.to_string(), progress.clone(), done.clone());
 
     let bidir = args.bidir.as_deref().unwrap_or("dl");
-    let dl_concurrency = args.dl_concurrency.unwrap_or(5);
-    let ul_concurrency = args.ul_concurrency.unwrap_or(5);
+    let dl_concurrency = args.dl_concurrency.unwrap_or(5).max(1);
+    let ul_concurrency = args.ul_concurrency.unwrap_or(5).max(1);
     let dl_dur = args.dl_timeout.unwrap_or(10);
     let ul_dur = args.ul_timeout.unwrap_or(10);
+
+    let outcome = async {
+        Ok::<_, anyhow::Error>(match bidir {
+            "dl" => {
+                let concurrency = dl_concurrency.max(1) as usize;
+                let mut handles = tokio::task::JoinSet::new();
+                for _ in 0..concurrency {
+                    let addr = addr.to_string();
+                    let label = endpoint_label.to_string();
+                    let p = params.clone();
+                    let prog = progress.clone();
+                    handles
+                        .spawn(async move { udp_download(&addr, &label, dl_dur, &p, &prog).await });
+                }
+                let total_start = Instant::now();
+                let (mut recv, mut send, mut lost, mut total, mut jitter, mut ooo, mut dup) =
+                    (0u64, 0u64, 0u64, 0u64, 0.0f64, 0u64, 0u64);
+                while let Some(h) = handles.join_next().await {
+                    let (r, s, l, t, j, o, d) = h??;
+                    recv += r;
+                    send += s;
+                    lost += l;
+                    total += t;
+                    jitter = jitter.max(j);
+                    ooo += o;
+                    dup += d;
+                }
+                let elapsed = total_start.elapsed().as_secs_f64();
+                (
+                    bytes_to_mbps(recv, elapsed),
+                    bytes_to_mbps(send, elapsed),
+                    lost,
+                    total,
+                    jitter,
+                    0.0,
+                    0.0,
+                    0u64,
+                    0u64,
+                    0.0,
+                    ooo,
+                    dup,
+                )
+            }
+            "ul" => {
+                let concurrency = ul_concurrency.max(1) as usize;
+                let mut handles = tokio::task::JoinSet::new();
+                for _ in 0..concurrency {
+                    let addr = addr.to_string();
+                    let label = endpoint_label.to_string();
+                    let p = params.clone();
+                    let prog = progress.clone();
+                    handles
+                        .spawn(async move { udp_upload(&addr, &label, ul_dur, &p, &prog).await });
+                }
+                let total_start = Instant::now();
+                let (mut send, mut recv, mut lost, mut total, mut jitter) =
+                    (0u64, 0u64, 0u64, 0u64, 0.0f64);
+                while let Some(h) = handles.join_next().await {
+                    let (s, r, l, t, j) = h??;
+                    send += s;
+                    recv += r;
+                    lost += l;
+                    total += t;
+                    jitter = jitter.max(j);
+                }
+                let elapsed = total_start.elapsed().as_secs_f64();
+                (
+                    0.0,
+                    0.0,
+                    0u64,
+                    0u64,
+                    0.0,
+                    bytes_to_mbps(send, elapsed),
+                    bytes_to_mbps(recv, elapsed),
+                    lost,
+                    total,
+                    jitter,
+                    0u64,
+                    0u64,
+                )
+            }
+            "both" => {
+                // Sequential: download first, then upload
+                let mut handles = tokio::task::JoinSet::new();
+                for _ in 0..dl_concurrency {
+                    let addr = addr.to_string();
+                    let label = endpoint_label.to_string();
+                    let p = params.clone();
+                    let prog = progress.clone();
+                    handles
+                        .spawn(async move { udp_download(&addr, &label, dl_dur, &p, &prog).await });
+                }
+                let dl_start = Instant::now();
+                let (mut dr, mut ds, mut dl, mut dt, mut dj, mut dooo, mut ddd) =
+                    (0u64, 0u64, 0u64, 0u64, 0.0f64, 0u64, 0u64);
+                while let Some(h) = handles.join_next().await {
+                    let (r, s, l, t, j, o, d) = h??;
+                    dr += r;
+                    ds += s;
+                    dl += l;
+                    dt += t;
+                    dj = dj.max(j);
+                    dooo += o;
+                    ddd += d;
+                }
+                let dl_elapsed = dl_start.elapsed().as_secs_f64();
+
+                let mut handles = tokio::task::JoinSet::new();
+                for _ in 0..ul_concurrency {
+                    let addr = addr.to_string();
+                    let label = endpoint_label.to_string();
+                    let p = params.clone();
+                    let prog = progress.clone();
+                    handles
+                        .spawn(async move { udp_upload(&addr, &label, ul_dur, &p, &prog).await });
+                }
+                let ul_start = Instant::now();
+                let (mut us, mut ur, mut ul, mut ut, mut uj) = (0u64, 0u64, 0u64, 0u64, 0.0f64);
+                while let Some(h) = handles.join_next().await {
+                    let (s, r, l, t, j) = h??;
+                    us += s;
+                    ur += r;
+                    ul += l;
+                    ut += t;
+                    uj = uj.max(j);
+                }
+                let ul_elapsed = ul_start.elapsed().as_secs_f64();
+
+                (
+                    bytes_to_mbps(dr, dl_elapsed),
+                    bytes_to_mbps(ds, dl_elapsed),
+                    dl,
+                    dt,
+                    dj,
+                    bytes_to_mbps(us, ul_elapsed),
+                    bytes_to_mbps(ur, ul_elapsed),
+                    ul,
+                    ut,
+                    uj,
+                    dooo,
+                    ddd,
+                )
+            }
+            _ => {
+                // pair: 并发下载 + 上传（同时进行）
+                type UdpPairResult =
+                    anyhow::Result<(u64, u64, u64, u64, f64, u64, u64, &'static str)>;
+                let mut handles = tokio::task::JoinSet::<UdpPairResult>::new();
+                for _ in 0..dl_concurrency {
+                    let addr = addr.to_string();
+                    let label = endpoint_label.to_string();
+                    let p = params.clone();
+                    let prog = progress.clone();
+                    handles.spawn(async move {
+                        let (r, s, l, t, j, ooo, dup) =
+                            udp_download(&addr, &label, dl_dur, &p, &prog).await?;
+                        Ok((r, s, l, t, j, ooo, dup, "dl"))
+                    });
+                }
+                for _ in 0..ul_concurrency {
+                    let addr = addr.to_string();
+                    let label = endpoint_label.to_string();
+                    let p = params.clone();
+                    let prog = progress.clone();
+                    handles.spawn(async move {
+                        let (s, r, l, t, j) = udp_upload(&addr, &label, ul_dur, &p, &prog).await?;
+                        Ok((s, r, l, t, j, 0u64, 0u64, "ul"))
+                    });
+                }
+
+                let total_start = Instant::now();
+                let (mut dr, mut ds, mut us, mut ur) = (0u64, 0u64, 0u64, 0u64);
+                let (mut dl_lost, mut dl_total, mut ul_lost, mut ul_total) =
+                    (0u64, 0u64, 0u64, 0u64);
+                let (mut dl_j, mut ul_j) = (0.0f64, 0.0f64);
+                let (mut ooo, mut dup) = (0u64, 0u64);
+                while let Some(h) = handles.join_next().await {
+                    let (a, b, c, d, j, o, du, dir) = h??;
+                    if dir == "dl" {
+                        dr += a;
+                        ds += b;
+                        dl_lost += c;
+                        dl_total += d;
+                        dl_j = dl_j.max(j);
+                        ooo += o;
+                        dup += du;
+                    } else {
+                        us += a;
+                        ur += b;
+                        ul_lost += c;
+                        ul_total += d;
+                        ul_j = ul_j.max(j);
+                    }
+                }
+                let elapsed = total_start.elapsed().as_secs_f64();
+                (
+                    bytes_to_mbps(dr, elapsed),
+                    bytes_to_mbps(ds, elapsed),
+                    dl_lost,
+                    dl_total,
+                    dl_j,
+                    bytes_to_mbps(us, elapsed),
+                    bytes_to_mbps(ur, elapsed),
+                    ul_lost,
+                    ul_total,
+                    ul_j,
+                    ooo,
+                    dup,
+                )
+            }
+        })
+    }
+    .await;
+
+    // 停止进度报告器
+    done.store(true, Ordering::Relaxed);
+    let _ = reporter.await;
 
     let (
         dl_recv,
@@ -1520,180 +1728,15 @@ async fn run_udp_speedtest_single(
         ul_jitter,
         udp_ooo,
         udp_dup,
-    ) = match bidir {
-        "dl" => {
-            let concurrency = dl_concurrency.max(1) as usize;
-            let mut handles = Vec::new();
-            for _ in 0..concurrency {
-                let addr = addr.to_string();
-                let label = endpoint_label.to_string();
-                let p = params.clone();
-                let prog = progress.clone();
-                handles.push(tokio::spawn(async move {
-                    udp_download(&addr, &label, dl_dur, &p, &prog).await
-                }));
-            }
-            let total_start = Instant::now();
-            let (mut recv, mut send, mut lost, mut total, mut jitter, mut ooo, mut dup) =
-                (0u64, 0u64, 0u64, 0u64, 0.0f64, 0u64, 0u64);
-            for h in handles {
-                if let Ok(Ok((r, s, l, t, j, o, d))) = h.await {
-                    recv += r; send += s; lost += l; total += t;
-                    jitter = jitter.max(j); ooo += o; dup += d;
-                }
-            }
-            let elapsed = total_start.elapsed().as_secs_f64();
-            (
-                bytes_to_mbps(recv, elapsed), bytes_to_mbps(send, elapsed),
-                lost, total, jitter,
-                0.0, 0.0, 0u64, 0u64, 0.0,
-                ooo, dup,
-            )
-        }
-        "ul" => {
-            let concurrency = ul_concurrency.max(1) as usize;
-            let mut handles = Vec::new();
-            for _ in 0..concurrency {
-                let addr = addr.to_string();
-                let label = endpoint_label.to_string();
-                let p = params.clone();
-                let prog = progress.clone();
-                handles.push(tokio::spawn(async move {
-                    udp_upload(&addr, &label, ul_dur, &p, &prog).await
-                }));
-            }
-            let total_start = Instant::now();
-            let (mut send, mut recv, mut lost, mut total, mut jitter) =
-                (0u64, 0u64, 0u64, 0u64, 0.0f64);
-            for h in handles {
-                if let Ok(Ok((s, r, l, t, j))) = h.await {
-                    send += s; recv += r; lost += l; total += t;
-                    jitter = jitter.max(j);
-                }
-            }
-            let elapsed = total_start.elapsed().as_secs_f64();
-            (
-                0.0, 0.0, 0u64, 0u64, 0.0,
-                bytes_to_mbps(send, elapsed), bytes_to_mbps(recv, elapsed),
-                lost, total, jitter,
-                0u64, 0u64,
-            )
-        }
-        "both" => {
-            // Sequential: download first, then upload
-            let mut handles = Vec::new();
-            for _ in 0..dl_concurrency {
-                let addr = addr.to_string();
-                let label = endpoint_label.to_string();
-                let p = params.clone();
-                let prog = progress.clone();
-                handles.push(tokio::spawn(async move {
-                    udp_download(&addr, &label, dl_dur, &p, &prog).await
-                }));
-            }
-            let dl_start = Instant::now();
-            let (mut dr, mut ds, mut dl, mut dt, mut dj, mut dooo, mut ddd) =
-                (0u64, 0u64, 0u64, 0u64, 0.0f64, 0u64, 0u64);
-            for h in handles {
-                if let Ok(Ok((r, s, l, t, j, o, d))) = h.await {
-                    dr += r; ds += s; dl += l; dt += t;
-                    dj = dj.max(j); dooo += o; ddd += d;
-                }
-            }
-            let dl_elapsed = dl_start.elapsed().as_secs_f64();
-
-            let mut handles = Vec::new();
-            for _ in 0..ul_concurrency {
-                let addr = addr.to_string();
-                let label = endpoint_label.to_string();
-                let p = params.clone();
-                let prog = progress.clone();
-                handles.push(tokio::spawn(async move {
-                    udp_upload(&addr, &label, ul_dur, &p, &prog).await
-                }));
-            }
-            let ul_start = Instant::now();
-            let (mut us, mut ur, mut ul, mut ut, mut uj) = (0u64, 0u64, 0u64, 0u64, 0.0f64);
-            for h in handles {
-                if let Ok(Ok((s, r, l, t, j))) = h.await {
-                    us += s; ur += r; ul += l; ut += t;
-                    uj = uj.max(j);
-                }
-            }
-            let ul_elapsed = ul_start.elapsed().as_secs_f64();
-
-            (
-                bytes_to_mbps(dr, dl_elapsed), bytes_to_mbps(ds, dl_elapsed),
-                dl, dt, dj,
-                bytes_to_mbps(us, ul_elapsed), bytes_to_mbps(ur, ul_elapsed),
-                ul, ut, uj,
-                dooo, ddd,
-            )
-        }
-        _ => {
-            // pair: 并发下载 + 上传（同时进行）
-            type UdpPairResult = anyhow::Result<(u64, u64, u64, u64, f64, u64, u64, &'static str)>;
-            let mut handles: Vec<tokio::task::JoinHandle<UdpPairResult>> = Vec::new();
-            for _ in 0..dl_concurrency {
-                let addr = addr.to_string();
-                let label = endpoint_label.to_string();
-                let p = params.clone();
-                let prog = progress.clone();
-                handles.push(tokio::spawn(async move {
-                    let (r, s, l, t, j, ooo, dup) =
-                        udp_download(&addr, &label, dl_dur, &p, &prog).await?;
-                    Ok((r, s, l, t, j, ooo, dup, "dl"))
-                }));
-            }
-            for _ in 0..ul_concurrency {
-                let addr = addr.to_string();
-                let label = endpoint_label.to_string();
-                let p = params.clone();
-                let prog = progress.clone();
-                handles.push(tokio::spawn(async move {
-                    let (s, r, l, t, j) = udp_upload(&addr, &label, ul_dur, &p, &prog).await?;
-                    Ok((s, r, l, t, j, 0u64, 0u64, "ul"))
-                }));
-            }
-
-            let total_start = Instant::now();
-            let (mut dr, mut ds, mut us, mut ur) = (0u64, 0u64, 0u64, 0u64);
-            let (mut dl_lost, mut dl_total, mut ul_lost, mut ul_total) = (0u64, 0u64, 0u64, 0u64);
-            let (mut dl_j, mut ul_j) = (0.0f64, 0.0f64);
-            let (mut ooo, mut dup) = (0u64, 0u64);
-            for h in handles {
-                if let Ok(Ok((a, b, c, d, j, o, du, dir))) = h.await {
-                    if dir == "dl" {
-                        dr += a; ds += b; dl_lost += c; dl_total += d;
-                        dl_j = dl_j.max(j); ooo += o; dup += du;
-                    } else {
-                        us += a; ur += b; ul_lost += c; ul_total += d;
-                        ul_j = ul_j.max(j);
-                    }
-                }
-            }
-            let elapsed = total_start.elapsed().as_secs_f64();
-            (
-                bytes_to_mbps(dr, elapsed), bytes_to_mbps(ds, elapsed),
-                dl_lost, dl_total, dl_j,
-                bytes_to_mbps(us, elapsed), bytes_to_mbps(ur, elapsed),
-                ul_lost, ul_total, ul_j,
-                ooo, dup,
-            )
-        }
-    };
-
-    // 停止进度报告器
-    done.store(true, Ordering::Relaxed);
-    let _ = reporter.await;
+    ) = outcome?;
 
     Ok(SpeedtestResult {
         download_recv_mbps: dl_recv,
         download_send_mbps: dl_send,
         upload_send_mbps: ul_send,
         upload_recv_mbps: ul_recv,
-        udp_lost: ul_lost.max(dl_lost),
-        udp_total: ul_total.max(dl_total),
+        udp_lost: ul_lost + dl_lost,
+        udp_total: ul_total + dl_total,
         udp_out_of_order: udp_ooo,
         udp_duplicate: udp_dup,
         udp_jitter_ms: ul_jitter.max(dl_jitter),
@@ -1918,25 +1961,23 @@ mod tests {
 
     #[test]
     fn test_parse_udp_ctrl_malformed_numbers() {
-        // Missing numbers — defaults to 0
-        let pkt = b"PROG\n";
-        let (kind, bytes, lost, total, jitter) = parse_udp_ctrl(pkt).unwrap();
-        assert_eq!(kind, "PROG");
-        assert_eq!(bytes, 0);
-        assert_eq!(lost, 0);
-        assert_eq!(total, 0);
-        assert!((jitter - 0.0).abs() < 0.001);
+        for pkt in [
+            b"PROG\n".as_slice(),
+            b"PROGRESS 1 0 1 0",
+            b"RESULT 1 2 1 0",
+            b"RESULT 1 0 1 NaN",
+        ] {
+            assert!(parse_udp_ctrl(pkt).is_none());
+        }
     }
 
     #[test]
     fn test_udp_seq_tracker_basic() {
         let mut tracker = UdpSeqTracker::new();
-        let now = std::time::Instant::now();
-
         // In-order packets
-        tracker.on_packet(0, now);
-        tracker.on_packet(1, now);
-        tracker.on_packet(2, now);
+        tracker.on_packet(0);
+        tracker.on_packet(1);
+        tracker.on_packet(2);
         assert_eq!(tracker.lost, 0);
         assert_eq!(tracker.out_of_order, 0);
         assert_eq!(tracker.duplicate, 0);
@@ -1946,10 +1987,9 @@ mod tests {
     #[test]
     fn test_udp_seq_tracker_loss() {
         let mut tracker = UdpSeqTracker::new();
-        let now = std::time::Instant::now();
 
-        tracker.on_packet(0, now);
-        tracker.on_packet(5, now); // gap of 4 (seq 1,2,3,4 lost)
+        tracker.on_packet(0);
+        tracker.on_packet(5); // gap of 4 (seq 1,2,3,4 lost)
         assert_eq!(tracker.lost, 4);
         assert_eq!(tracker.packets, 2);
     }
@@ -1957,11 +1997,120 @@ mod tests {
     #[test]
     fn test_udp_seq_tracker_duplicate() {
         let mut tracker = UdpSeqTracker::new();
-        let now = std::time::Instant::now();
 
-        tracker.on_packet(0, now);
-        tracker.on_packet(1, now);
-        tracker.on_packet(1, now); // duplicate of seq 1 (last received)
+        tracker.on_packet(0);
+        tracker.on_packet(1);
+        tracker.on_packet(1); // duplicate of seq 1 (last received)
         assert!(tracker.duplicate >= 1);
+    }
+}
+
+#[cfg(test)]
+mod udp_regression_tests {
+    use super::*;
+    use tokio::net::UdpSocket;
+
+    #[tokio::test]
+    async fn missing_download_result_preserves_local_measurement() {
+        let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = server.local_addr().unwrap().to_string();
+        let task = tokio::spawn(async move {
+            let mut request = [0u8; 128];
+            let (_, peer) = server.recv_from(&mut request).await.unwrap();
+            server.send_to(&[0u8; 104], peer).await.unwrap();
+            server
+                .send_to(dping::params::UDP_CTRL_DONE, peer)
+                .await
+                .unwrap();
+        });
+        let result = udp_download(
+            &addr,
+            "test",
+            0,
+            &SpeedtestParams::default(),
+            &Arc::new(ProgressState::default()),
+        )
+        .await
+        .unwrap();
+        task.await.unwrap();
+        assert_eq!((result.0, result.1, result.2, result.3), (104, 0, 0, 1));
+    }
+
+    #[tokio::test]
+    async fn missing_upload_result_preserves_progress_or_unknown_counters() {
+        async fn run_case(with_progress: bool) {
+            let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let addr = server.local_addr().unwrap().to_string();
+            let task = tokio::spawn(async move {
+                let mut buf = [0u8; 65536];
+                let (_, peer) = server.recv_from(&mut buf).await.unwrap();
+                server.send_to(b"READY\n", peer).await.unwrap();
+                loop {
+                    let (n, _) = server.recv_from(&mut buf).await.unwrap();
+                    if &buf[..n] == dping::params::UDP_CTRL_DONE {
+                        break;
+                    }
+                }
+                if with_progress {
+                    server.send_to(b"PROG 2048 1 10 0.5\n", peer).await.unwrap();
+                }
+                // Simulate lost RESULT and DONE. Client must return partial data.
+            });
+            let result = udp_upload(
+                &addr,
+                "test",
+                1,
+                &SpeedtestParams::default(),
+                &Arc::new(ProgressState::default()),
+            )
+            .await
+            .unwrap();
+            task.await.unwrap();
+            assert!(result.0 > 0);
+            if with_progress {
+                assert_eq!((result.1, result.2, result.3, result.4), (2048, 1, 10, 0.5));
+            } else {
+                assert_eq!((result.1, result.2, result.3, result.4), (0, 0, 0, 0.0));
+            }
+        }
+        tokio::join!(run_case(true), run_case(false));
+    }
+
+    #[tokio::test]
+    async fn download_retains_large_first_packet_and_counts_trailing_loss() {
+        let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = server.local_addr().unwrap().to_string();
+        let task = tokio::spawn(async move {
+            let mut request = [0u8; 128];
+            let (_, peer) = server.recv_from(&mut request).await.unwrap();
+            // Mock an already accepted DOWNLOAD, first packet arrives in handshake.
+            let mut packet = vec![0u8; 4096];
+            server.send_to(&packet, peer).await.unwrap();
+            packet[..4].copy_from_slice(&2u32.to_be_bytes());
+            server.send_to(&packet, peer).await.unwrap();
+            packet[..4].copy_from_slice(&1u32.to_be_bytes());
+            server.send_to(&packet, peer).await.unwrap();
+            server.send_to(&packet, peer).await.unwrap(); // duplicate
+            server
+                .send_to(b"RESULT 20480 0 5 0.00\n", peer)
+                .await
+                .unwrap();
+            server
+                .send_to(dping::params::UDP_CTRL_DONE, peer)
+                .await
+                .unwrap();
+        });
+        let result = udp_download(
+            &addr,
+            "test",
+            1,
+            &SpeedtestParams::default(),
+            &Arc::new(ProgressState::default()),
+        )
+        .await
+        .unwrap();
+        task.await.unwrap();
+        assert_eq!((result.0, result.1), (16384, 20480));
+        assert_eq!((result.2, result.3, result.5, result.6), (2, 5, 1, 1));
     }
 }

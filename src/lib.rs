@@ -7,6 +7,7 @@ pub mod proto;
 pub mod stats;
 pub mod system_tuning;
 pub mod target;
+pub mod udp_stats;
 pub mod unlock_platforms;
 
 /// Get list of all supported unlock platforms (shared between CLI and server)
