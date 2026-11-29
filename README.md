@@ -149,4 +149,4 @@ Workspace 包括共享库 `src/`、服务端 `crates/dping-server/` 和客户端
 
 ## 许可证
 
-Cargo 元数据声明为 MIT；公开发布前需补齐独立 LICENSE 文件，并核对第三方引用及资产的许可证。
+项目许可证为 [MIT](LICENSE)，共享库、Server 与 CLI 的 Cargo 元数据均声明为 MIT。第三方依赖及移植代码仍须遵守各自适用的许可条款，详见 [发布变更](docs/RELEASE_NOTES.md#许可证) 与 [解锁模块的许可证与上游授权](docs/unlock-check-platforms.md#许可证与上游授权)。

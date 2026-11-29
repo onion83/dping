@@ -18,7 +18,17 @@
 
 **修改文件**：`Cargo.toml`、`Cargo.lock`、`README.md`、`TODO.md`、`.gitignore`、`src/config.rs`、`src/system_tuning.rs`、`crates/dping-cli/src/client.rs`、`crates/dping-server/` 下 main/security/remote/probes/speedtest/unlock 模块、`docs/` 下多份文档、`docs/RELEASE_NOTES.md`、`docs/screenshot/`、`examples/dping-cli.yaml`（删除）。
 
-**遗留项**：仓库缺少独立 LICENSE；`examples/` 仍含开发用密钥示例和注释中的凭据样式字符串，部分已存在于历史提交。公开发布前需确认处理方式；本轮未改动这些文件。
+**遗留项**：`examples/` 仍含开发用密钥示例和注释中的凭据样式字符串，部分已存在于历史提交，需另行确认处理方式；独立 MIT LICENSE 已于本日稍后补齐（见下条记录）。
+
+### docs: 补齐 MIT LICENSE 并同步许可证说明
+
+GitHub 端提交 `87834a9`（README 调整介绍文案并增加第二张截图）与 `26b16d8`（新增 MIT LICENSE、统一三包 Cargo 许可证元数据、补充发布说明与解锁模块上游授权记录）已推送至 origin/main。
+
+- 新增根目录 `LICENSE`（MIT，Copyright 2026 onion83）；共享库、Server 与 CLI 的 Cargo 元数据统一声明 MIT。
+- `docs/RELEASE_NOTES.md` 与 `docs/unlock-check-platforms.md` 新增许可证与上游授权章节：MediaUnlockTest 上游版本尚待核实授权，语言移植不免除上游授权要求。
+- 本轮同步修正 README、`docs/DEPLOYMENT.md`、`docs/REFACTOR_PLAN.md` 及上一条目中“LICENSE 缺失”的过期表述。
+
+**修改文件**：`LICENSE`、`README.md`、`crates/dping-cli/Cargo.toml`、`crates/dping-server/Cargo.toml`、`docs/RELEASE_NOTES.md`、`docs/unlock-check-platforms.md`（GitHub 端提交）；本次同步 `README.md`、`docs/DEPLOYMENT.md`、`docs/HISTORY.md`、`docs/REFACTOR_PLAN.md`。
 
 ---
 
