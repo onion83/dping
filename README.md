@@ -1,10 +1,11 @@
 # dping · 分布式网络拨测
 
-dping 是使用 Rust 编写的多节点网络诊断工具。将 `dping-server` 部署在不同运营商或地区的节点上，通过 `dping-cli` 统一发起探测、测速并比较结果，适合多线接入、IPv4/IPv6 排障和自建网络实验环境。
+dping 是使用 Rust 编写的多节点网络诊断工具。💡灵感来源于运营商的分拨式拨测，能力包括且不限于ping、tcping，具有更有趣和更实用的功能，通过您的自建节点去探索整个世界。将 `dping-server` 部署在不同运营商或地区的节点上，通过 `dping-cli` 统一发起探测、测速并比较结果，适合多线接入、IPv4/IPv6 排障和自建网络实验环境。
 
 当前处于公开预览阶段。功能已实现不等于所有平台和网络环境均已验证；历史测试数据不作为当前版本的性能承诺。
 
 ![dping-cli 命令概览与帮助](docs/screenshot/dping-cli_help.png)
+![ICMP Ping 多节点及 IPv6 探测结果](docs/screenshot/dping-cli_probe_ping.png)
 
 ## 功能
 
