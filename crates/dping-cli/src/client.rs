@@ -496,10 +496,17 @@ impl ProgressState {
         }
     }
 
-    fn set_udp_stats(&self, lost: u64, total: u64, jitter: f64) {
-        self.lost.store(lost, Ordering::Relaxed);
-        self.total.store(total, Ordering::Relaxed);
-        self.jitter_bits.store(jitter.to_bits(), Ordering::Relaxed);
+    fn update_udp_stats(&self, previous: &mut (u64, u64), lost: u64, total: u64, jitter: f64) {
+        if lost >= previous.0 {
+            self.lost.fetch_add(lost - previous.0, Ordering::Relaxed);
+        } else {
+            self.lost.fetch_sub(previous.0 - lost, Ordering::Relaxed);
+        }
+        self.total
+            .fetch_add(total.saturating_sub(previous.1), Ordering::Relaxed);
+        self.jitter_bits
+            .fetch_max(jitter.to_bits(), Ordering::Relaxed);
+        *previous = (lost, total);
     }
 }
 
@@ -627,6 +634,7 @@ pub async fn run_speedtest(
         }
     }
 
+    anyhow::ensure!(!results.is_empty(), "All speedtest endpoints failed");
     Ok(results)
 }
 
@@ -1085,9 +1093,12 @@ async fn tcp_upload(
                         if let Some((mt, bc)) = parse_ctrl_msg(&accum[..TCP_CTRL_MSG_LEN]) {
                             if mt == CTRL_RESULT {
                                 final_result = bc;
-                            } else if mt == dping::params::CTRL_PROG {
-                                last_report = bc;
-                                reader_progress.ul_server_recv.store(bc, Ordering::Relaxed);
+                            }
+                            if mt == CTRL_RESULT || mt == dping::params::CTRL_PROG {
+                                reader_progress
+                                    .ul_server_recv
+                                    .fetch_add(bc.saturating_sub(last_report), Ordering::Relaxed);
+                                last_report = last_report.max(bc);
                             }
                             accum.drain(..TCP_CTRL_MSG_LEN);
                         } else {
@@ -1271,7 +1282,7 @@ async fn udp_download(
     let mut buf = vec![0u8; recv_buf_size];
     let mut received: u64 = 0;
     let mut tracker = UdpSeqTracker::new();
-
+    let mut reported_stats = (0, 0);
     let mut server_sent: u64 = 0;
 
     let mut server_total: u64 = 0;
@@ -1292,7 +1303,12 @@ async fn udp_download(
             received += n as u64;
             tracker.on_packet(seq);
             progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
-            progress.set_udp_stats(tracker.lost, tracker.total(), tracker.jitter);
+            progress.update_udp_stats(
+                &mut reported_stats,
+                tracker.lost,
+                tracker.total(),
+                tracker.jitter,
+            );
         }
     }
 
@@ -1320,7 +1336,12 @@ async fn udp_download(
             received += n as u64;
             tracker.on_packet(seq);
             progress.dl_recv.fetch_add(n as u64, Ordering::Relaxed);
-            progress.set_udp_stats(tracker.lost, tracker.total(), tracker.jitter);
+            progress.update_udp_stats(
+                &mut reported_stats,
+                tracker.lost,
+                tracker.total(),
+                tracker.jitter,
+            );
         }
     }
 
@@ -1431,7 +1452,8 @@ async fn udp_upload(
             let mut rbuf = vec![0u8; recv_buf_size];
             let mut server_recv: u64 = 0;
             let mut has_final = false;
-
+            let mut reported_bytes = 0;
+            let mut reported_stats = (0, 0);
             let mut lost: u64 = 0;
             let mut total: u64 = 0;
             let mut jitter: f64 = 0.0;
@@ -1447,17 +1469,21 @@ async fn udp_upload(
                         lost = l;
                         total = t;
                         jitter = j;
-                        receiver_progress.ul_server_recv.store(b, Ordering::Relaxed);
-                        receiver_progress.set_udp_stats(l, t, j);
+                        receiver_progress
+                            .ul_server_recv
+                            .fetch_add(b.saturating_sub(reported_bytes), Ordering::Relaxed);
+                        receiver_progress.update_udp_stats(&mut reported_stats, l, t, j);
                         break;
                     } else if kind == "PROG" {
                         server_recv = b;
                         lost = l;
                         total = t;
                         jitter = j;
-                        receiver_progress.ul_server_recv.store(b, Ordering::Relaxed);
-
-                        receiver_progress.set_udp_stats(l, t, j);
+                        receiver_progress
+                            .ul_server_recv
+                            .fetch_add(b.saturating_sub(reported_bytes), Ordering::Relaxed);
+                        reported_bytes = b;
+                        receiver_progress.update_udp_stats(&mut reported_stats, l, t, j);
                     }
                 }
             }

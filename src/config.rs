@@ -56,10 +56,14 @@ pub struct NetworkConfig {
     /// packet capture. Off (empty) by default.
     #[serde(default, rename = "noise-port")]
     pub noise_port: Vec<u16>,
-    #[serde(default, rename = "bind-ip")]
+    #[serde(default = "default_bind_ips", rename = "bind-ip")]
     pub bind_ip: Vec<String>,
     #[serde(default, rename = "bind-interface")]
     pub bind_interface: Vec<String>,
+}
+
+fn default_bind_ips() -> Vec<String> {
+    vec!["127.0.0.1".into()]
 }
 
 fn default_network_ports() -> Vec<u16> {
@@ -71,7 +75,7 @@ impl Default for NetworkConfig {
         Self {
             port: default_network_ports(),
             noise_port: Vec::new(),
-            bind_ip: Vec::new(),
+            bind_ip: default_bind_ips(),
             bind_interface: Vec::new(),
         }
     }

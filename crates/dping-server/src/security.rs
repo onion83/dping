@@ -91,6 +91,7 @@ mod tests {
     #[test]
     fn test_gate_empty_bind_ips() {
         let mut cfg = ServerConfig::default();
+        cfg.network.bind_ip.clear();
         // Empty bind_ip → binds to 0.0.0.0 (all interfaces) → not loopback
         cfg.shell.enable = true;
         cfg.remote.enable = true;
@@ -107,5 +108,93 @@ mod tests {
         assert!(is_loopback(" 127.0.0.1 ")); // trimmed
         assert!(!is_loopback("0.0.0.0"));
         assert!(!is_loopback("192.168.1.1"));
+    }
+}
+
+/// Stamp connection state before extraction and enforce all endpoint policies.
+/// The incoming header is always removed; only the listener can mark a tunnel.
+pub fn authorize_request(
+    config: &ServerConfig,
+    path: &str,
+    headers: &mut axum::http::HeaderMap,
+    tunnel: bool,
+) -> Result<(), (u16, &'static str)> {
+    headers.remove("x-noise-tunnel");
+    if tunnel {
+        headers.insert("x-noise-tunnel", axum::http::HeaderValue::from_static("1"));
+    }
+    if path == "/health" {
+        return Ok(());
+    }
+    let mode = match path {
+        "/probe" if config.probe_server.enable => &config.probe_server.encrypt.require_enc,
+        "/unlock" if config.unlock.enable => &config.probe_server.encrypt.require_enc,
+        "/shell" if config.shell.enable => {
+            if !tunnel {
+                return Err((403, "Authenticated tunnel required for shell"));
+            }
+            &config.probe_server.encrypt.require_enc
+        }
+        "/remote/get" | "/remote/put" if config.remote.enable => {
+            if !tunnel {
+                return Err((403, "Authenticated tunnel required for file transfer"));
+            }
+            if (path == "/remote/get" && !config.remote.get.enable)
+                || (path == "/remote/put" && !config.remote.put.enable)
+            {
+                return Err((403, "File transfer operation disabled"));
+            }
+            &config.remote.encrypt.require_enc
+        }
+        "/probe" | "/unlock" | "/shell" | "/remote/get" | "/remote/put" => {
+            return Err((403, "Feature disabled"));
+        }
+        _ => return Ok(()),
+    };
+    if headers.contains_key("x-enc") {
+        return Err((400, "X-Enc removed; use the transport tunnel"));
+    }
+    if let Some(error) = crate::enc_policy_violation(mode, tunnel) {
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod authorization_tests {
+    use super::*;
+    use axum::http::{HeaderMap, HeaderValue};
+    #[test]
+    fn forged_header_cannot_authorize_any_endpoint() {
+        let mut cfg = ServerConfig::default();
+        cfg.shell.enable = true;
+        cfg.remote.enable = true;
+        cfg.probe_server.encrypt.require_enc = dping::config::EncryptMode::Yes;
+        for path in ["/probe", "/unlock", "/shell", "/remote/get", "/remote/put"] {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-noise-tunnel", HeaderValue::from_static("1"));
+            assert_eq!(
+                authorize_request(&cfg, path, &mut headers, false)
+                    .unwrap_err()
+                    .0,
+                403
+            );
+            assert!(!headers.contains_key("x-noise-tunnel"));
+            assert!(authorize_request(&cfg, path, &mut headers, true).is_ok());
+        }
+    }
+    #[test]
+    fn dangerous_features_require_authentication_even_in_follow_mode() {
+        let mut cfg = ServerConfig::default();
+        cfg.shell.enable = true;
+        cfg.remote.enable = true;
+        for path in ["/shell", "/remote/get", "/remote/put"] {
+            assert!(authorize_request(&cfg, path, &mut HeaderMap::new(), false).is_err());
+        }
+        cfg.probe_server.enable = false;
+        cfg.unlock.enable = false;
+        for path in ["/probe", "/unlock"] {
+            assert!(authorize_request(&cfg, path, &mut HeaderMap::new(), true).is_err());
+        }
     }
 }

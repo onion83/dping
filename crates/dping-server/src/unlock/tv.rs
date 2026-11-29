@@ -4,14 +4,18 @@ use dping::proto::UnlockItem;
 
 /// Sling TV (US) — check via geo API with region detection
 pub async fn check_sling_tv(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client
-        .get("https://p-geo.movetv.com/geo")
-        .send()
-        .await?;
+    let resp = client.get("https://p-geo.movetv.com/geo").send().await?;
     let body = resp.text().await?;
     let geo: serde_json::Value = match serde_json::from_str(&body) {
         Ok(v) => v,
-        Err(_) => return Ok(item("Sling TV", UnlockStatus::Unexpected, "", "parse failed")),
+        Err(_) => {
+            return Ok(item(
+                "Sling TV",
+                UnlockStatus::Unexpected,
+                "",
+                "parse failed",
+            ))
+        }
     };
 
     let country = geo["country"].as_str().unwrap_or("");

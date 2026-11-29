@@ -522,7 +522,14 @@ pub async fn check_max(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
             .as_str()
             .unwrap_or("")
             .to_string(),
-        Err(_) => return Ok(item("Max", UnlockStatus::Unexpected, "", "token parse failed")),
+        Err(_) => {
+            return Ok(item(
+                "Max",
+                UnlockStatus::Unexpected,
+                "",
+                "token parse failed",
+            ))
+        }
     };
     if token.is_empty() {
         return Ok(item("Max", UnlockStatus::No, "", "no token"));
@@ -542,7 +549,14 @@ pub async fn check_max(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
     let body2 = resp2.text().await?;
     let bootstrap: serde_json::Value = match serde_json::from_str(&body2) {
         Ok(v) => v,
-        Err(_) => return Ok(item("Max", UnlockStatus::Unexpected, "", "bootstrap parse failed")),
+        Err(_) => {
+            return Ok(item(
+                "Max",
+                UnlockStatus::Unexpected,
+                "",
+                "bootstrap parse failed",
+            ))
+        }
     };
 
     let tenant = bootstrap["tenant"].as_str().unwrap_or("bolt");

@@ -17,6 +17,8 @@ dping 使用 **Noise transport 隧道**保护客户端与服务器之间的通�
 - **恰好 1 个 RTT**：握手只需两条消息，之后才建立 HTTP 会话。
 - **元数据隐藏**：URL 路径、头部、正文全部加密（旧 X-Enc 模式下路径与头部明文可见）。
 
+> 本协议为自定义实现，未经过独立密码学审计。下文列出设计机制，不构成安全认证。加密仅覆盖 API 通道，独立 TCP/UDP 测速与外部 iperf3 不在隧道内。
+
 ## 工作原理
 
 ### 连接识别
@@ -65,10 +67,11 @@ dping-server:
       require-enc: follow  # yes | no | follow (default)
   remote:
     enable: true
-    encrypt: *encrypt       # 可复用 probe 的 encrypt 配置
+    encrypt:
+      require-enc: yes      # 隧道握手仍使用 probe.encrypt.key
 ```
 
-- `key`：预共享密钥，建议 16 字节以上。
+- `probe.encrypt.key`：唯一的隧道握手预共享密钥，使用足够长的随机值，拒绝空白密钥。`remote.encrypt` 只控制该模块的策略，不提供独立握手密钥。
 - `require-enc`：
   - `follow`（默认）：明文与隧道都接受；
   - `yes`：只接受隧道连接，明文返回 403 "Encryption required"；
@@ -76,6 +79,8 @@ dping-server:
 - 旧配置中的 `algorithm: noise` 字段已不再使用，会被忽略。
 
 **安全门禁**：未配置 `encrypt.key` 且监听地址非纯回环时，服务器启动阶段会强制禁用 `shell.enable` / `remote.enable` 并输出错误日志（防止在公网暴露无鉴权的远程命令执行 / 文件读写）。
+
+Shell 和 Remote 无论 `require-enc` 模式及监听地址如何，都必须通过真实认证隧道访问；回环地址仅豁免启动时的功能禁用门禁，不豁免逐请求认证。外来 `x-noise-tunnel` 头会被移除，连接状态由监听器确定。`/health` 不要求认证。
 
 ### 客户端配置
 
@@ -128,7 +133,7 @@ dping-cli remote put /local/file.bin /server/dest --endpoint server:6666 --enc "
 ### 运行单元测试
 
 ```bash
-cargo test
+cargo test --workspace --locked
 ```
 
 `src/noise.rs` 内含握手、错误密钥/篡改拒绝、大 payload 分块传输等回归测试。
@@ -164,7 +169,7 @@ hurl api-encrypted.hurl
 
 5. **shell.enable / remote.enable force-DISABLED for safety**
    - 原因：未配置 `encrypt.key` 且监听地址非纯回环时，危险端点被安全门禁强制禁用。
-   - 解决：配置 `encrypt.key`，或将 `bind-ip` 限制为 `127.0.0.1` / `::1`。
+   - 解决：配置 `probe.encrypt.key` 并通过 `--enc` 访问；仅修改回环监听不会豁免 Shell/Remote 的隧道认证。
 
 ## 实现细节
 

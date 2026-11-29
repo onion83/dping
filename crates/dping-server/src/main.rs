@@ -11,7 +11,7 @@ use axum::{
     body::{Body, Bytes},
     extract::Request,
     extract::{ConnectInfo, DefaultBodyLimit, Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Json, Response},
     routing::{get, post, put},
@@ -123,6 +123,16 @@ async fn main() -> anyhow::Result<()> {
         ServerConfig::default()
     };
 
+    if config
+        .probe_server
+        .encrypt
+        .key
+        .as_ref()
+        .is_some_and(|key| key.trim().is_empty())
+    {
+        anyhow::bail!("probe.encrypt.key must not be empty");
+    }
+
     // CLI overrides
     if let Some(ports) = cli.network_port {
         config.network.port = ports;
@@ -181,6 +191,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let app_state = Arc::new(state);
+    let middleware_state = app_state.clone();
 
     let app = Router::new()
         .route("/probe", get(handle_probe).post(handle_probe_encrypted))
@@ -189,10 +200,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(handle_health))
         .route("/remote/get", get(remote::handle_remote_get))
         .route("/remote/get", post(remote::handle_remote_get))
-        // Disable axum's default 2 MiB body limit so file uploads work.
+        // Bound uploads to 64 MiB. Authorization middleware runs before body extraction.
         .route(
             "/remote/put",
-            put(remote::handle_remote_put).route_layer(DefaultBodyLimit::disable()),
+            put(remote::handle_remote_put).route_layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
         )
         .fallback(|| async {
             // Return 404 (not 403) to avoid revealing which paths exist
@@ -202,7 +213,10 @@ async fn main() -> anyhow::Result<()> {
         // A single app serves both plaintext and tunneled connections. The
         // middleware tags tunneled connections (via per-connection ConnInfo) so
         // the encryption-enforcement logic treats them as already confidential.
-        .layer(middleware::from_fn(inject_noise_tunnel));
+        .layer(middleware::from_fn_with_state(
+            middleware_state,
+            inject_noise_tunnel,
+        ));
 
     // Bind to configured ports and IPs
     let ports = if config.network.port.is_empty() {
@@ -410,7 +424,10 @@ async fn handle_probe(
 fn json_err(status: u16, msg: &str) -> (StatusCode, HeaderMap, Body) {
     let json = serde_json::json!({"status": status, "message": msg});
     let mut h = HeaderMap::new();
-    h.insert(header::CONTENT_TYPE, "application/json".parse().expect("valid content type"));
+    h.insert(
+        header::CONTENT_TYPE,
+        "application/json".parse().expect("valid content type"),
+    );
     (
         StatusCode::from_u16(status).expect("valid status code"),
         h,
@@ -456,13 +473,16 @@ fn enforce_encryption(state: &AppState, headers: &HeaderMap) -> Option<Response>
 /// so the encryption-enforcement logic treats it as already confidential/
 /// authenticated. Plaintext connections are left untouched.
 async fn inject_noise_tunnel(
+    State(state): State<Arc<AppState>>,
     ConnectInfo(info): ConnectInfo<ConnInfo>,
     mut req: Request,
     next: Next,
 ) -> Response {
-    if info.is_tunnel() {
-        req.headers_mut()
-            .insert("x-noise-tunnel", HeaderValue::from_static("1"));
+    let path = req.uri().path().to_owned();
+    if let Err((status, message)) =
+        security::authorize_request(&state.config, &path, req.headers_mut(), info.is_tunnel())
+    {
+        return json_err(status, message).into_response();
     }
     next.run(req).await
 }
@@ -518,10 +538,7 @@ where
 /// Extract common request metadata from headers and params.
 /// Returns `(client_request, client_version)` where `client_request` is the
 /// `k=v&k=v` query string and `client_version` is the User-Agent header.
-fn extract_request_meta(
-    headers: &HeaderMap,
-    params: &HashMap<String, String>,
-) -> (String, String) {
+fn extract_request_meta(headers: &HeaderMap, params: &HashMap<String, String>) -> (String, String) {
     let client_request: String = params
         .iter()
         .map(|(k, v)| format!("{}={}", k, v))
@@ -537,6 +554,7 @@ fn extract_request_meta(
 
 /// Build an ApiResponse with common fields (server info, client info, timestamp).
 /// `path` is the endpoint path prefix (e.g. "/shell") used in the echoed request field.
+#[allow(clippy::too_many_arguments)]
 fn make_api_response(
     state: &AppState,
     path: &str,
@@ -580,7 +598,10 @@ fn build_json_response(state: &AppState, response: ApiResponse) -> (StatusCode, 
     let response_json = serde_json::to_string(&response).unwrap_or_else(|_| {
         r#"{"status":500,"message":"Failed to serialize response"}"#.to_string()
     });
-    resp_headers.insert(header::CONTENT_TYPE, "application/json".parse().expect("valid content type"));
+    resp_headers.insert(
+        header::CONTENT_TYPE,
+        "application/json".parse().expect("valid content type"),
+    );
     (
         StatusCode::from_u16(response.status).unwrap_or(StatusCode::OK),
         resp_headers,
@@ -936,17 +957,31 @@ async fn build_shell_response(
 
     // Check if shell is enabled
     if !state.config.shell.enable {
-        return make_api_response(state, "/shell", &client_request, &client_version, 403,
+        return make_api_response(
+            state,
+            "/shell",
+            &client_request,
+            &client_version,
+            403,
             "Shell command execution is disabled on this server".into(),
-            "shell".into(), None);
+            "shell".into(),
+            None,
+        );
     }
 
     // Get command from params
     let command = params.get("command").cloned().unwrap_or_default();
     if command.is_empty() {
-        return make_api_response(state, "/shell", &client_request, &client_version, 400,
+        return make_api_response(
+            state,
+            "/shell",
+            &client_request,
+            &client_version,
+            400,
             "Missing 'command' parameter".into(),
-            "shell".into(), None);
+            "shell".into(),
+            None,
+        );
     }
 
     // Execute command via ShellManager (with process group isolation & timeout)

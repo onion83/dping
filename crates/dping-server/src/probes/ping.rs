@@ -146,7 +146,9 @@ async fn do_ping_native(
     };
     let client: &PingClient = match provided {
         Some(c) => c,
-        None => owned.as_ref().expect("owned client created when provided is None"),
+        None => owned
+            .as_ref()
+            .expect("owned client created when provided is None"),
     };
 
     let mut pinger = client.pinger(ip, identifier).await;

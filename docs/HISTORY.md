@@ -4,6 +4,24 @@
 
 ---
 
+## 2026-11-30
+
+### chore: 公开预览发布整理
+
+本轮为公开发布做最后整理；执行合并时未推送任何远端。
+
+- 版本号 2026.9.21 → 2026.10.30；`repository` 元数据修正为 `https://github.com/onion83/dping`。
+- README 重写为公开预览说明，新增 `docs/RELEASE_NOTES.md` 与运行截图，明确端口分工、加密边界、迁移事项与测量限制。
+- 文档中的私有域名与密钥示例脱敏；`examples/dping-cli.yaml` 从版本库移除并加入 `.gitignore`。
+- 服务端请求鉴权集中到 `security::authorize_request`：外来 `x-noise-tunnel` 头一律清除，拒绝 `X-Enc`，shell/remote 强制真实认证隧道；`/remote/put` 请求体限制 64 MiB；空加密密钥直接拒绝启动。
+- 验证：`cargo test --workspace --locked` 84 项通过（共享库 64、CLI 11、Server 9）；`cargo fmt --all -- --check` 与 `cargo clippy --workspace --all-targets --locked -- -D warnings` 均通过（Clippy 有 3 项既有 unused-dependency 警告）。
+
+**修改文件**：`Cargo.toml`、`Cargo.lock`、`README.md`、`TODO.md`、`.gitignore`、`src/config.rs`、`src/system_tuning.rs`、`crates/dping-cli/src/client.rs`、`crates/dping-server/` 下 main/security/remote/probes/speedtest/unlock 模块、`docs/` 下多份文档、`docs/RELEASE_NOTES.md`、`docs/screenshot/`、`examples/dping-cli.yaml`（删除）。
+
+**遗留项**：仓库缺少独立 LICENSE；`examples/` 仍含开发用密钥示例和注释中的凭据样式字符串，部分已存在于历史提交。公开发布前需确认处理方式；本轮未改动这些文件。
+
+---
+
 ## 2026-10-30
 
 ### fix: UDP 统计修正与弱网下的部分结果保留
@@ -667,7 +685,7 @@ dping-cli shell "uname -a"
 dping-cli shell "df -h" --endpoint 192.168.1.1:6666,192.168.1.2:6666
 
 # 使用加密
-dping-cli shell "uptime" --enc dping-secret-key-2026
+dping-cli shell "uptime" --enc REPLACE_WITH_A_LONG_RANDOM_SECRET
 
 # JSON 输出
 dping-cli shell "free -m" --view json
@@ -819,7 +837,7 @@ dping-server:
    - `--debug` 时显示内核调优信息和最终配置参数
 
 3. **IPv6 自适应**：
-   - `v6.cmc.family.ning.zone:6667`（hostname:port）被 `endpoint.contains(':')` 误判为 bare IPv6
+   - `ipv6.node.example.com:6667`（hostname:port）被 `endpoint.contains(':')` 误判为 bare IPv6
    - 修复：添加 `endpoint.contains('.')` 检查区分 hostname:port vs bare IPv6
 
 4. **TUI 标题格式**：
@@ -1005,7 +1023,7 @@ dping-server:
 - 实际检测函数：~120 个独立平台
 - server.yaml 列表：160 个平台
 
-**参考 Go 源码**：`/Users/onion/Rust/dping/vendor/MediaUnlockTest/pkg/providers/`
+**参考 Go 源码**：`vendor/MediaUnlockTest/pkg/providers/`
 
 ---
 
@@ -1442,7 +1460,7 @@ dping-server:
 ```yaml
 endpoint:
   - "192.168.11.41|梧州-移动"
-  - "sg5.ning.zone|新加坡5-clawcloud"
+  - "node.example.com|新加坡5-clawcloud"
   - "10.0.0.1:8080|自定义端口"
 view: simple  # simple 或 tui
 ```

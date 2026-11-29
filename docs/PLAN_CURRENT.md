@@ -1,5 +1,7 @@
 # 项目名 dping - 分布式拨测 - 当前计划
 
+> 2026-11-30 发布整理：本文保留历史基线与决策上下文，部分问题已在当前工作树调整；当前使用方式及迁移事项见 [README](../README.md) 和 [发布变更](RELEASE_NOTES.md)。历史失败记录不代表当前验证结果。
+
 > 2026-10-29：本轮重构以 [重构问题清单与实施计划](REFACTOR_PLAN.md) 为当前工作入口。下文保留历史计划与设计，不能作为当前实现或测试通过的证明。
 
 > 本文档为当前开发计划，记录最新想法和进展。
@@ -119,7 +121,7 @@
   - 只有 `--debug` 时才显示内核调优信息
 - **IPv6 自适应**：
   - 修复 `hostname:port` 被误判为 IPv6 地址的 bug（`endpoint.contains(':')` + `endpoint.contains('.')` 区分）
-  - 只有 AAAA 记录的域名（如 `v6.cmc.family.ning.zone`）自动解析为 IPv6 连接
+  - 只有 AAAA 记录的域名（如 `ipv6.node.example.com`）自动解析为 IPv6 连接
 - **TUI 标题格式优化**：
   - 从 `Action: dping Type: speedtest` 改为 `Model: probe Action: speedtest | Conc: dl/ul Timeout: dl/ul`
   - 新增 `--debug` 输出最终合并的配置参数
@@ -157,7 +159,7 @@ dping-cli unlock --list-platform
 dping-cli unlock --coroutine 30 --timeout 10
 
 # 加密通信
-dping-cli unlock --enc dping-secret-key-2026
+dping-cli unlock --enc REPLACE_WITH_A_LONG_RANDOM_SECRET
 
 # JSON 输出
 dping-cli unlock --view json
@@ -355,7 +357,7 @@ dping-server:
      port:            # 可选，绑定端口 (可多个，默认 6666）
       - 6666
       - 16666
-        key: 2333666  # 加密密钥，和客户端必须一致
+        key: "REPLACE_WITH_A_LONG_RANDOM_SECRET"  # 加密密钥，和客户端必须一致
   speedtest:          # speedtest-server（原 speedtest-server）
       port:          # 测速服务器端口, 可选，绑定端口 (可多个，默认 6667），0 表示禁用
        - 6667           

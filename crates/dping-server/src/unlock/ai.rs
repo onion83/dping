@@ -1,4 +1,6 @@
-use super::helpers::{extract_cf_loc, extract_json_string, extract_meta_content, item, three_to_two_code};
+use super::helpers::{
+    extract_cf_loc, extract_json_string, extract_meta_content, item, three_to_two_code,
+};
 use super::UnlockStatus;
 use dping::proto::UnlockItem;
 
@@ -56,16 +58,16 @@ const GROK_RESTRICTED: &[&str] = &["CN", "RU", "IR", "KP", "CU", "SY"];
 
 /// Poe support country list (alpha-2 codes)
 const POE_SUPPORT: &[&str] = &[
-    "AD", "AL", "AG", "AR", "AU", "AT", "BS", "BB", "BE", "BA", "BW", "BR", "BN", "BG", "CA",
-    "CL", "CO", "CR", "HR", "CY", "CZ", "DK", "DM", "DO", "EC", "SV", "EE", "FJ", "FI", "FR",
-    "GM", "GE", "DE", "GH", "GR", "GD", "GT", "GY", "HT", "HN", "HU", "IS", "IN", "ID", "IQ",
-    "IE", "IL", "IT", "JM", "JP", "JO", "KE", "KI", "KW", "LV", "LB", "LS", "LR", "LI", "LT",
-    "LU", "MG", "MW", "MY", "MV", "MT", "MH", "MU", "MX", "FM", "MD", "MC", "MN", "ME", "MA",
-    "MZ", "NR", "NP", "NL", "NZ", "NI", "NE", "NG", "MK", "NO", "OM", "PK", "PW", "PA", "PG",
-    "PY", "PE", "PH", "PL", "PT", "QA", "RO", "RW", "KN", "LC", "VC", "WS", "SM", "ST", "SN",
-    "RS", "SC", "SL", "SG", "SK", "SI", "SB", "ZA", "KR", "ES", "LK", "SR", "SE", "CH", "TH",
-    "TG", "TO", "TT", "TN", "TR", "TV", "UG", "AE", "GB", "US", "UY", "VU", "ZM", "BO", "BN",
-    "CG", "CZ", "VA", "FM", "MD", "PS", "KR", "TW", "TZ", "TL",
+    "AD", "AL", "AG", "AR", "AU", "AT", "BS", "BB", "BE", "BA", "BW", "BR", "BN", "BG", "CA", "CL",
+    "CO", "CR", "HR", "CY", "CZ", "DK", "DM", "DO", "EC", "SV", "EE", "FJ", "FI", "FR", "GM", "GE",
+    "DE", "GH", "GR", "GD", "GT", "GY", "HT", "HN", "HU", "IS", "IN", "ID", "IQ", "IE", "IL", "IT",
+    "JM", "JP", "JO", "KE", "KI", "KW", "LV", "LB", "LS", "LR", "LI", "LT", "LU", "MG", "MW", "MY",
+    "MV", "MT", "MH", "MU", "MX", "FM", "MD", "MC", "MN", "ME", "MA", "MZ", "NR", "NP", "NL", "NZ",
+    "NI", "NE", "NG", "MK", "NO", "OM", "PK", "PW", "PA", "PG", "PY", "PE", "PH", "PL", "PT", "QA",
+    "RO", "RW", "KN", "LC", "VC", "WS", "SM", "ST", "SN", "RS", "SC", "SL", "SG", "SK", "SI", "SB",
+    "ZA", "KR", "ES", "LK", "SR", "SE", "CH", "TH", "TG", "TO", "TT", "TN", "TR", "TV", "UG", "AE",
+    "GB", "US", "UY", "VU", "ZM", "BO", "BN", "CG", "CZ", "VA", "FM", "MD", "PS", "KR", "TW", "TZ",
+    "TL",
 ];
 
 /// Mistral restricted country list (alpha-2 codes)
@@ -215,13 +217,13 @@ pub async fn check_perplexity(client: &reqwest::Client) -> anyhow::Result<Unlock
     let status = resp.status().as_u16();
     match status {
         200 => Ok(item("Perplexity", UnlockStatus::Ok, "", "")),
-        403 => Ok(item(
+        403 => Ok(item("Perplexity", UnlockStatus::Banned, "", "WAF block")),
+        451 => Ok(item(
             "Perplexity",
-            UnlockStatus::Banned,
+            UnlockStatus::No,
             "",
-            "WAF block",
+            "Unavailable For Legal Reasons",
         )),
-        451 => Ok(item("Perplexity", UnlockStatus::No, "", "Unavailable For Legal Reasons")),
         _ => Ok(item(
             "Perplexity",
             UnlockStatus::Unexpected,
@@ -233,10 +235,7 @@ pub async fn check_perplexity(client: &reqwest::Client) -> anyhow::Result<Unlock
 
 /// Poe (Quora) — Cloudflare trace for location + support country check
 pub async fn check_poe(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client
-        .get("https://poe.com/cdn-cgi/trace")
-        .send()
-        .await?;
+    let resp = client.get("https://poe.com/cdn-cgi/trace").send().await?;
     let body = resp.text().await?;
 
     let loc = match extract_cf_loc(&body) {
@@ -278,10 +277,7 @@ pub async fn check_mistral(client: &reqwest::Client) -> anyhow::Result<UnlockIte
 
 /// Grok (x.AI) — Cloudflare trace for location + restricted country check
 pub async fn check_grok(client: &reqwest::Client) -> anyhow::Result<UnlockItem> {
-    let resp = client
-        .get("https://grok.com/cdn-cgi/trace")
-        .send()
-        .await?;
+    let resp = client.get("https://grok.com/cdn-cgi/trace").send().await?;
     let body = resp.text().await?;
 
     let loc = match extract_cf_loc(&body) {
@@ -377,7 +373,12 @@ pub async fn check_deepseek(client: &reqwest::Client) -> anyhow::Result<UnlockIt
         Err(_) => String::new(),
     };
 
-    Ok(item("DeepSeek", UnlockStatus::Ok, &region.to_lowercase(), ""))
+    Ok(item(
+        "DeepSeek",
+        UnlockStatus::Ok,
+        &region.to_lowercase(),
+        "",
+    ))
 }
 
 /// Kimi (Moonshot AI) — check availability + region via API
@@ -410,11 +411,7 @@ pub async fn check_kimi(client: &reqwest::Client) -> anyhow::Result<UnlockItem> 
             Ok(body) => {
                 // Extract "useRegion":"REGION_XXX"
                 extract_json_string(&body, "useRegion")
-                    .map(|s| {
-                        s.strip_prefix("REGION_")
-                            .unwrap_or(&s)
-                            .to_lowercase()
-                    })
+                    .map(|s| s.strip_prefix("REGION_").unwrap_or(&s).to_lowercase())
                     .unwrap_or_default()
             }
             Err(_) => String::new(),

@@ -342,12 +342,14 @@ impl UnlockChecker {
                 tasks.push(tokio::spawn(async move {
                     let _permit = match semaphore.acquire_owned().await {
                         Ok(p) => p,
-                        Err(_) => return UnlockItem {
-                            name: platform_name,
-                            status: "error".into(),
-                            region: String::new(),
-                            info: "semaphore closed".into(),
-                        },
+                        Err(_) => {
+                            return UnlockItem {
+                                name: platform_name,
+                                status: "error".into(),
+                                region: String::new(),
+                                info: "semaphore closed".into(),
+                            }
+                        }
                     };
                     let result = tokio::time::timeout(
                         timeout,

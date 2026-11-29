@@ -24,6 +24,12 @@ impl SystemTuningGuard {
     /// Returns `None` if the OS is unsupported (Windows, etc.) — callers should
     /// handle this gracefully.
     pub fn try_new(desired_buffer_size: usize, debug: bool) -> Option<Self> {
+        if std::env::var("DPING_TUNE_KERNEL").as_deref() != Ok("1") {
+            if debug {
+                eprintln!("[tuning] Kernel settings unchanged; opt in with DPING_TUNE_KERNEL=1");
+            }
+            return None;
+        }
         if cfg!(target_os = "linux") {
             Some(Self::new_linux(desired_buffer_size, debug))
         } else if cfg!(target_os = "macos") {

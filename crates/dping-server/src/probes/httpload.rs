@@ -49,7 +49,8 @@ pub async fn probe(params: &ProbeParams) -> anyhow::Result<ProbeResult> {
 
     match params.inet.as_deref() {
         Some("ipv4") => {
-            builder = builder.local_address("0.0.0.0".parse::<std::net::IpAddr>().expect("valid IPv4"));
+            builder =
+                builder.local_address("0.0.0.0".parse::<std::net::IpAddr>().expect("valid IPv4"));
         }
         Some("ipv6") => {
             builder = builder.local_address("::".parse::<std::net::IpAddr>().expect("valid IPv6"));

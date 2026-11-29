@@ -6,102 +6,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-/// Version of the bundled iperf3 binary
-const IPERF3_VERSION: &str = "3.21";
-
-/// Time to wait after spawn to detect immediate failures (port conflict, etc.)
 const SPAWN_HEALTHCHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// Graceful shutdown timeout: send SIGTERM, wait this long, then SIGKILL
 const GRACEFUL_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Embedded iperf3 binaries for each platform
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const IPERF3_BINARY: &[u8] = include_bytes!("../../../../vendor/iperf3/iperf3-3.21-linux-amd64");
-
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-const IPERF3_BINARY: &[u8] = include_bytes!("../../../../vendor/iperf3/iperf3-3.21-linux-arm64");
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const IPERF3_BINARY: &[u8] = include_bytes!("../../../../vendor/iperf3/iperf3-3.21-macos-arm64");
-
-/// Get the temporary directory path for iperf3 binary
-fn get_iperf3_temp_dir() -> PathBuf {
-    let base = std::env::temp_dir();
-    base.join(format!("dping-iperf3-v{}", IPERF3_VERSION))
-}
-
-/// Get the path to the iperf3 binary in temp directory
-fn get_iperf3_binary_path() -> PathBuf {
-    get_iperf3_temp_dir().join("iperf3")
-}
-
-/// Extract the embedded iperf3 binary to temp directory.
-///
-/// Security considerations (the server often runs as root, so a planted
-/// binary would mean local privilege escalation):
-///   * the temp directory is created owner-only (`0700`) — if another local
-///     user pre-created it, tightening permissions fails and we abort rather
-///     than execute their binary;
-///   * an existing binary is trusted only if it is a regular file (not a
-///     symlink) whose bytes exactly match the embedded copy;
-///   * the binary is written via a temp file + atomic rename so a concurrent
-///     process never observes a partially-written executable.
 fn extract_iperf3_binary() -> Result<PathBuf> {
-    let temp_dir = get_iperf3_temp_dir();
-    let binary_path = get_iperf3_binary_path();
-
-    std::fs::create_dir_all(&temp_dir)
-        .with_context(|| format!("Failed to create temp directory: {:?}", temp_dir))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700)).with_context(
-            || {
-                format!(
-                    "Failed to secure temp directory {:?} (owned by another user?)",
-                    temp_dir
-                )
-            },
-        )?;
-    }
-
-    // Decide whether the on-disk binary can be trusted as-is.
-    let needs_write = match std::fs::symlink_metadata(&binary_path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                let _ = std::fs::remove_file(&binary_path);
-                true
-            } else {
-                match std::fs::read(&binary_path) {
-                    Ok(existing) => existing != IPERF3_BINARY,
-                    Err(_) => true,
-                }
-            }
-        }
-        Err(_) => true,
-    };
-
-    if needs_write {
-        let tmp_path = temp_dir.join(format!(".iperf3.tmp.{}", std::process::id()));
-        std::fs::write(&tmp_path, IPERF3_BINARY)
-            .with_context(|| format!("Failed to write iperf3 binary to {:?}", tmp_path))?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o700))
-                .with_context(|| "Failed to set executable permissions")?;
-        }
-
-        std::fs::rename(&tmp_path, &binary_path)
-            .with_context(|| format!("Failed to install iperf3 binary to {:?}", binary_path))?;
-
-        tracing::info!("Extracted iperf3 v{} to {:?}", IPERF3_VERSION, binary_path);
-    }
-
-    Ok(binary_path)
+    let output = Command::new("iperf3")
+        .arg("--version")
+        .output()
+        .context("iperf3 integration enabled but iperf3 is not installed in PATH")?;
+    anyhow::ensure!(output.status.success(), "iperf3 --version failed");
+    Ok(PathBuf::from("iperf3"))
 }
 
 /// Manages iperf3 server processes
@@ -130,41 +44,13 @@ impl Iperf3Manager {
             return Ok(());
         }
 
-        // Check if iperf3 binary is bundled for this platform
-        #[cfg(not(any(
-            all(target_os = "linux", target_arch = "x86_64"),
-            all(target_os = "linux", target_arch = "aarch64"),
-            all(target_os = "macos", target_arch = "aarch64")
-        )))]
-        {
-            tracing::warn!("iperf3 binary not bundled for this platform, skipping iperf3 server");
-            return Ok(());
+        let binary_path = extract_iperf3_binary()?;
+        for &port in ports {
+            let child = self
+                .spawn_and_verify(&binary_path, port, ipv6_supported)
+                .await?;
+            self.lock_processes().insert(port, child);
         }
-
-        // Extract binary if needed
-        #[cfg(any(
-            all(target_os = "linux", target_arch = "x86_64"),
-            all(target_os = "linux", target_arch = "aarch64"),
-            all(target_os = "macos", target_arch = "aarch64")
-        ))]
-        {
-            let binary_path = extract_iperf3_binary()?;
-
-            for &port in ports {
-                match self
-                    .spawn_and_verify(&binary_path, port, ipv6_supported)
-                    .await
-                {
-                    Ok(child) => {
-                        self.lock_processes().insert(port, child);
-                    }
-                    Err(e) => {
-                        tracing::error!("Failed to start iperf3 server on port {}: {}", port, e);
-                    }
-                }
-            }
-        }
-
         Ok(())
     }
 
@@ -375,11 +261,7 @@ impl Drop for Iperf3Manager {
     }
 }
 
-/// Check if iperf3 binary is bundled for this platform
+/// Whether an external iperf3 executable is available.
 pub fn is_iperf3_supported() -> bool {
-    cfg!(any(
-        all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "linux", target_arch = "aarch64"),
-        all(target_os = "macos", target_arch = "aarch64")
-    ))
+    extract_iperf3_binary().is_ok()
 }

@@ -34,3 +34,8 @@
 .gitmodules
 # API 测试产物
 apitest/test-report.md
+
+# 私有客户端配置：包含实际服务器信息，禁止提交
+/examples/dping-cli.yaml
+
+/docs/CODE_REVIEW.md

@@ -1,5 +1,7 @@
 # dping TODO
 
+> 2026-11-30：以下为历史阶段清单，不作为当前版本验收报告。使用说明见 README，发布迁移见 docs/RELEASE_NOTES.md；发布前仍需处理许可证、示例脱敏与干净构建验证。
+
 ## Phase 1: Core Infrastructure ✅
 - [x] Cargo workspace setup (dping lib + dping-server + dping-cli)
 - [x] Protocol types (ApiResponse, ProbeContent, PingContent, etc.)
@@ -43,7 +45,7 @@
 - [x] API tests (Hurl-based, 9 test files, 57+ assertions)
 - [ ] Integration tests (end-to-end with mock server)
 - [ ] Docker container (Alpine)
-- [ ] README + usage docs
+- [x] README + usage docs（2026-11-30 更新公开预览说明）
 - [ ] NAT test placeholder (stub only)
 - [ ] Environment check stderr output separation
 
