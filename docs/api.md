@@ -1,5 +1,7 @@
 # dping API 文档
 
+场景操作与运行截图见 [使用说明](usage.md)，模块与测量路径见 [设计说明](design.md)。
+
 > 发布核对：2026-11-30。正文部分参数及示例来自早期版本；当前快速开始见 [README](../README.md)，安全策略见 [加密说明](ENCRYPTION.md)。Shell/Remote 强制要求认证隧道，iperf3 使用外部程序，不能按下文旧描述推断。
 > 最后完整编写：2026-07-06
 > 版本：2.0.0（API 重构版）
@@ -238,9 +240,7 @@ GET /unlock?platforms=<platforms>&coroutine=<n>&timeout=<n>
 
 #### Shell 命令执行
 
-在多个节点执行命令并按节点汇总输出。当前版本必须显式启用 Shell 并通过认证隧道访问；密钥可从客户端配置读取，截图未显示 `--enc` 不代表允许明文执行。
-
-![Shell 多节点命令执行结果](screenshot/dping-cli_shell.png)
+在多个节点执行命令并按节点汇总输出。当前版本必须显式启用 Shell 并通过认证隧道访问；密钥可从客户端配置读取，未显式传入 `--enc` 不代表允许明文执行。
 
 ```
 GET /shell?command=<command>
@@ -430,15 +430,11 @@ iperf3 -c <server-ip> -p 5201 --bidir
 
 ### 测速结果展示
 
-`speedtest` 测量 CLI 与 Server 之间的 TCP/UDP 吞吐。下图为 TCP 双向顺序测试，绿色列展示接收方统计，黄色列展示发送方对照值；图中的速度来自当次环境，不作为性能保证。UDP 统计口径与报告缺失处理见 [UDP 测速说明](UDP_SPEEDTEST.md)。
-
-![TCP 双向测速与发送接收统计](screenshot/dping-cli_speedtest.png)
+`speedtest` 测量 CLI 与 Server 之间的 TCP/UDP 吞吐。使用场景与结果截图见 [使用说明](usage.md#测量客户端到节点的带宽)。UDP 统计口径与报告缺失处理见 [UDP 测速说明](UDP_SPEEDTEST.md)。
 
 ### 文件传输
 
-`remote get` 支持下载服务端文件或由服务端获取的 URL 内容，`remote put` 支持上传本地文件。下图展示通过服务端下载 URL 内容到本地的进度与完成结果。服务端必须启用 Remote，客户端必须通过认证隧道访问；密钥可从客户端配置读取。
-
-![Remote URL 文件下载进度与完成结果](screenshot/dping-cli_remote.png)
+`remote get` 支持下载服务端文件或由服务端获取的 URL 内容，`remote put` 支持上传本地文件。操作示例见 [使用说明](usage.md#在节点执行命令与传输文件)。服务端必须启用 Remote，客户端必须通过认证隧道访问；密钥可从客户端配置读取。
 
 ### 配置文件
 
@@ -503,8 +499,6 @@ dping-cli probe  # 自动加载配置
 ### ping
 
 多节点 ICMP 探测，展示延迟、丢包率与抖动，并可结合 IPv6 和标签筛选节点。
-
-![ICMP Ping 多节点及 IPv6 探测结果](screenshot/dping-cli_probe_ping.png)
 
 ICMP Ping 测试（支持系统 ping 命令或原生 ICMP）。
 
@@ -578,9 +572,7 @@ GET /?type=ping&target=8.8.8.8&count=10&interval=500&timeout=5000&inet=ipv4&ping
 
 ### tcping
 
-多节点 TCP 探测结果，截图展示 `syn` 与 `full` 参数下的输出。模式的具体含义以本节说明为准。
-
-![TCPing 多节点探测结果](screenshot/dping-cli_probe_tcping.png)
+`syn` 与 `full` 模式的具体含义以本节说明为准。
 
 TCP 连接测试。
 
@@ -610,9 +602,7 @@ GET /?type=tcping&target=example.com&port=443&count=5&tcping_mode=syn
 
 ### httping
 
-比较各节点访问同一 HTTP 目标的耗时，截图分别展示 IPv4 与 IPv6 结果。
-
-![HTTPing IPv4 与 IPv6 探测结果](screenshot/dping-cli_probe_httping.png)
+可比较各节点访问同一 HTTP 目标的耗时，分别检查 IPv4 与 IPv6。
 
 HTTP TTFB（首字节时间）测量。
 
@@ -656,8 +646,6 @@ GET /?type=httping&target=example.com&port=443&ssl=yes&path=/api&method=GET
 ### httpcheck
 
 查看 HTTP 状态码、实际目标 IP 和响应正文摘要。
-
-![HTTPcheck 状态码与响应摘要](screenshot/dping-cli_probe_httpcheck.png)
 
 HTTP 响应检查（获取状态码、响应头、响应体）。
 
@@ -715,9 +703,7 @@ GET /?type=httpcheck&target=https://example.com/api&ua=chrome&timeout=5000
 
 ### dns
 
-从不同节点查询 DNS，截图展示 A、AAAA 和 HTTPS 记录。
-
-![DNS 多节点 A、AAAA 与 HTTPS 查询结果](screenshot/dping-cli_probe_dns.png)
+支持从不同节点查询 A、AAAA 和 HTTPS 等 DNS 记录。
 
 DNS 解析查询。
 
@@ -849,8 +835,6 @@ GET /?type=mtr&target=example.com&inet=ipv4
 
 比较各节点获取的 TLS 证书颁发者和剩余有效天数。
 
-![TLS 证书颁发者与剩余有效天数](screenshot/dping-cli_probe_sslinfo.png)
-
 SSL 证书信息查询。
 
 **请求示例**：
@@ -911,8 +895,6 @@ GET /?type=sslinfo&target=example.com&port=443&inet=ipv4
 ### httpload
 
 比较服务端节点访问 HTTP 下载源的吞吐；这里测量的是 Server 到目标 URL 的路径。
-
-![HTTP 负载测试的多节点下载吞吐](screenshot/dping-cli_probe_httpload.png)
 
 HTTP 下载/上传测速（多协程并发，P95 Mbps）。
 

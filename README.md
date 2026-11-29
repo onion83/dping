@@ -22,7 +22,7 @@ dping 是使用 Rust 编写的多节点网络诊断工具。💡灵感来源于�
 
 支持多 endpoint 顺序或并行执行、标签筛选、IPv4/IPv6 和 YAML 配置。平台清单通过 `dping-cli unlock --list-platform` 查询；第三方服务规则会变化，检测结果仅代表节点当次请求的观察。
 
-功能截图见 [拨测与命令执行](docs/api.md#各探测类型详细参数)、[TCPUDP 测速](docs/api.md#测速结果展示)、[平台可用性检测](docs/unlock-check-platforms.md#检测结果展示) 和 [文件传输](docs/api.md#文件传输)。截图展示实际运行界面，其中节点与结果为示例。
+场景操作与功能截图见 [使用说明](docs/usage.md)，包括多节点排障、IPv4/IPv6 对比、测速、平台检测与文件传输。
 
 ## 架构与端口
 
@@ -139,6 +139,9 @@ Hurl API 用例位于 `apitest/`，部分依赖外网、系统工具或特定配
 
 | 文档 | 内容 |
 |---|---|
+| [使用说明](docs/usage.md) | 节点配置、场景命令、结果解读与截图 |
+| [设计说明](docs/design.md) | 架构、测量路径、模块分工与访问边界 |
+| [开发记录](docs/HISTORY.md) | 现有历史更新记录 |
 | [API](docs/api.md) | 请求参数与响应结构，部分章节保留历史示例 |
 | [加密](docs/ENCRYPTION.md) | 隧道协议、密钥、访问策略与故障排查 |
 | [UDP 测速](docs/UDP_SPEEDTEST.md) | 统计口径、部分结果与测量限制 |
